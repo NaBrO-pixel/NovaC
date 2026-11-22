@@ -194,6 +194,39 @@ bool nc_ty_widens(const nc_type *from, const nc_type *to)
     return !fs && ts && tb > fb; /* unsigned -> wider signed */
 }
 
+bool nc_ty_is_copy(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_REF: return t->pointee_const; /* a shared reference is Copy */
+    case NC_TY_ARRAY: return nc_ty_is_copy(t->elem);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (t->agg->destructor || t->agg->nocopy) return false;
+        for (uint32_t i = 0; i < t->agg->nfields; i++)
+            if (!nc_ty_is_copy(t->agg->fields[i].type)) return false;
+        return true;
+    default: return true;
+    }
+}
+
+bool nc_ty_moves(const nc_type *t)
+{
+    return !nc_ty_is_ref(t) && !nc_ty_is_copy(t);
+}
+
+bool nc_ty_needs_drop(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_ARRAY: return nc_ty_needs_drop(t->elem);
+    case NC_TY_STRUCT:
+        if (t->agg->destructor) return true;
+        for (uint32_t i = 0; i < t->agg->nfields; i++)
+            if (nc_ty_needs_drop(t->agg->fields[i].type)) return true;
+        return false;
+    default: return false; /* unions have Copy fields and no destructor */
+    }
+}
+
 const char *nc_type_name(const nc_type *t)
 {
     return t && t->name ? t->name : "{unknown}";

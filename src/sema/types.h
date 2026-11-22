@@ -63,6 +63,8 @@ struct nc_aggregate {
     bool is_union;
     bool opaque;     /* `struct Name;`: no fields, no size */
     bool packed;     /* @packed */
+    bool nocopy;     /* @nocopy: moves even if every field is Copy (D-014) */
+    struct nc_fn_info *destructor; /* `void drop(Self& self)` in an impl block, or NULL */
     nc_field *fields;
     uint32_t nfields;
     uint64_t size, align;
@@ -124,6 +126,14 @@ bool nc_ty_is_sized(const nc_type *t);
 unsigned nc_ty_bits(const nc_type *t);   /* integer width; isize/usize are 64 */
 /* The integer type behind an enum, or the type itself. */
 const nc_type *nc_ty_repr(const nc_type *t);
+
+/* Ownership (D-014, NOVAC_MEMORY_MODEL.md §3). A Copy type is copied by
+ * a use of its value; any other type is moved. References are neither:
+ * passing one on reborrows it. A type needs dropping if it has a
+ * destructor or contains a value that does. */
+bool nc_ty_is_copy(const nc_type *t);
+bool nc_ty_moves(const nc_type *t);       /* not Copy, and not a reference */
+bool nc_ty_needs_drop(const nc_type *t);
 
 /* Size and alignment (NOVAC_ABI.md §3, §4). Aggregates must have a
  * completed layout. */
