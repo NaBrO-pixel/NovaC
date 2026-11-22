@@ -6,6 +6,18 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — Phase 5a-1: references, impl blocks and methods
+
+- `impl` blocks with methods (`Self self`, `const Self& self`,
+  `Self& self`) and associated functions, `Self`, method calls with
+  auto-referencing (two-phase for `Self&`), `r->m()`, mangling as
+  `Type.method`.
+- References `T&` / `const T&` as parameters (D-047): `&x` / `&mut x`
+  arguments, safe `*r` and `r->f`, conversion to raw pointers, and a
+  call-site borrow check (E5011, E5012). References to mutable statics
+  need `unsafe`.
+- Diagnostics E4091, E4092, E4093.
+
 ### Added — Phase 4d: NovarisOS userspace target
 
 - `--target=x86_64-novaris`: static, non-PIE executables linked with `ld`

@@ -293,6 +293,51 @@ static void parse_var_like(nc_parser *p, nc_decl *d, nc_decl_kind kind)
     nc_p_expect(p, NC_T_SEMI, "';'");
 }
 
+/* impl [<generics>] Type [for Type] { [attrs] [public] function... } */
+static void parse_impl(nc_parser *p, nc_decl *d)
+{
+    d->kind = NC_D_IMPL;
+    nc_p_advance(p); /* impl */
+    if (nc_p_at(p, NC_T_LT)) {
+        nc_decl tmp = {0};
+        parse_generic_params(p, &tmp);
+        d->u.impl.ngeneric = tmp.u.fn.ngeneric;
+        d->u.impl.generic_span = tmp.u.fn.generic_span;
+    }
+    nc_type_expr *first = nc_parse_type(p);
+    if (nc_p_accept(p, NC_T_KW_FOR)) {
+        d->u.impl.iface = first;
+        d->u.impl.target = nc_parse_type(p);
+    } else {
+        d->u.impl.target = first;
+    }
+    if (!nc_p_expect(p, NC_T_LBRACE, "'{' to begin the impl block")) return;
+    NC_VEC(nc_decl *) items = {0};
+    attr_vec attrs = {0};
+    while (!nc_p_at(p, NC_T_RBRACE) && !nc_p_at(p, NC_T_EOF)) {
+        uint32_t before = p->pos;
+        parse_attrs(p, &attrs);
+        nc_decl *m = nc_p_alloc(p, sizeof *m);
+        m->span = attrs.len ? attrs.data[0].span : nc_p_cur_span(p);
+        store_attrs(p, &attrs, &m->attrs, &m->nattrs);
+        attrs.len = 0;
+        m->is_public = nc_p_accept(p, NC_T_KW_PUBLIC);
+        parse_function(p, m);
+        m->u.fn.impl = d;
+        nc_vec_push(&items, m);
+        if (p->panic) {
+            nc_p_skip_decl(p);
+            p->panic = false;
+        }
+        if (p->pos == before) nc_p_advance(p);
+    }
+    nc_vec_free(&attrs);
+    nc_p_expect(p, NC_T_RBRACE, "'}' to close the impl block");
+    d->u.impl.nitems = (uint32_t)items.len;
+    d->u.impl.items = items.len ? nc_arena_memdup(&p->s->arena, items.data, items.len * sizeof *items.data) : NULL;
+    nc_vec_free(&items);
+}
+
 static nc_decl *unsupported_decl(nc_parser *p, nc_decl *d, const char *what, int phase)
 {
     d->kind = NC_D_UNSUPPORTED;
@@ -317,7 +362,7 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
     case NC_T_KW_TYPEDEF: parse_var_like(p, d, NC_D_TYPEDEF); break;
     case NC_T_KW_STATIC: parse_var_like(p, d, NC_D_STATIC); break;
     case NC_T_KW_CONSTEXPR: parse_var_like(p, d, NC_D_CONSTEXPR); break;
-    case NC_T_KW_IMPL: unsupported_decl(p, d, "impl", 5); break;
+    case NC_T_KW_IMPL: parse_impl(p, d); break;
     case NC_T_KW_INTERFACE: unsupported_decl(p, d, "interface", 6); break;
     case NC_T_KW_IMPORT: unsupported_decl(p, d, "import", 6); break;
     case NC_T_KW_EXTERN: parse_function(p, d); break;

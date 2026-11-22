@@ -51,7 +51,7 @@ static bool check_place(const nc_nir_module *m, const nc_nir_fn *f, const nc_pla
         if (pr->kind == NC_PROJ_FIELD) {
             if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && pr->field < t->agg->nfields) next = t->agg->fields[pr->field].type;
         } else if (pr->kind == NC_PROJ_DEREF) {
-            if (nc_ty_is_ptr(t) && !nc_ty_is_void(t->elem)) next = t->elem;
+            if (nc_ty_is_addr(t) && !nc_ty_is_void(t->elem)) next = t->elem;
         } else if (nc_ty_is_array(t)) {
             bool ok_index = pr->index_is_const ? pr->index < t->len
                                                : pr->index_local < f->nlocals &&
@@ -112,7 +112,7 @@ static bool check_rvalue(const nc_nir_module *m, const nc_nir_fn *f, const nc_ni
     case NC_RV_BINARY: return check_operand(m, f, &rv->a, why, n) && check_operand(m, f, &rv->b, why, n);
     case NC_RV_ADDR:
         if (!check_operand(m, f, &rv->a, why, n)) return false;
-        if (rv->a.kind != NC_OP_COPY || !nc_ty_is_ptr(dt) || dt->elem != rv->a.type) {
+        if (rv->a.kind != NC_OP_COPY || !nc_ty_is_addr(dt) || dt->elem != rv->a.type) {
             snprintf(why, n, "malformed address-of producing %s", nc_type_name(dt));
             return false;
         }
@@ -388,8 +388,8 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                     nc_sym_str(&s->strtab, f->info->symbol));
             continue;
         }
-        fprintf(out, "\nfn %s%s%s(", f->is_c ? "extern \"C\" " : "", f->is_public ? "public " : "",
-                nc_sym_str(&s->strtab, f->name));
+        fprintf(out, "\nfn %s%s%s%s%s(", f->is_c ? "extern \"C\" " : "", f->is_public ? "public " : "",
+                f->owner ? f->owner : "", f->owner ? "." : "", nc_sym_str(&s->strtab, f->name));
         for (uint32_t p = 0; p < f->nparams; p++)
             fprintf(out, "%s_%u: %s", p ? ", " : "", p, nc_type_name(f->locals[p].type));
         fprintf(out, ") -> %s {\n", nc_type_name(f->ret));
@@ -438,7 +438,8 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                 break;
             case NC_TERM_CALL:
                 if (t->dest != UINT32_MAX) fprintf(out, "_%u = ", t->dest);
-                fprintf(out, "call %s(", nc_sym_str(&s->strtab, t->callee->name));
+                fprintf(out, "call %s%s%s(", t->callee->owner ? t->callee->owner : "", t->callee->owner ? "." : "",
+                        nc_sym_str(&s->strtab, t->callee->name));
                 for (uint32_t a = 0; a < t->nargs; a++) {
                     if (a) fputs(", ", out);
                     operand(s, out, &t->args[a]);

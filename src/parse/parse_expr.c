@@ -312,6 +312,13 @@ static nc_expr *parse_primary(nc_parser *p)
             nc_type_expr *type = nc_parse_type(p);
             return struct_literal(p, type);
         }
+        if (nc_p_peek(p, 1)->kind == NC_T_DOT || nc_p_peek(p, 1)->kind == NC_T_LPAREN) {
+            /* `Self.origin()`, `Self(x)`: a NAME that sema resolves to the impl's type */
+            nc_p_advance(p);
+            e = nc_p_expr(p, NC_E_NAME, t->span);
+            e->u.name = nc_intern_cstr(&p->s->strtab, "Self");
+            return e;
+        }
         nc_p_expected(p, "an expression (`Self` names a type)");
         return error_expr(p, t->span);
     case NC_T_LPAREN:

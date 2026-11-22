@@ -1,0 +1,33 @@
+module counter
+
+fn C.add(_0: C&, _1: const i32&) -> void {
+    let _2: bool;
+  bb0:
+    (_0.*.n, _2) = checked_add(_0.*.n, _1.*)
+    assert !_2, "integer overflow in '+'" -> bb1
+  bb1:
+    return
+}
+
+fn C.get(_0: const C&) -> i32 {
+  bb0:
+    return _0.*.n
+}
+
+fn run(_0: C) -> i32 {
+    let _1: i32; // one
+    let _2: C&;
+    let _3: const i32&;
+    let _4: const C&;
+    let _5: i32;
+  bb0:
+    _1 = const 1i32
+    _2 = addr(_0)
+    _3 = addr(_1)
+    call C.add(_2, _3) -> bb1
+  bb1:
+    _4 = addr(_0)
+    _5 = call C.get(_4) -> bb2
+  bb2:
+    return _5
+}

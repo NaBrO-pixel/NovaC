@@ -16,6 +16,14 @@ typedef struct nc_var {
     nc_span span;
 } nc_var;
 
+/* How a method receives `self` (NOVAC_TYPE_SYSTEM.md §6). */
+typedef enum nc_self_kind {
+    NC_SELF_NONE,      /* an associated function: called as `T.f(...)` */
+    NC_SELF_VALUE,     /* `Self self`: a copy */
+    NC_SELF_SHARED,    /* `const Self& self`: `p.m()` borrows `&p` */
+    NC_SELF_EXCLUSIVE, /* `Self& self`: `p.m()` borrows `&mut p` */
+} nc_self_kind;
+
 /* A function's resolved signature. NAME expressions bound to a function
  * point at one of these (binding_kind NC_BIND_FN). */
 typedef struct nc_fn_info {
@@ -28,6 +36,8 @@ typedef struct nc_fn_info {
     bool is_import;   /* extern "C" without a body: defined in C, unsafe to call */
     bool variadic;    /* `...` (imports only) */
     nc_sym symbol;    /* is_c: the linker symbol (@link_name, @export, or the name) */
+    const nc_type *owner;  /* a method's or associated function's impl type, or NULL */
+    nc_self_kind self_kind;
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant

@@ -133,7 +133,8 @@ static const char *ffi_problem(nc_sema *sm, const nc_type *t, bool top, const nc
     *culprit = t;
     switch (t->kind) {
     case NC_TY_PRIM:
-    case NC_TY_PTR: return NULL;
+    case NC_TY_PTR:
+    case NC_TY_REF: return NULL; /* a reference crosses as a non-null pointer (NOVAC_ABI.md §11.3) */
     case NC_TY_ENUM:
         return t->en->decl->u.en.underlying ? NULL : "an enum needs an explicit underlying type, such as `: c_int`, to match C";
     case NC_TY_ARRAY:
@@ -193,6 +194,7 @@ static nc_sym decl_name(const nc_decl *d, nc_span *span)
     case NC_D_TYPEDEF:
     case NC_D_STATIC:
     case NC_D_CONSTEXPR: *span = d->u.var.name_span; return d->u.var.name;
+    case NC_D_IMPL:
     case NC_D_UNSUPPORTED: break;
     }
     return 0;
@@ -266,6 +268,7 @@ void nc_sema_collect(nc_sema *sm)
             ms.info = c;
             break;
         }
+        case NC_D_IMPL:
         case NC_D_UNSUPPORTED: continue;
         }
         d->sema = ms.info;
@@ -330,15 +333,38 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
     case NC_TE_PRIM: return nc_ty_prim(te->u.prim);
     case NC_TE_ERROR: return nc_ty_error();
     case NC_TE_ARRAY: return array_type(sm, te, is_const);
-    case NC_TE_SELF: what = "`Self` is"; phase = 5; break;
+    case NC_TE_SELF:
+        if (sm->self_type) return sm->self_type;
+        nc_diag_error(NC_DIAG(sm), te->span, "E3001", "`Self` names the type of an impl block; there is none here");
+        return nc_ty_error();
     case NC_TE_PTR: {
         /* The pointee need not be complete: `struct Node { Node* next; }`. */
+        sm->allow_ref = false;
         bool pointee_const;
         const nc_type *inner = nc_sema_resolve_type(sm, te->u.inner, &pointee_const);
         if (nc_ty_is_error(inner)) return inner;
         return nc_ty_ptr(sm->s, inner, pointee_const);
     }
-    case NC_TE_REF: what = "reference types are"; phase = 5; break;
+    case NC_TE_REF: {
+        /* Until the borrow checker (Phase 5, step 5a-3), references exist only
+         * as parameters: each borrow then lasts exactly one call. */
+        bool allowed = sm->allow_ref;
+        sm->allow_ref = false;
+        bool shared;
+        const nc_type *inner = nc_sema_resolve_type(sm, te->u.inner, &shared);
+        if (nc_ty_is_error(inner)) return inner;
+        if (!allowed) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E9001",
+                          "references other than parameters are not implemented in this version (Phase 5)");
+            nc_diag_help(NC_DIAG(sm), "pass the value, or a raw pointer in unsafe code, until the borrow checker exists");
+            return nc_ty_error();
+        }
+        if (nc_ty_is_void(inner)) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E4005", "a reference to 'void' is not a type");
+            return nc_ty_error();
+        }
+        return nc_ty_ref(sm->s, inner, shared);
+    }
     case NC_TE_FN: what = "function pointer types are"; phase = 6; break; /* with optional<> (D-046) */
     case NC_TE_PATH: {
         const nc_path *p = &te->u.path.path;

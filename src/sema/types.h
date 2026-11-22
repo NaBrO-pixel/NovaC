@@ -17,6 +17,7 @@
 typedef enum nc_type_kind {
     NC_TY_PRIM,
     NC_TY_PTR,
+    NC_TY_REF,           /* `T&`, `const T&` (elem, pointee_const), interned like pointers */
     NC_TY_ARRAY,
     NC_TY_STRUCT,
     NC_TY_UNION,
@@ -94,6 +95,7 @@ const nc_type *nc_ty_null(void);
 
 /* Interned compound types (allocated in the session arena). */
 const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_const);
+const nc_type *nc_ty_ref(nc_session *s, const nc_type *referent, bool shared);
 const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len);
 /* A new nominal type for a struct, union or enum declaration. */
 nc_type *nc_ty_new_aggregate(nc_session *s, nc_aggregate *agg);
@@ -109,6 +111,9 @@ bool nc_ty_is_bool(const nc_type *t);
 bool nc_ty_is_void(const nc_type *t);
 bool nc_ty_is_ptr(const nc_type *t);
 bool nc_ty_is_null(const nc_type *t);
+bool nc_ty_is_ref(const nc_type *t);
+/* A raw pointer or a reference: an address with a pointee (`elem`). */
+bool nc_ty_is_addr(const nc_type *t);
 bool nc_ty_is_array(const nc_type *t);
 bool nc_ty_is_struct(const nc_type *t);
 bool nc_ty_is_union(const nc_type *t);

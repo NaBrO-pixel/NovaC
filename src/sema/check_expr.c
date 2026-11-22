@@ -19,6 +19,7 @@
 
 static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *expected);
 static bool pointee_ok(nc_sema *sm, const nc_type *pt, nc_span span, const char *what);
+static bool root_is_mutable_static(const nc_expr *e);
 
 static const nc_type *set_type(nc_expr *e, const nc_type *t)
 {
@@ -57,6 +58,16 @@ static void round_to(nc_expr *e, const nc_type *ft)
     double d = nc_cv_to_double(e->cval);
     if (ft->prim == NC_PRIM_F32) d = (double)(float)d;
     e->cval = nc_cv_float(d);
+}
+
+/* Implicit address conversions (NOVAC_TYPE_SYSTEM.md §5.1): T* -> const T*,
+ * T& -> const T&, and a reference to a raw pointer of the same constness
+ * or more. A pointer never becomes a reference; `const` is never removed. */
+static bool addr_widens(const nc_type *from, const nc_type *to)
+{
+    if (!nc_ty_is_addr(from) || !nc_ty_is_addr(to) || from->elem != to->elem || from == to) return false;
+    if (nc_ty_is_ptr(from) && nc_ty_is_ref(to)) return false;
+    return to->pointee_const || !from->pointee_const;
 }
 
 bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
@@ -118,8 +129,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
         fail(e);
         return false;
     }
-    bool ptr_widens = nc_ty_is_ptr(from) && nc_ty_is_ptr(to) && from->elem == to->elem && to->pointee_const;
-    if (ptr_widens || nc_ty_widens(from, to)) {
+    if (addr_widens(from, to) || nc_ty_widens(from, to)) {
         nc_expr *conv = nc_arena_alloc(&sm->s->arena, sizeof *conv);
         conv->kind = NC_E_IMPLICIT;
         conv->span = e->span;
@@ -600,6 +610,7 @@ static const nc_type *check_name(nc_sema *sm, nc_expr *e)
 static const nc_type *name_as_type(nc_sema *sm, const nc_expr *e)
 {
     if (e->kind != NC_E_NAME || nc_scope_lookup(sm, e->u.name)) return NULL;
+    if (sm->self_type && strcmp(nc_sema_sym(sm, e->u.name), "Self") == 0) return sm->self_type;
     nc_module_sym *ms = nc_sema_find_module_sym(sm, e->u.name);
     if (ms) return nc_sema_msym_type(sm, ms);
     return nc_sema_ffi_type(sm, nc_sema_sym(sm, e->u.name)); /* c_int(x), sizeof(c_long) */
@@ -691,13 +702,15 @@ static bool check_offset(nc_sema *sm, nc_expr **slot, const char *what)
 static const nc_type *arrow_access(nc_sema *sm, nc_expr *e, const nc_type *pt, bool reading)
 {
     if (nc_ty_is_error(pt)) return fail(e);
-    if (!nc_ty_is_ptr(pt)) {
-        nc_diag_error(NC_DIAG(sm), e->u.member.base->span, "E4011", "'->' needs a pointer, found '%s'", nc_type_name(pt));
+    if (!nc_ty_is_addr(pt)) {
+        nc_diag_error(NC_DIAG(sm), e->u.member.base->span, "E4011", "'->' needs a reference or pointer, found '%s'",
+                      nc_type_name(pt));
         if (nc_ty_is_struct(pt) || nc_ty_is_union(pt)) nc_diag_help(NC_DIAG(sm), "use '.' for a value (D-006)");
         return fail(e);
     }
     if (!pointee_ok(sm, pt, e->u.member.base->span, "member access")) return fail(e);
-    if (!nc_sema_require_unsafe(sm, e->span, "member access through a raw pointer")) return fail(e);
+    /* Through a reference this is safe; through a raw pointer it is not. */
+    if (nc_ty_is_ptr(pt) && !nc_sema_require_unsafe(sm, e->span, "member access through a raw pointer")) return fail(e);
     return field_access(sm, e, pt->elem, reading);
 }
 
@@ -707,9 +720,9 @@ static const nc_type *check_member(nc_sema *sm, nc_expr *e)
     const nc_type *et = name_as_type(sm, e->u.member.base);
     if (et) return enumerator(sm, e, et);
     const nc_type *bt = nc_check_value(sm, &e->u.member.base, NULL);
-    if (nc_ty_is_ptr(bt)) {
-        nc_diag_error(NC_DIAG(sm), e->span, "E4011", "'.' cannot access a field through the pointer type '%s'",
-                      nc_type_name(bt));
+    if (nc_ty_is_addr(bt)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4011", "'.' cannot access a field through the %s type '%s'",
+                      nc_ty_is_ref(bt) ? "reference" : "pointer", nc_type_name(bt));
         nc_diag_help(NC_DIAG(sm), "use '->' (D-006)");
         return fail(e);
     }
@@ -732,6 +745,7 @@ static const nc_type *index_access(nc_sema *sm, nc_expr *e, const nc_type *bt)
     if (nc_ty_is_error(bt)) return fail(e);
     if (!nc_ty_is_array(bt)) {
         nc_diag_error(NC_DIAG(sm), e->u.index.base->span, "E4074", "cannot index a value of type '%s'", nc_type_name(bt));
+        if (nc_ty_is_ref(bt) && nc_ty_is_array(bt->elem)) nc_diag_help(NC_DIAG(sm), "write `(*r)[i]`");
         return fail(e);
     }
     nc_expr *ix = e->u.index.index;
@@ -748,13 +762,25 @@ static const nc_type *index_access(nc_sema *sm, nc_expr *e, const nc_type *bt)
 static const nc_type *deref(nc_sema *sm, nc_expr *e, const nc_type *pt)
 {
     if (nc_ty_is_error(pt)) return fail(e);
-    if (!nc_ty_is_ptr(pt)) {
+    if (!nc_ty_is_addr(pt)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "cannot dereference a value of type '%s'", nc_type_name(pt));
         return fail(e);
     }
     if (!pointee_ok(sm, pt, e->span, "dereferencing")) return fail(e);
-    if (!nc_sema_require_unsafe(sm, e->span, "dereferencing a raw pointer")) return fail(e);
+    if (nc_ty_is_ptr(pt) && !nc_sema_require_unsafe(sm, e->span, "dereferencing a raw pointer")) return fail(e);
     return set_type(e, pt->elem);
+}
+
+/* `self` is the receiver parameter, entered in the scope under its keyword
+ * name; afterwards the expression is an ordinary NAME. */
+static bool self_to_name(nc_sema *sm, nc_expr *e)
+{
+    e->kind = NC_E_NAME;
+    e->u.name = nc_intern_cstr(&sm->s->strtab, "self");
+    if (nc_scope_lookup(sm, e->u.name)) return true;
+    nc_diag_error(NC_DIAG(sm), e->span, "E3001", "`self` exists only in a method with a `self` parameter");
+    fail(e);
+    return false;
 }
 
 /* How a place is used. Writes and read-writes need a mutable place; taking
@@ -774,6 +800,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
 {
     nc_expr *e = *slot;
     bool reading = use == USE_READ_WRITE;
+    if (e->kind == NC_E_SELF && !self_to_name(sm, e)) return e->type;
     switch (e->kind) {
     case NC_E_NAME: {
         bool poisoned;
@@ -800,7 +827,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
     case NC_E_MEMBER: {
         if (name_as_type(sm, e->u.member.base)) break;
         const nc_type *bt = check_lvalue(sm, &e->u.member.base, use, lv);
-        if (nc_ty_is_ptr(bt)) {
+        if (nc_ty_is_addr(bt)) {
             nc_diag_error(NC_DIAG(sm), e->span, "E4011", "'.' cannot access a field through the pointer type '%s'",
                           nc_type_name(bt));
             nc_diag_help(NC_DIAG(sm), "use '->' (D-006)");
@@ -811,7 +838,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
     case NC_E_ARROW: {
         const nc_type *pt = nc_check_value(sm, &e->u.member.base, NULL);
         const nc_type *t = arrow_access(sm, e, pt, reading);
-        if (nc_ty_is_ptr(pt)) *lv = (lvalue){true, pt->pointee_const, 2, 0, NC_NO_SPAN};
+        if (nc_ty_is_addr(pt)) *lv = (lvalue){true, pt->pointee_const, 2, 0, NC_NO_SPAN};
         return t;
     }
     case NC_E_INDEX: {
@@ -827,7 +854,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
         {
             const nc_type *pt = nc_check_value(sm, &e->u.unary.operand, NULL);
             const nc_type *t = deref(sm, e, pt);
-            if (nc_ty_is_ptr(pt)) *lv = (lvalue){true, pt->pointee_const, 2, 0, NC_NO_SPAN};
+            if (nc_ty_is_addr(pt)) *lv = (lvalue){true, pt->pointee_const, 2, 0, NC_NO_SPAN};
             return t;
         }
     default: break;
@@ -1210,7 +1237,7 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
         /* Until references exist (Phase 5), `&x` is only accepted where a raw
          * pointer is expected, and gives `const T*` (`&mut x`: `T*`). */
         bool mut = op == NC_UN_ADDR_MUT;
-        if (!expected || !nc_ty_is_ptr(expected)) {
+        if (!expected || !nc_ty_is_addr(expected)) {
             unsupported(sm, e, "borrowing (`&`, `&mut`) is", 5);
             nc_diag_help(NC_DIAG(sm), "`&x` already gives a raw pointer where a pointer type is expected, e.g. `%s p = %s;`",
                          mut ? "T*" : "const T*", mut ? "&mut x" : "&x");
@@ -1220,7 +1247,12 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
                                        mut ? USE_ADDR_MUT : USE_ADDR);
         if (nc_ty_is_error(t)) return fail(e);
         check_packed_borrow(sm, e->u.unary.operand);
-        return set_type(e, nc_ty_ptr(sm->s, t, !mut));
+        /* A reference to a mutable static could alias another (taking its raw address is safe). */
+        if (nc_ty_is_ref(expected) && root_is_mutable_static(e->u.unary.operand) &&
+            !nc_sema_require_unsafe(sm, e->span, "borrowing a mutable static"))
+            return fail(e);
+        /* For a reference parameter `&x` is a borrow; for a raw pointer an address (D-044). */
+        return set_type(e, nc_ty_is_ref(expected) ? nc_ty_ref(sm->s, t, !mut) : nc_ty_ptr(sm->s, t, !mut));
     }
     case NC_UN_TRY: return unsupported(sm, e, "`try` is", 6);
     case NC_UN_PREINC: case NC_UN_PREDEC: case NC_UN_POSTINC: case NC_UN_POSTDEC: {
@@ -1336,6 +1368,13 @@ static const nc_type *check_assign(nc_sema *sm, nc_expr *e)
     const char *sp = nc_assignop_spelling(op);
     set_type(e, nc_ty_prim(NC_PRIM_VOID));
     const nc_type *lt = check_place(sm, &e->u.binary.lhs, "assign to", op != NC_BIN_NONE ? USE_READ_WRITE : USE_WRITE);
+    if (nc_ty_is_ref(lt)) {
+        /* A reference parameter could be pointed at a shorter-lived place. */
+        nc_diag_error(NC_DIAG(sm), e->span, "E9001",
+                      "assigning a reference is not implemented in this version (Phase 5: the borrow checker)");
+        nc_check_value(sm, &e->u.binary.rhs, NULL);
+        return e->type;
+    }
     char what[96];
     if (e->u.binary.lhs->kind == NC_E_NAME)
         snprintf(what, sizeof what, "the assignment to '%s'", nc_sema_sym(sm, e->u.binary.lhs->u.name));
@@ -1487,10 +1526,415 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     return set_type(e, target);
 }
 
+/* ---- methods (NOVAC_TYPE_SYSTEM.md §6) ---------------------------------------------------- */
+
+static nc_expr *synth(nc_sema *sm, nc_expr_kind kind, nc_span span, const nc_type *t)
+{
+    nc_expr *x = nc_arena_alloc(&sm->s->arena, sizeof *x);
+    x->kind = kind;
+    x->span = span;
+    x->type = t;
+    return x;
+}
+
+static nc_expr *synth_unary(nc_sema *sm, nc_unop op, nc_expr *operand, const nc_type *t)
+{
+    nc_expr *x = synth(sm, NC_E_UNARY, operand->span, t);
+    x->u.unary.op = op;
+    x->u.unary.operand = operand;
+    return x;
+}
+
+/* The static at the root of a place expression, if it is mutable. */
+static bool root_is_mutable_static(const nc_expr *e)
+{
+    for (;;) {
+        if (e->kind == NC_E_NAME)
+            return e->binding_kind == NC_BIND_STATIC && !((const nc_static_info *)e->binding)->is_const;
+        if (e->kind == NC_E_MEMBER) e = e->u.member.base;
+        else if (e->kind == NC_E_INDEX && nc_ty_is_array(e->u.index.base->type)) e = e->u.index.base;
+        else return false;
+    }
+}
+
+/* A receiver passed by value is read: union fields and mutable statics
+ * on the way need `unsafe`, as for any read. */
+static bool receiver_read_ok(nc_sema *sm, const nc_expr *e)
+{
+    for (const nc_expr *x = e;;) {
+        if (x->kind == NC_E_MEMBER) {
+            if (nc_ty_is_union(x->u.member.base->type) && !nc_sema_require_unsafe(sm, x->span, "reading a union field"))
+                return false;
+            x = x->u.member.base;
+        } else if (x->kind == NC_E_INDEX && nc_ty_is_array(x->u.index.base->type)) {
+            x = x->u.index.base;
+        } else {
+            break;
+        }
+    }
+    if (root_is_mutable_static(e) && !nc_sema_require_unsafe(sm, e->span, "accessing a mutable static")) return false;
+    return true;
+}
+
+static void check_args_unbound(nc_sema *sm, nc_expr *e)
+{
+    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+        nc_check_value(sm, &e->u.call.args[i], NULL);
+        nc_default_untyped(sm, &e->u.call.args[i]);
+    }
+}
+
+/* `x.m(...)`, `r->m(...)`, `T.f(...)`. Returns false if the call is not of
+ * this form. Otherwise *out is the function (NULL after an error), the
+ * receiver has been checked and prepended to the arguments, and *first is
+ * the index of the first argument still to check. */
+static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
+{
+    nc_expr *callee = e->u.call.callee;
+    if (callee->kind != NC_E_MEMBER && callee->kind != NC_E_ARROW) return false;
+    *out = NULL;
+    *first = 0;
+    nc_sym name = callee->u.member.name;
+    const char *mname = nc_sema_sym(sm, name);
+    bool arrow = callee->kind == NC_E_ARROW;
+    const nc_type *tt = arrow ? NULL : name_as_type(sm, callee->u.member.base);
+    if (tt) { /* T.f(...): an associated function, or a method with an explicit receiver */
+        nc_fn_info *fn = nc_sema_find_method(sm, tt, name);
+        if (!fn) {
+            nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no associated function named '%s'",
+                          nc_type_name(tt), mname);
+            check_args_unbound(sm, e);
+            return true;
+        }
+        callee->kind = NC_E_NAME;
+        callee->u.name = name;
+        callee->binding_kind = NC_BIND_FN;
+        callee->binding = fn;
+        callee->type = nc_ty_error();
+        *out = fn;
+        return true;
+    }
+    lvalue lv = {0};
+    const nc_type *bt = arrow ? nc_check_value(sm, &callee->u.member.base, NULL)
+                              : check_lvalue(sm, &callee->u.member.base, USE_ADDR, &lv);
+    nc_expr *base = callee->u.member.base;
+    if (nc_ty_is_error(bt)) {
+        check_args_unbound(sm, e);
+        return true;
+    }
+    const nc_type *owner = bt;
+    if (arrow) {
+        if (!nc_ty_is_addr(bt)) {
+            nc_diag_error(NC_DIAG(sm), base->span, "E4011", "'->' needs a reference or pointer, found '%s'", nc_type_name(bt));
+            check_args_unbound(sm, e);
+            return true;
+        }
+        owner = bt->elem;
+    } else if (nc_ty_is_addr(bt)) {
+        nc_diag_error(NC_DIAG(sm), callee->span, "E4011", "'.' cannot call a method through the %s type '%s'",
+                      nc_ty_is_ref(bt) ? "reference" : "pointer", nc_type_name(bt));
+        nc_diag_help(NC_DIAG(sm), "use '->' (D-006)");
+        check_args_unbound(sm, e);
+        return true;
+    }
+    nc_fn_info *fn = nc_sema_find_method(sm, owner, name);
+    if (!fn) {
+        nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no method named '%s'", nc_type_name(owner),
+                      mname);
+        if ((nc_ty_is_struct(owner) || nc_ty_is_union(owner)) && owner->agg->state == NC_LAYOUT_DONE)
+            for (uint32_t i = 0; i < owner->agg->nfields; i++)
+                if (owner->agg->fields[i].name == name) nc_diag_help(NC_DIAG(sm), "'%s' is a field; fields cannot be called", mname);
+        check_args_unbound(sm, e);
+        return true;
+    }
+    if (fn->self_kind == NC_SELF_NONE) {
+        nc_diag_error(NC_DIAG(sm), callee->span, "E4092", "'%s' is an associated function: call it as `%s.%s(...)`", mname,
+                      nc_type_name(owner), mname);
+        check_args_unbound(sm, e);
+        return true;
+    }
+    if (nc_ty_is_ptr(bt) && !nc_sema_require_unsafe(sm, callee->span, "calling a method through a raw pointer")) {
+        check_args_unbound(sm, e);
+        return true;
+    }
+    /* The receiver argument. */
+    nc_expr *recv = NULL;
+    bool ok = true;
+    const nc_type *place_ty = owner;
+    if (fn->self_kind == NC_SELF_VALUE) {
+        recv = arrow ? synth_unary(sm, NC_UN_DEREF, base, place_ty) : base;
+        if (!arrow) ok = receiver_read_ok(sm, base);
+    } else {
+        bool excl = fn->self_kind == NC_SELF_EXCLUSIVE;
+        if (arrow && nc_ty_is_ref(bt)) {
+            recv = base; /* a reborrow of *r */
+            if (excl && bt->pointee_const) {
+                nc_diag_error(NC_DIAG(sm), base->span, "E4004",
+                              "'%s' needs `Self& self`, but '%s' is a shared reference", mname, nc_type_name(bt));
+                ok = false;
+            }
+        } else {
+            nc_expr *target = arrow ? synth_unary(sm, NC_UN_DEREF, base, place_ty) : base;
+            if (excl && (arrow ? bt->pointee_const : lv.is_place && lv.immutable)) {
+                nc_diag_error(NC_DIAG(sm), base->span, "E4004", "'%s' needs `Self& self`, but this %s is immutable", mname,
+                              arrow ? "pointee" : "place");
+                ok = false;
+            }
+            if (!arrow && root_is_mutable_static(base) &&
+                !nc_sema_require_unsafe(sm, base->span, "borrowing a mutable static"))
+                ok = false;
+            recv = synth_unary(sm, excl ? NC_UN_ADDR_MUT : NC_UN_ADDR, target, nc_ty_ref(sm->s, place_ty, !excl));
+            if (!arrow) check_packed_borrow(sm, base);
+        }
+    }
+    uint32_t n = e->u.call.nargs + 1;
+    nc_expr **args = nc_arena_alloc(&sm->s->arena, n * sizeof *args);
+    args[0] = recv;
+    for (uint32_t i = 1; i < n; i++) args[i] = e->u.call.args[i - 1];
+    e->u.call.args = args;
+    e->u.call.nargs = n;
+    callee->kind = NC_E_NAME;
+    callee->u.name = name;
+    callee->binding_kind = NC_BIND_FN;
+    callee->binding = fn;
+    callee->type = nc_ty_error();
+    *first = 1;
+    if (!ok) {
+        for (uint32_t i = 1; i < n; i++) nc_check_value(sm, &e->u.call.args[i], NULL);
+        return true;
+    }
+    *out = fn;
+    nc_coerce(sm, &e->u.call.args[0], fn->params[0], "the receiver");
+    return true;
+}
+
+/* ---- the call-site borrow check (until the borrow checker, Phase 5) -------------------------- */
+
+/* While references are parameters only, every borrow lasts exactly the
+ * call it is an argument of: checking the arguments of each call against
+ * each other enforces NOVAC_MEMORY_MODEL.md §4.1. */
+
+#define PATH_MAX_ELEMS 8
+typedef struct bpath {
+    const void *root;   /* nc_var* or nc_static_info* */
+    int elems[PATH_MAX_ELEMS]; /* field indices; -1: through the reference */
+    unsigned n;
+} bpath;
+
+typedef enum use_kind { U_READ, U_WRITE, U_SHARED, U_EXCL } use_kind;
+
+typedef struct use_item {
+    bpath path;
+    use_kind kind;
+    nc_span span;
+} use_item;
+
+typedef NC_VEC(use_item) use_vec;
+
+/* The checked place `e` as a path; false if it is not one we track (raw
+ * pointers, temporaries). */
+static bool place_path(const nc_expr *e, bpath *out)
+{
+    switch (e->kind) {
+    case NC_E_IMPLICIT: return place_path(e->u.convert.operand, out);
+    case NC_E_NAME:
+        if (e->binding_kind != NC_BIND_VAR && e->binding_kind != NC_BIND_STATIC) return false;
+        out->root = e->binding;
+        out->n = 0;
+        return true;
+    case NC_E_MEMBER:
+    case NC_E_ARROW:
+        if (e->binding_kind != NC_BIND_FIELD) return false;
+        if (e->kind == NC_E_ARROW && !nc_ty_is_ref(e->u.member.base->type)) return false;
+        if (!place_path(e->u.member.base, out)) return false;
+        if (e->kind == NC_E_ARROW && out->n < PATH_MAX_ELEMS) out->elems[out->n++] = -1;
+        if (out->n < PATH_MAX_ELEMS) out->elems[out->n++] = (int)(uintptr_t)e->binding;
+        return true;
+    case NC_E_INDEX: /* elements are not told apart: the whole array */
+        if (!nc_ty_is_array(e->u.index.base->type)) return false;
+        return place_path(e->u.index.base, out);
+    case NC_E_UNARY:
+        if (e->u.unary.op != NC_UN_DEREF || !nc_ty_is_ref(e->u.unary.operand->type)) return false;
+        if (!place_path(e->u.unary.operand, out)) return false;
+        if (out->n < PATH_MAX_ELEMS) out->elems[out->n++] = -1;
+        return true;
+    default: return false;
+    }
+}
+
+static bool overlaps(const bpath *a, const bpath *b)
+{
+    if (a->root != b->root) return false;
+    unsigned n = a->n < b->n ? a->n : b->n;
+    for (unsigned i = 0; i < n; i++)
+        if (a->elems[i] != b->elems[i]) return false;
+    return true;
+}
+
+static void collect_uses(const nc_expr *e, use_kind kind, bool nested, use_vec *out);
+
+static void add_use(const nc_expr *e, use_kind kind, use_vec *out)
+{
+    use_item u;
+    if (place_path(e, &u.path)) {
+        u.kind = kind;
+        u.span = e->span;
+        nc_vec_push(out, u);
+    }
+}
+
+/* Every place an expression uses, and how. Inside a nested call a borrow
+ * ends before the outer call starts: it counts as a read (`&`) or a write
+ * (`&mut`). */
+static void collect_uses(const nc_expr *e, use_kind kind, bool nested, use_vec *out)
+{
+    if (!e) return;
+    switch (e->kind) {
+    case NC_E_NAME:
+        add_use(e, kind, out);
+        return;
+    case NC_E_MEMBER:
+    case NC_E_ARROW:
+    case NC_E_INDEX:
+        add_use(e, kind, out);
+        if (e->kind == NC_E_INDEX) collect_uses(e->u.index.index, U_READ, nested, out);
+        if (e->kind == NC_E_ARROW && !nc_ty_is_ref(e->u.member.base->type)) collect_uses(e->u.member.base, U_READ, nested, out);
+        if (e->kind == NC_E_INDEX && !nc_ty_is_array(e->u.index.base->type)) collect_uses(e->u.index.base, U_READ, nested, out);
+        return;
+    case NC_E_UNARY:
+        switch (e->u.unary.op) {
+        case NC_UN_ADDR:
+            collect_uses(e->u.unary.operand, nc_ty_is_ref(e->type) && !nested ? U_SHARED : U_READ, nested, out);
+            return;
+        case NC_UN_ADDR_MUT:
+            collect_uses(e->u.unary.operand, nc_ty_is_ref(e->type) && !nested ? U_EXCL : U_WRITE, nested, out);
+            return;
+        case NC_UN_PREINC: case NC_UN_PREDEC: case NC_UN_POSTINC: case NC_UN_POSTDEC:
+            collect_uses(e->u.unary.operand, U_WRITE, nested, out);
+            return;
+        case NC_UN_DEREF:
+            add_use(e, kind, out);
+            if (!nc_ty_is_ref(e->u.unary.operand->type)) collect_uses(e->u.unary.operand, U_READ, nested, out);
+            return;
+        default: collect_uses(e->u.unary.operand, U_READ, nested, out); return;
+        }
+    case NC_E_BINARY:
+    case NC_E_ASSIGN:
+        collect_uses(e->u.binary.lhs, e->kind == NC_E_ASSIGN ? U_WRITE : U_READ, nested, out);
+        collect_uses(e->u.binary.rhs, U_READ, nested, out);
+        return;
+    case NC_E_COND:
+        collect_uses(e->u.cond.cond, U_READ, nested, out);
+        collect_uses(e->u.cond.then_e, U_READ, nested, out);
+        collect_uses(e->u.cond.else_e, U_READ, nested, out);
+        return;
+    case NC_E_CALL:
+        for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+            const nc_expr *a = e->u.call.args[i];
+            while (a->kind == NC_E_IMPLICIT) a = a->u.convert.operand;
+            /* a reference parameter passed on: a read (shared) or write (exclusive) of its referent */
+            if (nc_ty_is_ref(a->type) && a->kind == NC_E_NAME) {
+                use_item u;
+                if (place_path(a, &u.path) && u.path.n < PATH_MAX_ELEMS) {
+                    u.path.elems[u.path.n++] = -1;
+                    u.kind = a->type->pointee_const ? U_READ : U_WRITE;
+                    u.span = a->span;
+                    nc_vec_push(out, u);
+                }
+                continue;
+            }
+            collect_uses(a, U_READ, true, out);
+        }
+        return;
+    case NC_E_CONVERT:
+    case NC_E_IMPLICIT: collect_uses(e->u.convert.operand, kind, nested, out); return;
+    case NC_E_BUILTIN: collect_uses(e->u.builtin.operand, U_READ, nested, out); return;
+    case NC_E_AGGREGATE:
+        for (uint32_t i = 0; i < e->u.agg.nelems; i++) collect_uses(e->u.agg.elems[i], U_READ, nested, out);
+        return;
+    default: return;
+    }
+}
+
+static const char *path_name(nc_sema *sm, const bpath *p, bool is_static)
+{
+    return nc_sema_sym(sm, is_static ? ((const nc_static_info *)p->root)->name : ((const nc_var *)p->root)->name);
+}
+
+static bool root_is_static(const nc_expr *e)
+{
+    while (e->kind != NC_E_NAME) {
+        if (e->kind == NC_E_IMPLICIT || e->kind == NC_E_CONVERT) e = e->u.convert.operand;
+        else if (e->kind == NC_E_MEMBER || e->kind == NC_E_ARROW) e = e->u.member.base;
+        else if (e->kind == NC_E_INDEX) e = e->u.index.base;
+        else if (e->kind == NC_E_UNARY) e = e->u.unary.operand;
+        else return false;
+    }
+    return e->binding_kind == NC_BIND_STATIC;
+}
+
+static void check_call_borrows(nc_sema *sm, nc_expr *e, bool two_phase_receiver)
+{
+    uint32_t n = e->u.call.nargs;
+    use_vec *per = nc_xcalloc(n ? n : 1, sizeof *per);
+    for (uint32_t i = 0; i < n; i++) {
+        nc_expr *a = e->u.call.args[i];
+        while (a->kind == NC_E_IMPLICIT) a = a->u.convert.operand;
+        if (nc_ty_is_ref(a->type) && a->kind == NC_E_NAME) {
+            /* passing a reference parameter on reborrows its referent */
+            use_item u;
+            if (place_path(a, &u.path) && u.path.n < PATH_MAX_ELEMS) {
+                u.path.elems[u.path.n++] = -1;
+                u.kind = a->type->pointee_const ? U_SHARED : U_EXCL;
+                u.span = a->span;
+                nc_vec_push(&per[i], u);
+            }
+        } else {
+            collect_uses(a, U_READ, false, &per[i]);
+        }
+    }
+    bool reported = false;
+    for (uint32_t i = 0; i < n && !reported; i++)
+        for (size_t x = 0; x < per[i].len && !reported; x++) {
+            use_item *ui = &per[i].data[x];
+            if (ui->kind != U_SHARED && ui->kind != U_EXCL) continue; /* only borrows last for the call */
+            for (uint32_t j = i + 1; j < n && !reported; j++)
+                for (size_t y = 0; y < per[j].len && !reported; y++) {
+                    use_item *uj = &per[j].data[y];
+                    if (!overlaps(&ui->path, &uj->path)) continue;
+                    const char *nm = path_name(sm, &ui->path, root_is_static(e->u.call.args[i]));
+                    if (ui->kind == U_EXCL) {
+                        /* Two-phase: the receiver's `&mut` is activated after the
+                         * arguments are evaluated, so reads in them are allowed. */
+                        if (i == 0 && two_phase_receiver && (uj->kind == U_READ)) continue;
+                        nc_diag_error(NC_DIAG(sm), uj->span, "E5012",
+                                      "cannot use '%s' here: argument %u borrows it exclusively for the call", nm, i + 1);
+                    } else if (uj->kind == U_EXCL || uj->kind == U_WRITE) {
+                        nc_diag_error(NC_DIAG(sm), uj->span, "E5011",
+                                      "cannot borrow '%s' exclusively or modify it here: argument %u borrows it for the call",
+                                      nm, i + 1);
+                    } else {
+                        continue;
+                    }
+                    nc_diag_note(NC_DIAG(sm), ui->span, "the borrow is here");
+                    reported = true;
+                }
+        }
+    for (uint32_t i = 0; i < n; i++) nc_vec_free(&per[i]);
+    free(per);
+}
+
 static const nc_type *check_call(nc_sema *sm, nc_expr *e)
 {
     nc_expr *callee = e->u.call.callee;
     nc_fn_info *fn = NULL;
+    uint32_t first = 0;
+    bool is_method = false;
+    if (method_call(sm, e, &fn, &first)) {
+        if (!fn) return fail(e);
+        is_method = first == 1;
+        goto arguments;
+    }
     const nc_type *bt = check_builtin_call(sm, e);
     if (bt) return bt;
     if (name_as_type(sm, callee)) {
@@ -1545,6 +1989,7 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
                           "called expression is not a function (it has type '%s')", nc_type_name(t));
     }
 
+arguments:
     if (fn && (fn->variadic ? e->u.call.nargs < fn->nparams : e->u.call.nargs != fn->nparams)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %s%u argument%s, but %u %s given",
                       nc_sema_sym(sm, fn->decl->u.fn.name), fn->variadic ? "at least " : "", fn->nparams,
@@ -1552,7 +1997,7 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
         nc_diag_note(NC_DIAG(sm), fn->decl->u.fn.name_span, "'%s' is declared here",
                      nc_sema_sym(sm, fn->decl->u.fn.name));
     }
-    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+    for (uint32_t i = first; i < e->u.call.nargs; i++) {
         const nc_type *pt = fn && i < fn->nparams ? fn->params[i] : NULL;
         nc_check_value(sm, &e->u.call.args[i], pt);
         if (pt) {
@@ -1566,6 +2011,7 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
         }
     }
     if (!fn) return fail(e);
+    check_call_borrows(sm, e, is_method && fn->self_kind == NC_SELF_EXCLUSIVE);
     if (fn->is_import) {
         char what[96];
         snprintf(what, sizeof what, "calling the C function '%s'", nc_sema_sym(sm, fn->decl->u.fn.name));
@@ -1715,7 +2161,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_NULL: return set_type(e, nc_ty_null());
     case NC_E_NONE: return unsupported(sm, e, "`none` (optional types) is", 6);
     case NC_E_SOME: return unsupported(sm, e, "`some` (optional types) is", 6);
-    case NC_E_SELF: return unsupported(sm, e, "`self` is", 5);
+    case NC_E_SELF: return self_to_name(sm, e) ? check_name(sm, e) : e->type;
     case NC_E_INDEX: return index_access(sm, e, nc_check_value(sm, &e->u.index.base, NULL));
     case NC_E_MEMBER: return check_member(sm, e);
     case NC_E_ARROW: return check_member(sm, e);

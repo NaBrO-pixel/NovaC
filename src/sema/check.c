@@ -457,6 +457,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 
     nc_fn_info *fn = nc_arena_alloc(&sm->s->arena, sizeof *fn);
     fn->decl = d;
+    fn->owner = d->u.fn.impl ? sm->self_type : NULL;
     fn->is_c = is_c;
     fn->is_import = is_c && is_import;
     fn->variadic = d->u.fn.variadic && fn->is_import;
@@ -473,10 +474,28 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->param_const = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->param_const);
     for (uint32_t i = 0; i < fn->nparams; i++) {
         nc_param *p = &d->u.fn.params[i];
+        sm->allow_ref = true; /* a parameter may be a reference */
         const nc_type *t = nc_sema_resolve_type(sm, p->type, &fn->param_const[i]);
+        sm->allow_ref = false;
         if (p->is_self) {
-            nc_diag_error(NC_DIAG(sm), p->span, "E9001", "`self` parameters are not implemented in this version (Phase 5)");
-            t = nc_ty_error();
+            /* The receiver: first, of type Self, const Self& or Self& (NOVAC_TYPE_SYSTEM.md §6). */
+            const nc_type *owner = fn->owner;
+            nc_self_kind k = NC_SELF_NONE;
+            if (owner && t == owner) k = NC_SELF_VALUE;
+            else if (owner && nc_ty_is_ref(t) && t->elem == owner) k = t->pointee_const ? NC_SELF_SHARED : NC_SELF_EXCLUSIVE;
+            if (!owner) {
+                nc_diag_error(NC_DIAG(sm), p->span, "E4091", "only a method in an impl block has a `self` parameter");
+                t = nc_ty_error();
+            } else if (i != 0) {
+                nc_diag_error(NC_DIAG(sm), p->span, "E4091", "`self` must be the first parameter");
+                t = nc_ty_error();
+            } else if (k == NC_SELF_NONE && !nc_ty_is_error(t)) {
+                nc_diag_error(NC_DIAG(sm), p->span, "E4091", "`self` must have type `Self`, `const Self&` or `Self&`, not '%s'",
+                              nc_type_name(t));
+                t = nc_ty_error();
+            } else {
+                fn->self_kind = k;
+            }
         } else if (nc_ty_is_void(t)) {
             nc_diag_error(NC_DIAG(sm), p->span, "E4005", "parameter '%s' cannot have type 'void'", nc_sema_sym(sm, p->name));
             t = nc_ty_error();
@@ -494,7 +513,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         snprintf(what, sizeof what, "the result of '%s'", name);
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
     }
-    nc_vec_push(&sm->fns, fn);
+    if (fn->owner) nc_vec_push(&sm->methods, fn); /* found through the type, not by name */
+    else nc_vec_push(&sm->fns, fn);
     d->u.fn.info = fn;
     d->sema = fn;
     return fn;
@@ -504,11 +524,13 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
 {
     nc_decl *d = fn->decl;
     sm->cur_fn = fn;
+    sm->self_type = fn->owner;
     nc_scope_push(sm);
     for (uint32_t i = 0; i < d->u.fn.nparams; i++) {
         nc_param *p = &d->u.fn.params[i];
-        if (p->is_self) continue;
-        p->var = nc_scope_declare(sm, p->name, fn->params[i], fn->param_const[i], p->span);
+        /* `self` is a keyword, so its scope entry cannot clash with a user name. */
+        nc_sym name = p->is_self ? nc_intern_cstr(&sm->s->strtab, "self") : p->name;
+        p->var = nc_scope_declare(sm, name, fn->params[i], fn->param_const[i], p->span);
     }
     /* Parameters and the body's outermost block share one scope, as in C. */
     bool term = false;
@@ -522,6 +544,63 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     }
     nc_scope_pop(sm);
     sm->cur_fn = NULL;
+    sm->self_type = NULL;
+}
+
+nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
+{
+    for (size_t i = 0; i < sm->methods.len; i++)
+        if (sm->methods.data[i]->owner == owner && sm->methods.data[i]->decl->u.fn.name == name) return sm->methods.data[i];
+    return NULL;
+}
+
+/* impl T { ... }: declares T's methods and associated functions. */
+typedef NC_VEC(nc_fn_info *) fn_vec;
+
+static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
+{
+    nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
+    if (d->u.impl.ngeneric || d->u.impl.iface) {
+        nc_diag_error(NC_DIAG(sm), d->span, "E9001", "%s are not implemented in this version (Phase 6)",
+                      d->u.impl.iface ? "interface implementations" : "generic impl blocks");
+        return;
+    }
+    bool c;
+    const nc_type *t = nc_sema_resolve_type(sm, d->u.impl.target, &c);
+    if (nc_ty_is_error(t)) return;
+    if (!nc_ty_is_struct(t) && !nc_ty_is_union(t) && !nc_ty_is_enum(t)) {
+        nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
+                      "methods can only be given to a struct, union or enum declared in this module, not '%s'",
+                      nc_type_name(t));
+        return;
+    }
+    if (t == sm->s->c_void) {
+        nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093", "'c_void' is not declared in this module");
+        return;
+    }
+    sm->self_type = t;
+    for (uint32_t i = 0; i < d->u.impl.nitems; i++) {
+        nc_decl *m = d->u.impl.items[i];
+        if (m->u.fn.has_extern) {
+            nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E9001",
+                          "extern \"C\" methods are not implemented in this version; declare a free function");
+            continue;
+        }
+        nc_fn_info *prev = nc_sema_find_method(sm, t, m->u.fn.name);
+        if (prev) {
+            nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E3002", "'%s' already has a method named '%s'", nc_type_name(t),
+                          nc_sema_sym(sm, m->u.fn.name));
+            nc_diag_note(NC_DIAG(sm), prev->decl->u.fn.name_span, "previous definition is here");
+            continue;
+        }
+        if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) {
+            nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E9001", "destructors are not implemented in this version (Phase 5)");
+            continue;
+        }
+        nc_fn_info *fn = declare_function(sm, m);
+        if (m->u.fn.body) nc_vec_push(to_check, fn);
+    }
+    sm->self_type = NULL;
 }
 
 /* Unmangled symbols (extern "C" functions, @export statics) must be unique
@@ -587,19 +666,22 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     /* Signatures first, so that every function can be called from anywhere;
      * then every other declaration, so that errors in unused ones are
      * reported; then the bodies. */
-    NC_VEC(nc_fn_info *) to_check = {0};
+    fn_vec to_check = {0};
     for (size_t i = 0; i < sm.msyms.len; i++) {
         if (sm.msyms.data[i].kind != NC_MSYM_FN) continue;
         nc_fn_info *fn = declare_function(&sm, sm.msyms.data[i].decl);
         sm.msyms.data[i].info = fn;
         if (fn->decl->u.fn.body) nc_vec_push(&to_check, fn);
     }
+    for (uint32_t i = 0; i < m->ndecls; i++)
+        if (m->decls[i]->kind == NC_D_IMPL) declare_impl(&sm, m->decls[i], &to_check);
     nc_sema_resolve_decls(&sm);
     check_symbols(&sm);
     for (size_t i = 0; i < to_check.len; i++) check_function(&sm, to_check.data[i]);
 
     nc_vec_free(&to_check);
     nc_vec_free(&sm.fns);
+    nc_vec_free(&sm.methods);
     nc_vec_free(&sm.msyms);
     nc_vec_free(&sm.scope);
     nc_vec_free(&sm.marks);

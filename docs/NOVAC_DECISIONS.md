@@ -802,6 +802,33 @@ covers direct calls in both directions. APIs that take callbacks (`qsort`,
 `signal`) wait for Phase 6; `@callconv(c)` on function types moves with
 them.
 
+## D-047 — References arrive before the borrow checker, as parameters only
+
+**Status:** Accepted (Phase 5, step 5a-1; lifted by the borrow checker in 5a-3)
+
+**Context.** Methods need references (`const Self&`, `Self&`), but checking
+references in general needs non-lexical liveness on NIR (D-013), which is
+the largest single piece of Phase 5. Shipping references without any
+check would let safe code create dangling or aliasing references.
+
+**Decision.** Until the borrow checker exists, a reference type may only
+be the type of a parameter (including `self`). Reference locals, results,
+fields and assignments to reference parameters are E9001. Every reference
+is then created for one call, as an argument, and lives exactly as long as
+that call, so checking the arguments of each call against each other
+enforces NOVAC_MEMORY_MODEL.md §4.1: an argument borrowed exclusively
+conflicts with any other use of an overlapping place in the same call
+(E5012), and one borrowed shared with an exclusive borrow or a write
+(E5011). Borrows inside a nested call end before the outer call and count
+as uses. The receiver's exclusive borrow is two-phase: reads in the other
+arguments are allowed (`v.push(v.len())`). A reference to a mutable static
+needs `unsafe`. A reference converts to a raw pointer of the same or more
+constness.
+
+**Consequences.** Programs written now stay valid when the restriction is
+lifted. Until then, values are returned by value, and pointers stand in
+for stored references (in unsafe code).
+
 ---
 
 ## Outstanding questions

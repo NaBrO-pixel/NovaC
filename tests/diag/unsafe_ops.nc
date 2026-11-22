@@ -31,3 +31,9 @@ void f(i32* p, S* s, const i32* c, U u) {
     }
 }
 unsafe void inside(i32* p) { *p = 1; }      // an unsafe function body is an unsafe context
+void by_ref(const i32& r) { }
+void g() {
+    by_ref(&counter);                       // ERROR E6003
+    by_ref(&FIXED);
+    unsafe { by_ref(&counter); }
+}

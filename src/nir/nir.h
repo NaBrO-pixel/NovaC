@@ -177,6 +177,7 @@ typedef struct nc_nir_fn {
     bool is_public;
     bool is_c;                 /* the C calling convention, symbol info->symbol */
     bool is_import;            /* defined in C: no blocks */
+    const char *owner;         /* a method's impl type, for the symbol, or NULL */
     const nc_type *ret;
     nc_nir_local *locals;   /* parameters first, in order */
     uint32_t nlocals, cap_locals;

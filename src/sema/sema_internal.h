@@ -41,6 +41,9 @@ typedef struct nc_sema {
     bool fallthrough_ok;           /* checking the last statement of a non-final case */
     uint64_t list_elems;           /* array elements expanded by initialiser lists so far */
     nc_mode mode;                  /* the module's @mode (NOVAC_MEMORY_MODEL.md §2) */
+    const nc_type *self_type;      /* inside an impl block: `Self` */
+    bool allow_ref;                /* resolving a parameter type: a top-level reference is allowed */
+    NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
     unsigned unsafe_depth;         /* nesting of `unsafe { }` blocks */
 } nc_sema;
 
@@ -58,6 +61,8 @@ nc_var *nc_scope_use(nc_sema *sm, nc_sym name, nc_span span, bool *poisoned);
 /* Declares in the innermost scope; reports E3002 on redeclaration. */
 nc_var *nc_scope_declare(nc_sema *sm, nc_sym name, const nc_type *type, bool is_const, nc_span span);
 nc_fn_info *nc_sema_find_fn(nc_sema *sm, nc_sym name);
+/* A method or associated function of `owner`, or NULL. */
+nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name);
 nc_module_sym *nc_sema_find_module_sym(nc_sema *sm, nc_sym name);
 /* The value of a constexpr, evaluating it on first use (E3005 on cycles). */
 nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms);

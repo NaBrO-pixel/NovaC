@@ -122,7 +122,8 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
     case NC_TY_STRUCT:
     case NC_TY_UNION: return aggregate_type(g, t->agg);
     case NC_TY_ENUM: return llvm_type(g, t->en->underlying);
-    case NC_TY_PTR: return g->ptr_ty;
+    case NC_TY_PTR:
+    case NC_TY_REF: return g->ptr_ty;
     case NC_TY_PRIM: break;
     default: nc_ice("codegen", "unexpected type");
     }
@@ -1231,6 +1232,13 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         free(ps);
         char name[512];
         mangle(&g, f->name, name, sizeof name);
+        if (f->owner) { /* _NC<module>M<Type><method>: replace the item path after the 'M' */
+            const char *meth = nc_sym_str(&s->strtab, f->name);
+            char item[300];
+            snprintf(item, sizeof item, "M%zu%s", strlen(meth), meth);
+            size_t prefix = strlen(name) - strlen(item);
+            snprintf(name + prefix, sizeof name - prefix, "M%zu%s%zu%s", strlen(f->owner), f->owner, strlen(meth), meth);
+        }
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
         LLVMSetLinkage(g.fn_vals[i], f->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
         common_fn_attrs(&g, g.fn_vals[i]);

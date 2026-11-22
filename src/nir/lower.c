@@ -793,7 +793,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         if (e->u.unary.op == NC_UN_ADDR || e->u.unary.op == NC_UN_ADDR_MUT) {
             nc_rvalue rv = {0};
             rv.kind = NC_RV_ADDR;
-            rv.a = op_place(lower_place(lx, e->u.unary.operand), e->span);
+            rv.a = op_place(place_of(lx, e->u.unary.operand), e->span); /* `make().m()`: a temporary */
             return emit_rv(lx, e->type, rv, e->span);
         }
         return lower_unary(lx, e);
@@ -811,7 +811,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_IMPLICIT: {
         nc_operand x = lower_expr(lx, e->u.convert.operand);
         nc_cast_kind k = nc_ty_is_float(e->type) ? NC_CAST_FLOAT_RESIZE
-                         : nc_ty_is_ptr(e->type) ? NC_CAST_NOP /* T* -> const T* */
+                         : nc_ty_is_addr(e->type) ? NC_CAST_NOP /* T* -> const T*, T& -> const T& or T* */
                                                  : NC_CAST_INT_RESIZE;
         return emit_cast(lx, k, x, e->type, e->span); /* lossless by construction */
     }
@@ -1103,9 +1103,16 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
     nm->file = m->file;
     module_name(s, m, &nm->name);
 
-    uint32_t nfn = 0;
-    for (uint32_t i = 0; i < m->ndecls; i++)
-        if (m->decls[i]->kind == NC_D_FUNCTION && m->decls[i]->u.fn.info) nfn++;
+    /* Free functions, then methods in impl blocks. */
+    NC_VEC(nc_decl *) fdecls = {0};
+    for (uint32_t i = 0; i < m->ndecls; i++) {
+        nc_decl *d = m->decls[i];
+        if (d->kind == NC_D_FUNCTION && d->u.fn.info) nc_vec_push(&fdecls, d);
+        if (d->kind == NC_D_IMPL)
+            for (uint32_t k = 0; k < d->u.impl.nitems; k++)
+                if (d->u.impl.items[k]->u.fn.info) nc_vec_push(&fdecls, d->u.impl.items[k]);
+    }
+    uint32_t nfn = (uint32_t)fdecls.len;
     nm->fns = nc_xcalloc(nfn ? nfn : 1, sizeof *nm->fns);
     uint32_t nst = 0;
     for (uint32_t i = 0; i < m->ndecls; i++)
@@ -1126,9 +1133,8 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         ns->export_symbol = st->export_symbol;
         if (st->export_symbol) ns->is_public = true;
     }
-    for (uint32_t i = 0; i < m->ndecls; i++) {
-        nc_decl *d = m->decls[i];
-        if (d->kind != NC_D_FUNCTION || !d->u.fn.info) continue;
+    for (size_t i = 0; i < fdecls.len; i++) {
+        nc_decl *d = fdecls.data[i];
         nc_nir_fn *f = nc_xcalloc(1, sizeof *f);
         f->info = d->u.fn.info;
         f->name = d->u.fn.name;
@@ -1139,8 +1145,10 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         f->is_c = f->info->is_c;
         f->is_import = f->info->is_import;
         if (f->is_c) f->is_public = true; /* C symbols are external */
+        if (f->info->owner) f->owner = f->info->owner->name; /* mangled as Type.method (NOVAC_ABI.md §7) */
         nm->fns[nm->nfns++] = f;
     }
+    nc_vec_free(&fdecls);
 
     lowerer lx;
     memset(&lx, 0, sizeof lx);

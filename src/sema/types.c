@@ -50,6 +50,19 @@ const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_con
     return t;
 }
 
+const nc_type *nc_ty_ref(nc_session *s, const nc_type *referent, bool shared)
+{
+    for (const nc_type *t = s->types; t; t = t->next)
+        if (t->kind == NC_TY_REF && t->elem == referent && t->pointee_const == shared) return t;
+    nc_type *t = new_type(s, NC_TY_REF);
+    t->elem = referent;
+    t->pointee_const = shared;
+    t->name = format_name(s, shared ? "const %s&" : "%s&", nc_type_name(referent), 0);
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
 const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len)
 {
     for (const nc_type *t = s->types; t; t = t->next)
@@ -96,6 +109,8 @@ bool nc_ty_is_bool(const nc_type *t) { return t && t->kind == NC_TY_PRIM && t->p
 bool nc_ty_is_void(const nc_type *t) { return t && t->kind == NC_TY_PRIM && t->prim == NC_PRIM_VOID; }
 bool nc_ty_is_ptr(const nc_type *t) { return t && t->kind == NC_TY_PTR; }
 bool nc_ty_is_null(const nc_type *t) { return t && t->kind == NC_TY_NULL; }
+bool nc_ty_is_ref(const nc_type *t) { return t && t->kind == NC_TY_REF; }
+bool nc_ty_is_addr(const nc_type *t) { return t && (t->kind == NC_TY_PTR || t->kind == NC_TY_REF); }
 bool nc_ty_is_array(const nc_type *t) { return t && t->kind == NC_TY_ARRAY; }
 bool nc_ty_is_struct(const nc_type *t) { return t && t->kind == NC_TY_STRUCT; }
 bool nc_ty_is_union(const nc_type *t) { return t && t->kind == NC_TY_UNION; }
@@ -139,7 +154,8 @@ uint64_t nc_ty_size(const nc_type *t)
         case NC_PRIM_VOID: return 0;
         default: return 8;
         }
-    case NC_TY_PTR: return 8; /* every version-1 target is 64-bit (D-023) */
+    case NC_TY_PTR:
+    case NC_TY_REF: return 8; /* every version-1 target is 64-bit (D-023) */
     case NC_TY_ARRAY: return t->len * nc_ty_size(t->elem);
     case NC_TY_STRUCT: case NC_TY_UNION: return t->agg->size;
     case NC_TY_ENUM: return nc_ty_size(nc_ty_repr(t));

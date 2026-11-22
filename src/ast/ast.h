@@ -401,6 +401,7 @@ typedef enum nc_decl_kind {
     NC_D_TYPEDEF,
     NC_D_STATIC,
     NC_D_CONSTEXPR,
+    NC_D_IMPL,
     NC_D_UNSUPPORTED,
 } nc_decl_kind;
 
@@ -426,6 +427,7 @@ struct nc_decl {
             bool variadic;
             nc_stmt *body;      /* NULL for a declaration without body */
             struct nc_fn_info *info; /* set by sema; NULL for a rejected duplicate */
+            struct nc_decl *impl;    /* the enclosing impl block, for methods */
         } fn;
         struct {
             nc_sym name;
@@ -449,6 +451,14 @@ struct nc_decl {
             nc_type_expr *type;
             nc_init *init;         /* STATIC: may be NULL; CONSTEXPR: an expression */
         } var; /* TYPEDEF, STATIC, CONSTEXPR */
+        struct {
+            nc_type_expr *target;  /* the type the methods belong to */
+            nc_type_expr *iface;   /* `impl I for T`: the interface (Phase 6), or NULL */
+            uint32_t ngeneric;
+            nc_span generic_span;
+            nc_decl **items;       /* FUNCTION declarations */
+            uint32_t nitems;
+        } impl;
         const char *unsupported; /* "import", ... */
     } u;
     void *sema; /* the symbol semantic analysis created for this declaration */

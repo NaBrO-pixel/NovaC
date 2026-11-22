@@ -217,7 +217,9 @@ comparison; `T*` and `const T*` operands meet at `const T*`.
 ### 3.7 References: `T&`, `const T&`
 
 Non-null, aligned, always pointing to a valid, initialised `T` for as long
-as the reference is usable. `const T&` is shared (many may coexist; the
+as the reference is usable. Since Phase 5a-1, references are implemented
+as parameter types; locals, results and fields of reference type follow
+with the borrow checker (D-047). `*r` and `r->f` are safe. `const T&` is shared (many may coexist; the
 referent cannot be mutated through it except via interior mutability, §4.4);
 `T&` is exclusive. Creation: `&x` → `const T&`, `&mut x` → `T&`. Rules
 for their validity are the borrow rules (NOVAC_MEMORY_MODEL.md §4).
@@ -358,7 +360,12 @@ The receiver is the first parameter named `self`, of type `Self`,
 `const Self&` or `Self&`. Method call `p.len()` auto-references `p` as
 needed (`&p` for `const Self&`, `&mut p` for `Self&` — the latter requires
 `p` to be mutable and is a visible exclusive borrow in borrow checking).
-Associated functions without `self` are called as `Point.origin()`.
+Associated functions without `self` are called as `Point.origin()`,
+and inside the impl block as `Self.origin()`. Through a reference or
+pointer the call is `r->len()`; `.` on one is E4011 (D-006).
+
+**Implemented in Phase 5a-1**, except destructors (5a-2). Until the
+borrow checker (5a-3), references may only be parameters (D-047).
 
 **Destructors.** A method `void drop(Self& self)` in an inherent `impl` is
 the type's destructor. It cannot be called directly (E5030); use
@@ -464,6 +471,9 @@ type where a type is expected is E3006.
 | E4089 | array length that is not a constant of at least 1, or a type larger than 2^47 bytes |
 | E9005 | initialiser lists for arrays in one module expand to more than 2^22 elements (implementation limit; `{}` has no limit) |
 | E4090 | enum underlying type that is not an integer type |
+| E4091 | `self` parameter outside a method, not first, or not of type `Self`, `const Self&` or `Self&` |
+| E4092 | associated function (no `self`) called with method syntax `x.f()` |
+| E4093 | `impl` for a type that is not a struct, union or enum of this module |
 | W4001 | expression statement whose result is unused |
 | W4002 | division by a constant zero (always panics at run time) |
 
