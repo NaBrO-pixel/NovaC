@@ -7,7 +7,7 @@ specified in NOVAC_ABI.md §10.2.
 
 ## 1. Status
 
-**Verified.** Fourteen kernel modules have been ported to NovaC. NovarisOS
+**Verified.** Eighteen kernel modules have been ported to NovaC. NovarisOS
 builds with them in place of their C originals and passes its own amd64
 test. That test boots the kernel under QEMU, runs the kernel's bring-up
 self-checks and compares the guest's output with the same programs run on
@@ -29,6 +29,10 @@ Linux. Results:
 | `tcp` | 1,062 | `tests/novarisos/kernel/tcp.nc` | TCP with a send window, Reno congestion control and reassembly: sequence arithmetic that wraps (`+%`, `bitcast::<i32>`), a C enum as `c_int` constants, `extern "C"` functions handed to C as function pointers |
 | `pe64` | 461 | `tests/novarisos/kernel/pe64.nc` | the PE32+ and DLL loader: eight `goto done` become early returns, CR3 switches in `asm`, thunks written as machine code |
 | `idt64` | 361 | `tests/novarisos/kernel/idt64.nc` | the IDT, PIC remap and interrupt dispatch: a table of nullable C handlers as `c_void*`, the assembly entry stubs' addresses taken from their names |
+| `paging64` | 282 | `tests/novarisos/kernel/paging64.nc` | four-level paging through a recursive PML4 slot: page tables reached through addresses built with `ptr_from_addr`, `invlpg` |
+| `elf64` | 208 | `tests/novarisos/kernel/elf64.nc` | the ELF loader for every user program in the test: a loop that breaks out with an error code becomes a function, so CR3 is restored on every path |
+| `fb64` | 189 | `tests/novarisos/kernel/fb64.nc` | the linear framebuffer through the uncacheable MMIO window, `/dev/fb0` |
+| `sock64` | 182 | `tests/novarisos/kernel/sock64.nc` | Unix-domain sockets: connection queues of crossed pipes |
 
 The memory allocators are not peripheral. Every page table, process and
 kernel heap allocation in the test goes through the NovaC `pmm64` and
@@ -53,7 +57,7 @@ with the same objects printed 44 ms (and 157 ms for the upload, against
 The test detects breakage. With `pmm64_alloc_frame` changed so that it
 never marks a frame used, the kernel faults repeatedly and `run.sh` fails.
 
-**Not yet done.** The other 19 C files of the amd64 kernel (20,705
+**Not yet done.** The other 15 C files of the amd64 kernel (19,844
 lines) have not been ported. §4 lists what each one needs. The 32-bit
 kernel cannot be ported, because NovaC has no 32-bit target (D-023).
 
@@ -140,7 +144,7 @@ Counts are from the 33 C files in `Makefile.amd64`'s `OBJS`.
 
 | Needs | Files | Approach |
 | --- | --- | --- |
-| Nothing beyond §3 | `win32_64`, `sock64`, `fb64`, `elf64`, `rtl8139_64`, `proc64`, `pipe64`, `paging64`, `wmdev64`, `input64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
+| Nothing beyond §3 | `win32_64`, `rtl8139_64`, `proc64`, `pipe64`, `wmdev64`, `input64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
 | `#if` on build flags | `sched64`, `inet64`, `kmain64`, `syscall64`; `kstring`, `net` and `tcp` (done) | Implemented for values (D-050): `#ifndef X / #define X default` is `@config constexpr T X = default;`, set by the same `-D` flag, and `#if X` is an ordinary `if` on the constant. Conditional declarations need `@cfg` (Phase 6, F-505) |
 | Function pointers | `net`, `tcp`, `idt64`, `vmspace64` and `pmm64` (done) | Implemented (D-049): `int (*f)(uint64_t)` from C is `@callconv(c) c_int fn(u64)`; a pointer only NovaC code uses can be `i32 fn(u64)`. They are never null. A C variable that starts NULL and is set later by registration gets a non-null default function (`net`'s `tcp_input`). A struct field C may leave NULL is `c_void*`, converted with `ptr_cast` after the null check (`netdev_t.send`) |
 | `goto` | `kmain64` (2), `syscall64` (1); `pe64` (8) and `vmspace64` (3) done | `goto` is excluded (D-034). Every one found so far jumps forward to a shared exit: an early `return` when the exit does nothing on that path (`pe64`), a helper function when it does (`vmspace64`). `defer` (Phase 6) will cover cleanup paths |
@@ -154,8 +158,7 @@ would let the stubs move. The trampoline starts in 16-bit mode and has
 no NovaC equivalent.
 
 Recommended order: the remaining leaf drivers first (`rtl8139_64`,
-`fb64`), then the memory system around the modules already
-ported (`paging64`), then processes and
+`input64`), then processes and
 filesystems, and `syscall64` and `kmain64` last. Add each module to
 `tests/novarisos/kernel/` and run `make novarisos-test`.
 
