@@ -1,0 +1,8 @@
+(module pa (attr mode (name kernel))
+  (fn f unsafe (ret void) (params (param u16 port) (param u8 v) (param u64 x))
+    (block
+      (asm "nop" (out) (in) (clobbers))
+      (asm volatile "outb %0, %1" (out) (in "a" (name v) "Nd" (name port)) (clobbers))
+      (asm volatile "mov %%cr3, %[out]" (out [out] "=r" (name x)) (in) (clobbers "memory"))
+      (asm "addq $1, %0" (out "+r" (name x)) (in) (clobbers "cc" "memory"))
+      (asm "lgdt %0" (out) (in "m" (name x)) (clobbers)))))

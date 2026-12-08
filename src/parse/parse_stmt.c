@@ -95,6 +95,77 @@ static nc_stmt *unsupported(nc_parser *p, const char *what, int phase)
     return s;
 }
 
+/* asm_operands = [ "[" IDENT "]" ] STRING "(" expr ")" { "," ... } */
+static void asm_operands(nc_parser *p, nc_asm_operand **out, uint32_t *n)
+{
+    NC_VEC(nc_asm_operand) ops = {0};
+    if (nc_p_at(p, NC_T_STRING_LIT) || nc_p_at(p, NC_T_LBRACKET)) {
+        do {
+            nc_asm_operand op = {0};
+            op.span = nc_p_cur_span(p);
+            if (nc_p_accept(p, NC_T_LBRACKET)) {
+                if (nc_p_at(p, NC_T_IDENT)) op.name = nc_p_advance(p)->v.sym;
+                else nc_p_expected(p, "an operand name");
+                nc_p_expect(p, NC_T_RBRACKET, "']'");
+            }
+            if (!nc_p_at(p, NC_T_STRING_LIT)) {
+                nc_p_expected(p, "a constraint string");
+                break;
+            }
+            op.constraint = nc_p_advance(p)->v.sym;
+            if (!nc_p_expect(p, NC_T_LPAREN, "'(' before the operand")) break;
+            op.expr = nc_parse_expr(p);
+            nc_p_expect(p, NC_T_RPAREN, "')' after the operand");
+            op.span = nc_span_join(op.span, nc_p_prev(p)->span);
+            nc_vec_push(&ops, op);
+        } while (nc_p_accept(p, NC_T_COMMA) && !p->panic);
+    }
+    *n = (uint32_t)ops.len;
+    *out = ops.len ? nc_arena_memdup(&p->s->arena, ops.data, ops.len * sizeof *ops.data) : NULL;
+    nc_vec_free(&ops);
+}
+
+/* asm [volatile] ( STRING [ : outputs [ : inputs [ : clobbers ] ] ] ) ; (D-028) */
+static nc_stmt *asm_stmt(nc_parser *p)
+{
+    const nc_token *kw = nc_p_advance(p);
+    nc_stmt *s = nc_p_stmt(p, NC_S_ASM, kw->span);
+    nc_asm *a = nc_p_alloc(p, sizeof *a);
+    s->u.asm_ = a;
+    a->is_volatile = nc_p_accept(p, NC_T_KW_VOLATILE);
+    if (!nc_p_expect(p, NC_T_LPAREN, "'(' after 'asm'")) return s;
+    if (!nc_p_at(p, NC_T_STRING_LIT)) {
+        nc_p_expected(p, "the assembly template string");
+        return s;
+    }
+    a->tmpl = nc_p_advance(p)->v.sym;
+    if (nc_p_accept(p, NC_T_COLON)) {
+        asm_operands(p, &a->outputs, &a->noutputs);
+        if (nc_p_accept(p, NC_T_COLON)) {
+            asm_operands(p, &a->inputs, &a->ninputs);
+            if (nc_p_accept(p, NC_T_COLON)) {
+                NC_VEC(nc_sym) cl = {0};
+                if (nc_p_at(p, NC_T_STRING_LIT)) {
+                    do {
+                        if (!nc_p_at(p, NC_T_STRING_LIT)) {
+                            nc_p_expected(p, "a clobber string");
+                            break;
+                        }
+                        nc_vec_push(&cl, nc_p_advance(p)->v.sym);
+                    } while (nc_p_accept(p, NC_T_COMMA));
+                }
+                a->nclobbers = (uint32_t)cl.len;
+                a->clobbers = cl.len ? nc_arena_memdup(&p->s->arena, cl.data, cl.len * sizeof *cl.data) : NULL;
+                nc_vec_free(&cl);
+            }
+        }
+    }
+    nc_p_expect(p, NC_T_RPAREN, "')' to close the asm statement");
+    nc_p_expect(p, NC_T_SEMI, "';'");
+    s->span = nc_span_join(kw->span, nc_p_prev(p)->span);
+    return s;
+}
+
 /* switch (expr) { case a, b: stmts  default: stmts } (D-025) */
 static nc_stmt *switch_stmt(nc_parser *p)
 {
@@ -315,7 +386,7 @@ nc_stmt *nc_parse_stmt(nc_parser *p)
         return us;
     }
     case NC_T_KW_DEFER: return unsupported(p, "defer", 6);
-    case NC_T_KW_ASM: return unsupported(p, "asm", 7);
+    case NC_T_KW_ASM: return asm_stmt(p);
     case NC_T_KW_GOTO:
         nc_p_advance(p);
         s = nc_p_stmt(p, NC_S_UNSUPPORTED, t->span);

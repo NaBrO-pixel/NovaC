@@ -45,6 +45,7 @@ typedef struct nc_sema {
     bool allow_ref;                /* resolving a parameter type: a top-level reference is allowed */
     NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
     unsigned unsafe_depth;         /* nesting of `unsafe { }` blocks */
+    nc_fn_info *panic_handler;     /* the module's @panic_handler function, or NULL */
 } nc_sema;
 
 /* ---- diagnostics helpers ---- */
@@ -81,6 +82,7 @@ enum {
     NC_ATTR_MODE = 1u << 2,
     NC_ATTR_EXPORT = 1u << 3,
     NC_ATTR_LINK_NAME = 1u << 4,
+    NC_ATTR_PANIC_HANDLER = 1u << 5,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);
@@ -98,6 +100,8 @@ bool nc_sema_require_unsafe(nc_sema *sm, nc_span span, const char *what);
  * accepted ones. */
 unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allowed);
 
+/* False, after E7010, on a target without floating point (the kernel). */
+bool nc_sema_fp_allowed(nc_sema *sm, nc_span span);
 /* The type a typedef names, resolving it on first use (E3005 on cycles). */
 const nc_type *nc_sema_typedef(nc_sema *sm, nc_module_sym *ms);
 /* The type named by a module symbol (struct, union, enum or typedef), or
@@ -141,5 +145,7 @@ bool nc_is_constant_expr(const nc_expr *e);
 /* Returns true if the statement cannot complete normally (always returns
  * or loops forever). */
 bool nc_check_stmt(nc_sema *sm, nc_stmt *s);
+/* asm statements (D-028): kernel mode, unsafe, operands and template. */
+void nc_check_asm(nc_sema *sm, nc_stmt *s);
 
 #endif

@@ -364,4 +364,5 @@ No language-level async in version 1 (D-029).
 | E6002 | kernel-only operation in a non-kernel module |
 | E6003 | unsafe operation outside an `unsafe` context |
 | E6004 | module `@mode` above the `--max-mode=` limit of the build |
+| E6005 | malformed `asm` operand: a constraint of the wrong kind, an operand of the wrong type, or a template reference to no operand |
 | W6010 | `unsafe` function without a `// SAFETY:` comment |

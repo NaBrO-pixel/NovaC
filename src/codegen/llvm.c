@@ -163,6 +163,14 @@ static void add_attr(cg *g, LLVMValueRef fn, const char *name)
 static void common_fn_attrs(cg *g, LLVMValueRef fn)
 {
     add_attr(g, fn, "nounwind"); /* panics never unwind (D-015) */
+    if (g->o->target->kernel) {
+        /* Interrupts push onto the kernel stack, so the 128 bytes below rsp
+         * are not free; and a loop must never become a call to the
+         * kernel's own memcpy (NOVAC_ABI.md §10.2). */
+        add_attr(g, fn, "noredzone");
+        LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
+                                LLVMCreateStringAttribute(g->ctx, "no-builtins", 11, "", 0));
+    }
     if (strncmp(g->o->target->name, "aarch64", 7) == 0) {
         /* Keep AArch64 frame records for interoperable stack walking (NOVAC_ABI.md §3). */
         LLVMAttributeRef a = LLVMCreateStringAttribute(g->ctx, "frame-pointer", 13, "non-leaf", 8);
@@ -225,6 +233,40 @@ static void define_default_panic(cg *g)
     LLVMBuildUnreachable(g->b);
 }
 
+/* The index of the module's @panic_handler function, or UINT32_MAX. */
+static uint32_t panic_handler_index(cg *g)
+{
+    for (uint32_t i = 0; i < g->m->nfns; i++)
+        if (g->m->fns[i]->info && g->m->fns[i]->info->panic_handler) return i;
+    return UINT32_MAX;
+}
+
+/* With a @panic_handler h (NOVAC_ABI.md §9.1):
+ *   void __nova_panic(const __nova_panic_info *info) {
+ *       h(info->msg, info->msg_len, info->file, info->file_len, info->line, info->column);
+ *       for (;;) {}   // a handler that returns halts here
+ *   } */
+static void define_handler_panic(cg *g, uint32_t idx)
+{
+    LLVMValueRef fn = g->panic_fn;
+    common_fn_attrs(g, fn);
+    LLVMBasicBlockRef bb = LLVMAppendBasicBlockInContext(g->ctx, fn, "entry");
+    LLVMBasicBlockRef halt = LLVMAppendBasicBlockInContext(g->ctx, fn, "halt");
+    LLVMPositionBuilderAtEnd(g->b, bb);
+    LLVMSetCurrentDebugLocation2(g->b, NULL);
+    LLVMValueRef info = LLVMGetParam(fn, 0);
+    LLVMValueRef field[6];
+    LLVMTypeRef ftypes[6] = {g->ptr_ty, g->i64_ty, g->ptr_ty, g->i64_ty, g->i32_ty, g->i32_ty};
+    for (unsigned i = 0; i < 6; i++) {
+        LLVMValueRef p = LLVMBuildStructGEP2(g->b, g->info_ty, info, i, "");
+        field[i] = LLVMBuildLoad2(g->b, ftypes[i], p, "");
+    }
+    LLVMBuildCall2(g->b, g->fn_tys[idx], g->fn_vals[idx], field, 6, "");
+    LLVMBuildBr(g->b, halt);
+    LLVMPositionBuilderAtEnd(g->b, halt);
+    LLVMBuildBr(g->b, halt);
+}
+
 static void declare_panic(cg *g)
 {
     LLVMTypeRef fields[6] = {g->ptr_ty, g->i64_ty, g->ptr_ty, g->i64_ty, g->i32_ty, g->i32_ty};
@@ -234,7 +276,9 @@ static void declare_panic(cg *g)
     add_attr(g, g->panic_fn, "noreturn");
     add_attr(g, g->panic_fn, "cold");
     add_attr(g, g->panic_fn, "nounwind");
-    define_default_panic(g); /* every Phase 3 target is hosted */
+    /* Hosted targets get a weak default handler (D-039); the kernel, or a
+     * @panic_handler function, defines its own. */
+    if (!g->o->target->kernel && panic_handler_index(g) == UINT32_MAX) define_default_panic(g);
 
     const char *file = nc_source_get(&g->s->sources, g->m->file)->name;
     g->file_len = strlen(file);
@@ -531,8 +575,189 @@ static LLVMValueRef overflow_intrinsic(cg *g, nc_nir_binop op, const nc_type *t,
     return LLVMGetIntrinsicDeclaration(g->mod, id, &it, 1);
 }
 
+static unsigned attr_kind(const char *name)
+{
+    return LLVMGetEnumAttributeKindForName(name, strlen(name));
+}
+
+/* ---- inline assembly (D-028) ---------------------------------------------------------- */
+
+typedef struct strbuf {
+    char *p;
+    size_t len, cap;
+} strbuf;
+
+static void sb_putc(strbuf *b, char c)
+{
+    if (b->len + 2 > b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 128;
+        b->p = nc_xrealloc(b->p, b->cap);
+    }
+    b->p[b->len++] = c;
+    b->p[b->len] = '\0';
+}
+
+static void sb_puts(strbuf *b, const char *s)
+{
+    while (*s) sb_putc(b, *s++);
+}
+
+/* A GCC constraint body (after '=' or '+') in LLVM's spelling. */
+static void sb_constraint(strbuf *b, const char *c)
+{
+    for (; *c; c++) {
+        switch (*c) {
+        case 'a': sb_puts(b, "{ax}"); break;
+        case 'b': sb_puts(b, "{bx}"); break;
+        case 'c': sb_puts(b, "{cx}"); break;
+        case 'd': sb_puts(b, "{dx}"); break;
+        case 'S': sb_puts(b, "{si}"); break;
+        case 'D': sb_puts(b, "{di}"); break;
+        default: sb_putc(b, *c); break;
+        }
+    }
+}
+
+/* GCC template -> LLVM: %N -> $N, %[name] -> $K, %kN -> ${N:k}, %% -> %,
+ * %= -> ${:uid}, and a literal '$' doubled. */
+static void sb_template(strbuf *b, const nc_nir_asm *a, nc_session *s)
+{
+    for (const char *q = a->tmpl; *q; q++) {
+        if (*q == '$') {
+            sb_puts(b, "$$");
+            continue;
+        }
+        if (*q != '%') {
+            sb_putc(b, *q);
+            continue;
+        }
+        q++;
+        if (*q == '%') {
+            sb_putc(b, '%');
+            continue;
+        }
+        if (*q == '=') {
+            sb_puts(b, "${:uid}");
+            continue;
+        }
+        char mod = 0;
+        if (*q && strchr("bhwkqcnPaVHlz", *q) && ((q[1] >= '0' && q[1] <= '9') || q[1] == '[')) mod = *q++;
+        unsigned long k = 0;
+        if (*q == '[') {
+            const char *end = strchr(q, ']');
+            nc_sym name = nc_intern(&s->strtab, q + 1, (size_t)(end - q - 1));
+            for (uint32_t i = 0; i < a->nouts; i++)
+                if (a->out_names[i] == name) k = i;
+            for (uint32_t i = 0; i < a->nins; i++)
+                if (a->in_names[i] == name) k = a->nouts + i;
+            q = end;
+        } else {
+            k = strtoul(q, (char **)&q, 10);
+            q--;
+        }
+        char tmp[32];
+        if (mod) snprintf(tmp, sizeof tmp, "${%lu:%c}", k, mod);
+        else snprintf(tmp, sizeof tmp, "$%lu", k);
+        sb_puts(b, tmp);
+    }
+}
+
+static void gen_asm(cg *g, const nc_nir_asm *a)
+{
+    strbuf cons = {0}, tmpl = {0};
+    unsigned cap = a->nouts * 2 + a->nins + 2;
+    LLVMValueRef *args = nc_xcalloc(cap, sizeof *args);
+    LLVMTypeRef *arg_tys = nc_xcalloc(cap, sizeof *arg_tys);
+    LLVMTypeRef *elem_tys = nc_xcalloc(cap, sizeof *elem_tys); /* indirect ("*m") arguments */
+    LLVMTypeRef *out_tys = nc_xcalloc(a->nouts + 1, sizeof *out_tys);
+    int *out_reg = nc_xcalloc(a->nouts + 1, sizeof *out_reg);
+    unsigned nargs = 0, nreg = 0;
+    bool misaligned;
+    for (uint32_t k = 0; k < a->nouts; k++) {
+        const char *c = a->out_cons[k] + 1;
+        if (cons.len) sb_putc(&cons, ',');
+        if (strchr(c, 'm')) { /* memory output: by address */
+            sb_puts(&cons, "=*");
+            sb_constraint(&cons, c);
+            args[nargs] = place_addr(g, &a->outs[k], &misaligned);
+            arg_tys[nargs] = g->ptr_ty;
+            elem_tys[nargs++] = llvm_type(g, a->outs[k].type);
+            out_reg[k] = -1;
+        } else {
+            sb_putc(&cons, '=');
+            sb_constraint(&cons, c);
+            out_reg[k] = (int)nreg;
+            out_tys[nreg++] = llvm_type(g, a->outs[k].type);
+        }
+    }
+    for (uint32_t i = 0; i < a->nins; i++) {
+        const char *c = a->in_cons[i];
+        if (cons.len) sb_putc(&cons, ',');
+        if (strchr(c, 'm')) {
+            sb_putc(&cons, '*');
+            sb_constraint(&cons, c);
+            args[nargs] = place_addr(g, &a->ins[i].place, &misaligned);
+            arg_tys[nargs] = g->ptr_ty;
+            elem_tys[nargs++] = llvm_type(g, a->ins[i].type);
+        } else {
+            sb_constraint(&cons, c);
+            args[nargs] = operand(g, &a->ins[i]);
+            arg_tys[nargs] = LLVMTypeOf(args[nargs]);
+            nargs++;
+        }
+    }
+    for (uint32_t k = 0; k < a->nouts; k++) { /* "+r": an input tied to output k */
+        if (a->out_cons[k][0] != '+' || out_reg[k] < 0) continue;
+        char tie[16];
+        snprintf(tie, sizeof tie, ",%u", k);
+        sb_puts(&cons, tie);
+        args[nargs] = LLVMBuildLoad2(g->b, out_tys[out_reg[k]], place_addr(g, &a->outs[k], &misaligned), "");
+        arg_tys[nargs++] = out_tys[out_reg[k]];
+    }
+    for (uint32_t i = 0; i < a->nclobbers; i++) {
+        const char *cl = a->clobbers[i];
+        if (strcmp(cl, "cc") == 0) continue; /* the flags are always clobbered below */
+        if (cons.len) sb_putc(&cons, ',');
+        sb_puts(&cons, "~{");
+        sb_puts(&cons, cl);
+        sb_putc(&cons, '}');
+    }
+    sb_puts(&cons, cons.len ? ",~{dirflag},~{fpsr},~{flags}" : "~{dirflag},~{fpsr},~{flags}");
+    sb_template(&tmpl, a, g->s);
+    if (!tmpl.p) sb_puts(&tmpl, "");
+    LLVMTypeRef ret = nreg == 0 ? LLVMVoidTypeInContext(g->ctx)
+                      : nreg == 1 ? out_tys[0]
+                                  : LLVMStructTypeInContext(g->ctx, out_tys, nreg, 0);
+    LLVMTypeRef fty = LLVMFunctionType(ret, arg_tys, nargs, 0);
+    /* GCC treats an asm without outputs as volatile. */
+    LLVMValueRef asmv = LLVMGetInlineAsm(fty, tmpl.p, tmpl.len, cons.p, cons.len, a->is_volatile || nreg == 0, 0,
+                                         LLVMInlineAsmDialectATT, 0);
+    LLVMValueRef call = LLVMBuildCall2(g->b, fty, asmv, args, nargs, "");
+    for (unsigned i = 0; i < nargs; i++)
+        if (elem_tys[i])
+            LLVMAddCallSiteAttribute(call, i + 1, LLVMCreateTypeAttribute(g->ctx, attr_kind("elementtype"), elem_tys[i]));
+    for (uint32_t k = 0; k < a->nouts; k++) {
+        if (out_reg[k] < 0) continue;
+        LLVMValueRef v = nreg == 1 ? call : LLVMBuildExtractValue(g->b, call, (unsigned)out_reg[k], "");
+        LLVMValueRef st = LLVMBuildStore(g->b, v, place_addr(g, &a->outs[k], &misaligned));
+        if (misaligned) LLVMSetAlignment(st, 1);
+    }
+    free(args);
+    free(arg_tys);
+    free(elem_tys);
+    free(out_tys);
+    free(out_reg);
+    free(cons.p);
+    free(tmpl.p);
+}
+
 static void gen_stmt(cg *g, const nc_nir_stmt *st)
 {
+    if (st->kind == NC_ST_ASM) {
+        set_loc(g, st->span);
+        gen_asm(g, st->asm_);
+        return;
+    }
     set_loc(g, st->span);
     const nc_type *dt = st->dest.type;
     LLVMValueRef v;
@@ -554,6 +779,8 @@ static void gen_stmt(cg *g, const nc_nir_stmt *st)
             }
             if (st->rv.a.kind == NC_OP_UNDEF) return;
             v = operand(g, &st->rv.a);
+            if (st->is_volatile && st->rv.a.kind == NC_OP_COPY && st->rv.a.place.nprojs && LLVMIsALoadInst(v))
+                LLVMSetVolatile(v, 1); /* volatile_load */
             break;
         case NC_RV_BINARY: v = binary(g, st->rv.binop, &st->rv.a, &st->rv.b); break;
         case NC_RV_UNARY: {
@@ -596,6 +823,7 @@ static void gen_stmt(cg *g, const nc_nir_stmt *st)
     bool misaligned;
     LLVMValueRef st_i = LLVMBuildStore(g->b, v, place_addr(g, &st->dest, &misaligned));
     if (misaligned) LLVMSetAlignment(st_i, 1);
+    if (st->is_volatile && st->dest.nprojs) LLVMSetVolatile(st_i, 1); /* volatile_store */
 }
 
 /* ---- the C calling convention (NOVAC_ABI.md §5, target/abi.h) ---------------------------- */
@@ -624,10 +852,6 @@ static LLVMTypeRef coerce_type(cg *g, const nc_abi_arg *a, bool is_ret)
     return LLVMStructTypeInContext(g->ctx, ts, a->npieces, 0);
 }
 
-static unsigned attr_kind(const char *name)
-{
-    return LLVMGetEnumAttributeKindForName(name, strlen(name));
-}
 
 typedef struct c_sig {
     LLVMTypeRef ty;
@@ -1104,6 +1328,7 @@ static void gen_statics(cg *g)
  * (NOVAC_ABI.md §7). */
 static bool gen_main_wrapper(cg *g)
 {
+    if (g->o->target->kernel) return true; /* the kernel's entry is its own (boot code) */
     for (uint32_t i = 0; i < g->m->nfns; i++) {
         const nc_nir_fn *f = g->m->fns[i];
         if (strcmp(nc_sym_str(&g->s->strtab, f->name), "main") != 0) continue;
@@ -1145,7 +1370,9 @@ static LLVMTargetMachineRef make_target_machine(cg *g, char **err)
                                                  : LLVMCodeGenLevelDefault;
     LLVMTargetMachineOptionsSetCodeGenOptLevel(opts, lvl);
     /* Hosted Linux links PIE by default; LibNovaC programs are static, non-PIE. */
-    LLVMTargetMachineOptionsSetRelocMode(opts, g->o->target->libnovac ? LLVMRelocStatic : LLVMRelocPIC);
+    LLVMTargetMachineOptionsSetRelocMode(opts, g->o->target->libnovac || g->o->target->kernel ? LLVMRelocStatic
+                                                                                              : LLVMRelocPIC);
+    if (g->o->target->kernel) LLVMTargetMachineOptionsSetCodeModel(opts, LLVMCodeModelKernel);
     LLVMTargetMachineRef tm = LLVMCreateTargetMachineWithOptions(target, g->o->target->triple, opts);
     LLVMDisposeTargetMachineOptions(opts);
     if (!tm) *err = strdup("cannot create a target machine for this CPU and feature set");
@@ -1245,6 +1472,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     }
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
+    if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));
     if (!gen_main_wrapper(&g)) {
         ok = false;
         goto done;

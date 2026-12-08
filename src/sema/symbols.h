@@ -38,6 +38,7 @@ typedef struct nc_fn_info {
     nc_sym symbol;    /* is_c: the linker symbol (@link_name, @export, or the name) */
     const nc_type *owner;  /* a method's or associated function's impl type, or NULL */
     nc_self_kind self_kind;
+    bool panic_handler; /* @panic_handler: __nova_panic calls it (NOVAC_ABI.md §9.1) */
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant

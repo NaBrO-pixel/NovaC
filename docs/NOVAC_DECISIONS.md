@@ -829,6 +829,45 @@ constness.
 lifted. Until then, values are returned by value, and pointers stand in
 for stored references (in unsafe code).
 
+## D-048 — The kernel subset of Phase 7 comes forward, to migrate NovarisOS
+
+**Status:** Accepted (Phase 5)
+
+**Context.** The goal now includes migrating NovarisOS kernel code to
+NovaC. The NovarisOS amd64 kernel is built with `-mcmodel=kernel
+-mno-red-zone -mno-sse -mno-mmx -fno-pic -fno-builtin`, talks to devices
+through port I/O and memory-mapped registers, and reports fatal errors
+itself. Without a kernel target, inline assembly, volatile access and a
+way to replace the panic handler, no kernel source file can be written in
+NovaC. The rest of Phase 7 (`@interrupt`, `@naked`, `@section`, `mmio<T>`,
+other freestanding targets) is not needed to start. The alternatives:
+
+1. Wait for Phase 7 and keep Phase 5 order. Nothing can move until then.
+2. Bring all of Phase 7 forward. This is a lot of work that the first
+   modules do not need.
+3. Bring forward the smallest subset that lets real kernel modules be
+   ported, and test it by building and booting NovarisOS. (Recommended.)
+
+**Decision.** Option 3. These are implemented now:
+
+- the `x86_64-novaris-kernel` target (NOVAC_ABI.md §10.2): kernel code
+  model, static relocations, no red zone, no SSE/MMX, `"no-builtins"` so
+  loops never become calls to the kernel's `memcpy`, floating point
+  rejected (E7010), objects only (E8007);
+- GCC-style `asm` statements with AT&T templates (D-028) in
+  `@mode(kernel)` modules (E6002) and unsafe code, checked operands
+  (E6005);
+- `volatile_load::<T>(p)` / `volatile_store::<T>(p, v)` on scalars, in
+  unsafe code (D-027; `mmio<T>` stays in Phase 7);
+- `@panic_handler`: a NovaC function that `__nova_panic` calls with the
+  fields of `__nova_panic_info` (E3042). Without one, a kernel provides
+  `__nova_panic` itself, in C or NovaC.
+
+**Consequences.** Phase 5 (ownership, the borrow checker) is paused, not
+dropped. Kernel modules can be ported one at a time; what blocks the rest
+(function pointers, bitfields, variadic definitions, the 32-bit kernel)
+is listed in docs/NOVARISOS_MIGRATION.md.
+
 ---
 
 ## Outstanding questions

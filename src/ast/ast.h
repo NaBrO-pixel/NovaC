@@ -153,6 +153,8 @@ typedef enum nc_builtin {
     NC_BUILTIN_PTR_CAST,      /* ptr_cast::<U*>(p): keeps const, safe */
     NC_BUILTIN_PTR_CAST_MUT,  /* ptr_cast_mut::<U*>(p): may remove const, unsafe */
     NC_BUILTIN_PTR_FROM_ADDR, /* ptr_from_addr::<T>(a): T*, unsafe */
+    NC_BUILTIN_VOLATILE_LOAD,  /* volatile_load::<T>(p): T, unsafe (D-027) */
+    NC_BUILTIN_VOLATILE_STORE, /* volatile_store::<T>(p, v): void, unsafe (D-027) */
 } nc_builtin;
 
 typedef enum nc_unop {
@@ -271,6 +273,7 @@ struct nc_expr {
         struct {
             nc_builtin kind;
             nc_expr *operand;
+            nc_expr *value;      /* volatile_store: the value stored */
             nc_type_expr *type;  /* the explicit type argument, or NULL */
         } builtin;
         struct {
@@ -289,6 +292,7 @@ typedef enum nc_stmt_kind {
     NC_S_SWITCH,
     NC_S_FALLTHROUGH,
     NC_S_UNSAFE,      /* unsafe { ... }: u.unsafe_body is the block */
+    NC_S_ASM,         /* asm [volatile] ("template" : outputs : inputs : clobbers); (D-028) */
     NC_S_UNSUPPORTED, /* defer, asm: recognised, skipped */
 } nc_stmt_kind;
 
@@ -300,6 +304,24 @@ typedef struct nc_case {
     uint32_t nstmts;
     nc_span span;
 } nc_case;
+
+typedef struct nc_asm_operand {
+    nc_sym name;        /* `[name]`, or 0 */
+    nc_sym constraint;  /* GCC constraint string, e.g. "=a", "Nd", "+r", "m" */
+    nc_expr *expr;
+    nc_span span;
+} nc_asm_operand;
+
+typedef struct nc_asm {
+    nc_sym tmpl;
+    bool is_volatile;
+    nc_asm_operand *outputs;
+    uint32_t noutputs;
+    nc_asm_operand *inputs;
+    uint32_t ninputs;
+    nc_sym *clobbers;
+    uint32_t nclobbers;
+} nc_asm;
 
 typedef struct nc_declarator {
     nc_sym name;
@@ -349,6 +371,7 @@ struct nc_stmt {
             uint32_t ncases;
         } switch_;
         nc_stmt *unsafe_body; /* UNSAFE: a BLOCK */
+        nc_asm *asm_;         /* ASM */
         nc_expr *ret; /* RETURN: NULL for `return;` */
         nc_expr *expr;
         const char *unsupported; /* construct name */

@@ -379,6 +379,9 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
     }
     case NC_S_SWITCH:
         return check_switch(sm, s);
+    case NC_S_ASM:
+        nc_check_asm(sm, s);
+        return false;
     case NC_S_UNSAFE: {
         if (sm->mode == NC_MODE_SAFE) {
             nc_diag_error(NC_DIAG(sm), s->span, "E6001", "`unsafe` blocks are not allowed in a safe module");
@@ -428,12 +431,41 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
 
 /* ---- declarations ---------------------------------------------------------------------------- */
 
+/* @panic_handler (NOVAC_ABI.md §9.1): the function that __nova_panic calls
+ * with the fields of its __nova_panic_info. Code generation defines
+ * __nova_panic in this module; if the handler returns, it halts. */
+static void check_panic_handler(nc_sema *sm, nc_fn_info *fn)
+{
+    nc_decl *d = fn->decl;
+    if (sm->panic_handler) {
+        nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3042", "a module has at most one '@panic_handler'");
+        nc_diag_note(NC_DIAG(sm), sm->panic_handler->decl->u.fn.name_span, "the first one is here");
+        return;
+    }
+    static const nc_prim want[6] = {NC_PRIM_U8, NC_PRIM_USIZE, NC_PRIM_U8, NC_PRIM_USIZE, NC_PRIM_U32, NC_PRIM_U32};
+    bool ok = fn->nparams == 6 && nc_ty_is_void(fn->ret);
+    for (uint32_t i = 0; ok && i < 6; i++) {
+        const nc_type *t = fn->params[i];
+        if (i == 0 || i == 2) ok = nc_ty_is_ptr(t) && t->elem == nc_ty_prim(want[i]);
+        else ok = t == nc_ty_prim(want[i]);
+    }
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3042", "a '@panic_handler' has the wrong signature");
+        nc_diag_help(NC_DIAG(sm), "write `void %s(const u8* msg, usize msg_len, const u8* file, usize file_len, u32 line, "
+                                  "u32 column)`",
+                     nc_sema_sym(sm, d->u.fn.name));
+        return;
+    }
+    fn->panic_handler = true;
+    sm->panic_handler = fn;
+}
+
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 {
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
-    unsigned allowed = !is_c ? 0 : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT;
+    unsigned allowed = !is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT;
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, allowed);
     if (is_c && d->u.fn.extern_abi && strcmp(nc_sema_sym(sm, d->u.fn.extern_abi), "C") != 0) {
         nc_diag_error(NC_DIAG(sm), d->span, "E7034", "unsupported ABI \"%s\": only `extern \"C\"` exists",
@@ -513,6 +545,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         snprintf(what, sizeof what, "the result of '%s'", name);
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
     }
+    if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
     if (fn->owner) nc_vec_push(&sm->methods, fn); /* found through the type, not by name */
     else nc_vec_push(&sm->fns, fn);
     d->u.fn.info = fn;

@@ -37,6 +37,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "mode") == 0  ? NC_ATTR_MODE
                         : strcmp(name, "export") == 0  ? NC_ATTR_EXPORT
                         : strcmp(name, "link_name") == 0 ? NC_ATTR_LINK_NAME
+                        : strcmp(name, "panic_handler") == 0 ? NC_ATTR_PANIC_HANDLER
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -46,8 +47,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "attribute '@%s' cannot be applied here", name);
             continue;
         }
-        if (flag == NC_ATTR_PACKED && a[i].has_parens) {
-            nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@packed' takes no arguments");
+        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER) && a[i].has_parens) {
+            nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
         }
         if (flag == NC_ATTR_EXPORT || flag == NC_ATTR_LINK_NAME) {
@@ -276,6 +277,15 @@ void nc_sema_collect(nc_sema *sm)
     }
 }
 
+bool nc_sema_fp_allowed(nc_sema *sm, nc_span span)
+{
+    const nc_target *tg = sm->s->target;
+    if (!tg || !tg->kernel) return true;
+    nc_diag_error(NC_DIAG(sm), span, "E7010", "floating point is not available on %s, which has no FPU registers", tg->name);
+    nc_diag_help(NC_DIAG(sm), "the kernel is built without SSE; use integers or fixed point");
+    return false;
+}
+
 /* ---- written types ------------------------------------------------------------------- */
 
 static const nc_type *resolve_typedef(nc_sema *sm, nc_typedef_info *td)
@@ -330,7 +340,10 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
     const char *what = NULL;
     int phase = 0;
     switch (te->kind) {
-    case NC_TE_PRIM: return nc_ty_prim(te->u.prim);
+    case NC_TE_PRIM:
+        if ((te->u.prim == NC_PRIM_F32 || te->u.prim == NC_PRIM_F64) && !nc_sema_fp_allowed(sm, te->span))
+            return nc_ty_error();
+        return nc_ty_prim(te->u.prim);
     case NC_TE_ERROR: return nc_ty_error();
     case NC_TE_ARRAY: return array_type(sm, te, is_const);
     case NC_TE_SELF:

@@ -426,6 +426,7 @@ here:
 | E3031 | import cycle |
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
+| E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |

@@ -271,7 +271,8 @@ static void expr(dumper *d, const nc_expr *e)
         }
         break;
     case NC_E_BUILTIN: {
-        static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr"};
+        static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr", "volatile_load",
+                                            "volatile_store"};
         fprintf(d->out, "(builtin %s", names[e->u.builtin.kind]);
         if (e->u.builtin.type) {
             fputc(' ', d->out);
@@ -279,6 +280,10 @@ static void expr(dumper *d, const nc_expr *e)
         }
         fputc(' ', d->out);
         expr(d, e->u.builtin.operand);
+        if (e->u.builtin.value) {
+            fputc(' ', d->out);
+            expr(d, e->u.builtin.value);
+        }
         break;
     }
     case NC_E_IS:
@@ -378,6 +383,31 @@ static void stmt(dumper *d, const nc_stmt *s, int depth)
         break;
     case NC_S_EMPTY: fputs("(empty)", d->out); break;
     case NC_S_FALLTHROUGH: fputs("(fallthrough)", d->out); break;
+    case NC_S_ASM: {
+        const nc_asm *a = s->u.asm_;
+        fputs(a->is_volatile ? "(asm volatile " : "(asm ", d->out);
+        nc_print_escaped(d->out, sym(d, a->tmpl), nc_sym_len(&d->s->strtab, a->tmpl));
+        for (int part = 0; part < 2; part++) {
+            const nc_asm_operand *ops = part ? a->inputs : a->outputs;
+            uint32_t n = part ? a->ninputs : a->noutputs;
+            fputs(part ? " (in" : " (out", d->out);
+            for (uint32_t i = 0; i < n; i++) {
+                fputc(' ', d->out);
+                if (ops[i].name) fprintf(d->out, "[%s] ", sym(d, ops[i].name));
+                nc_print_escaped(d->out, sym(d, ops[i].constraint), nc_sym_len(&d->s->strtab, ops[i].constraint));
+                fputc(' ', d->out);
+                expr(d, ops[i].expr);
+            }
+            fputc(')', d->out);
+        }
+        fputs(" (clobbers", d->out);
+        for (uint32_t i = 0; i < a->nclobbers; i++) {
+            fputc(' ', d->out);
+            nc_print_escaped(d->out, sym(d, a->clobbers[i]), nc_sym_len(&d->s->strtab, a->clobbers[i]));
+        }
+        fputs("))", d->out);
+        break;
+    }
     case NC_S_UNSAFE:
         fputs("(unsafe", d->out);
         stmt(d, s->u.unsafe_body, depth + 1);

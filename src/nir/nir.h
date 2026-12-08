@@ -120,7 +120,25 @@ typedef struct nc_rvalue {
     uint32_t union_field;
 } nc_rvalue;
 
+/* Inline assembly (D-028), with GCC's template and constraint syntax;
+ * code generation translates it to LLVM's. */
+typedef struct nc_nir_asm {
+    const char *tmpl;
+    bool is_volatile;
+    uint32_t nouts;
+    nc_place *outs;            /* written ("=") or read and written ("+") */
+    const char **out_cons;
+    nc_sym *out_names;
+    uint32_t nins;
+    nc_operand *ins;           /* register inputs: values; "m" inputs: COPY operands naming the place */
+    const char **in_cons;
+    nc_sym *in_names;
+    const char **clobbers;
+    uint32_t nclobbers;
+} nc_nir_asm;
+
 typedef enum nc_stmt_kind_nir {
+    NC_ST_ASM,     /* asm: see nc_nir_asm */
     NC_ST_ASSIGN,  /* dest = rvalue */
     NC_ST_CHECKED, /* dest = a op b (wrapping); flag = whether the exact result overflowed */
 } nc_stmt_kind_nir;
@@ -131,6 +149,9 @@ typedef struct nc_nir_stmt {
     nc_local_id flag;     /* CHECKED */
     nc_nir_binop op;      /* CHECKED: ADD, SUB or MUL */
     nc_rvalue rv;         /* ASSIGN; CHECKED uses rv.a and rv.b */
+    const nc_nir_asm *asm_; /* ASM (session arena) */
+    bool is_volatile;     /* ASSIGN of a scalar USE: the load of rv.a (volatile_load) or the store to
+                             dest (volatile_store) is volatile; the other side is a local */
     nc_span span;
 } nc_nir_stmt;
 

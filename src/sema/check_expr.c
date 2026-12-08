@@ -15,6 +15,7 @@
 #include "sema/sema_internal.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *expected);
@@ -1455,15 +1456,57 @@ static bool is_builtin_name(nc_sema *sm, const nc_expr *e, const char *name)
            !nc_sema_find_module_sym(sm, e->u.name);
 }
 
+/* volatile_load::<T>(p) and volatile_store::<T>(p, v) (D-027): one access
+ * of a scalar T through p that the optimiser neither removes, merges nor
+ * reorders with other volatile accesses. */
+static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_expr *te)
+{
+    bool store = kind == NC_BUILTIN_VOLATILE_STORE;
+    const char *name = store ? "volatile_store" : "volatile_load";
+    uint32_t want = store ? 2 : 1;
+    if (e->u.call.nargs != want) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes exactly %u argument%s", name, want, want == 1 ? "" : "s");
+        for (uint32_t i = 0; i < e->u.call.nargs; i++) nc_check_value(sm, &e->u.call.args[i], NULL);
+        return fail(e);
+    }
+    bool c;
+    const nc_type *t = nc_sema_resolve_type(sm, te, &c);
+    if (nc_ty_is_error(t)) return fail(e);
+    if (!(nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t) || nc_ty_is_float(t) || nc_ty_is_enum(t))) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'%s' accesses a scalar, not '%s'", name, nc_type_name(t));
+        nc_diag_help(NC_DIAG(sm), "access each field of an aggregate separately");
+        return fail(e);
+    }
+    nc_expr **args = e->u.call.args;
+    e->kind = NC_E_BUILTIN;
+    e->u.builtin.kind = (nc_builtin)kind;
+    e->u.builtin.type = te;
+    e->u.builtin.operand = args[0];
+    e->u.builtin.value = store ? args[1] : NULL;
+    const nc_type *pt = nc_ty_ptr(sm->s, t, !store);
+    nc_check_value(sm, &e->u.builtin.operand, pt);
+    bool ok = nc_coerce(sm, &e->u.builtin.operand, pt, store ? "the pointer of 'volatile_store'" : "the pointer of 'volatile_load'") &&
+              !nc_ty_is_error(e->u.builtin.operand->type);
+    if (store) {
+        nc_check_value(sm, &e->u.builtin.value, t);
+        ok = nc_coerce(sm, &e->u.builtin.value, t, "the value of 'volatile_store'") && ok &&
+             !nc_ty_is_error(e->u.builtin.value->type);
+    }
+    if (!ok) return fail(e);
+    if (!nc_sema_require_unsafe(sm, e->span, store ? "'volatile_store'" : "'volatile_load'")) return fail(e);
+    return set_type(e, store ? nc_ty_prim(NC_PRIM_VOID) : t);
+}
+
 /* addr(p), ptr_cast::<U*>(p), ptr_cast_mut::<U*>(p), ptr_from_addr::<T>(a)
  * (NOVAC_TYPE_SYSTEM.md §5.3). Returns NULL if the call is not one. */
 static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
 {
     nc_expr *callee = e->u.call.callee;
     nc_expr *base = callee->kind == NC_E_GENERIC ? callee->u.generic.base : callee;
-    static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr"};
+    static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr", "volatile_load",
+                                        "volatile_store"};
     int kind = -1;
-    for (int k = 0; k < 4; k++)
+    for (int k = 0; k < 6; k++)
         if (is_builtin_name(sm, base, names[k])) kind = k;
     if (kind < 0) return NULL;
     const char *name = names[kind];
@@ -1479,6 +1522,7 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
         nc_diag_error(NC_DIAG(sm), callee->span, "E4002", "'addr' takes no type argument");
         return fail(e);
     }
+    if (kind == NC_BUILTIN_VOLATILE_LOAD || kind == NC_BUILTIN_VOLATILE_STORE) return check_volatile(sm, e, kind, te);
     if (e->u.call.nargs != 1) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes exactly one argument", name);
         for (uint32_t i = 0; i < e->u.call.nargs; i++) nc_check_value(sm, &e->u.call.args[i], NULL);
@@ -1495,6 +1539,7 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     e->u.builtin.kind = (nc_builtin)kind;
     e->u.builtin.type = te;
     e->u.builtin.operand = arg;
+    e->u.builtin.value = NULL;
     nc_expr **slot = &e->u.builtin.operand;
     if (kind == NC_BUILTIN_PTR_FROM_ADDR) {
         const nc_type *usize = nc_ty_prim(NC_PRIM_USIZE);
@@ -1848,7 +1893,10 @@ static void collect_uses(const nc_expr *e, use_kind kind, bool nested, use_vec *
         return;
     case NC_E_CONVERT:
     case NC_E_IMPLICIT: collect_uses(e->u.convert.operand, kind, nested, out); return;
-    case NC_E_BUILTIN: collect_uses(e->u.builtin.operand, U_READ, nested, out); return;
+    case NC_E_BUILTIN:
+        collect_uses(e->u.builtin.operand, U_READ, nested, out);
+        if (e->u.builtin.value) collect_uses(e->u.builtin.value, U_READ, nested, out);
+        return;
     case NC_E_AGGREGATE:
         for (uint32_t i = 0; i < e->u.agg.nelems; i++) collect_uses(e->u.agg.elems[i], U_READ, nested, out);
         return;
@@ -2133,6 +2181,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
             return set_type(e, t);
         }
     case NC_E_FLOAT:
+        if (!nc_sema_fp_allowed(sm, e->span)) return fail(e);
         e->cval = nc_cv_float(e->u.float_lit.value);
         if (e->u.float_lit.suffix == NC_SUF_F32) {
             e->cval.f = (double)(float)e->cval.f;
@@ -2198,6 +2247,8 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot)
     const nc_type *t = check_expr(sm, slot, NULL);
     nc_expr *e = *slot;
     bool effect = e->kind == NC_E_ASSIGN || e->kind == NC_E_CALL || e->kind == NC_E_ERROR ||
+                  (e->kind == NC_E_BUILTIN && (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD ||
+                                               e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)) ||
                   (e->kind == NC_E_UNARY && (e->u.unary.op == NC_UN_PREINC || e->u.unary.op == NC_UN_PREDEC ||
                                              e->u.unary.op == NC_UN_POSTINC || e->u.unary.op == NC_UN_POSTDEC));
     if (!effect && !nc_ty_is_error(t))
@@ -2213,4 +2264,93 @@ void nc_check_condition(nc_sema *sm, nc_expr **slot)
     if (nc_ty_is_untyped(t) || nc_ty_is_numeric(t))
         nc_diag_help(NC_DIAG(sm), "compare explicitly, e.g. `x != 0`; there is no implicit conversion to 'bool'");
     fail(*slot);
+}
+
+/* ---- inline assembly (D-028) --------------------------------------------------------------- */
+
+static bool asm_scalar(const nc_type *t)
+{
+    t = nc_ty_repr(t);
+    return nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_addr(t);
+}
+
+static bool asm_is_memory(const char *c)
+{
+    return strchr(c, 'm') != NULL;
+}
+
+void nc_check_asm(nc_sema *sm, nc_stmt *s)
+{
+    nc_asm *a = s->u.asm_;
+    if (sm->mode != NC_MODE_KERNEL) {
+        nc_diag_error(NC_DIAG(sm), s->span, "E6002", "`asm` is only allowed in a `@mode(kernel)` module");
+        nc_diag_help(NC_DIAG(sm), "declare the module `@mode(kernel) module name;` (NOVAC_MEMORY_MODEL.md §2.1)");
+    }
+    nc_sema_require_unsafe(sm, s->span, "`asm`");
+    for (uint32_t i = 0; i < a->noutputs; i++) {
+        nc_asm_operand *op = &a->outputs[i];
+        const char *c = nc_sema_sym(sm, op->constraint);
+        bool rw = c[0] == '+';
+        if (c[0] != '=' && !rw) {
+            nc_diag_error(NC_DIAG(sm), op->span, "E6005", "an output constraint starts with '=' or '+', not \"%s\"", c);
+            nc_check_value(sm, &op->expr, NULL);
+            continue;
+        }
+        const nc_type *t = check_place(sm, &op->expr, "write an asm output to", rw ? USE_READ_WRITE : USE_WRITE);
+        if (!nc_ty_is_error(t) && !asm_is_memory(c) && !asm_scalar(t))
+            nc_diag_error(NC_DIAG(sm), op->span, "E6005", "a register output must have an integer or pointer type, not '%s'",
+                          nc_type_name(t));
+    }
+    for (uint32_t i = 0; i < a->ninputs; i++) {
+        nc_asm_operand *op = &a->inputs[i];
+        const char *c = nc_sema_sym(sm, op->constraint);
+        if (c[0] == '=' || c[0] == '+') {
+            nc_diag_error(NC_DIAG(sm), op->span, "E6005", "an input constraint cannot start with '%c'", c[0]);
+            nc_check_value(sm, &op->expr, NULL);
+            continue;
+        }
+        if (asm_is_memory(c)) {
+            lvalue lv = {0};
+            const nc_type *t = check_lvalue(sm, &op->expr, USE_ADDR, &lv);
+            if (!nc_ty_is_error(t) && !lv.is_place)
+                nc_diag_error(NC_DIAG(sm), op->span, "E6005", "a memory input (\"m\") must be a variable or other place");
+            continue;
+        }
+        nc_check_value(sm, &op->expr, NULL);
+        if (nc_ty_is_untyped(op->expr->type)) nc_coerce(sm, &op->expr, nc_ty_prim(NC_PRIM_I64), "an asm input");
+        const nc_type *t = op->expr->type;
+        if (!nc_ty_is_error(t) && !asm_scalar(t))
+            nc_diag_error(NC_DIAG(sm), op->span, "E6005", "a register input must have an integer or pointer type, not '%s'",
+                          nc_type_name(t));
+    }
+    /* Template references: %N below the operand count, %[name] naming one. */
+    const char *tp = nc_sema_sym(sm, a->tmpl);
+    uint32_t nops = a->noutputs + a->ninputs;
+    for (const char *q = tp; *q; q++) {
+        if (*q != '%') continue;
+        q++;
+        if (*q == '%' || *q == '=' || *q == '\0') {
+            if (!*q) break;
+            continue;
+        }
+        /* one modifier letter (%k0, %b[x]) may precede the operand */
+        if (strchr("bhwkqcnPaVHlz", *q) && ((q[1] >= '0' && q[1] <= '9') || q[1] == '[')) q++;
+        if (*q == '[') {
+            const char *end = strchr(q, ']');
+            if (!end) break;
+            nc_sym name = nc_intern(&sm->s->strtab, q + 1, (size_t)(end - q - 1));
+            bool found = false;
+            for (uint32_t i = 0; i < a->noutputs; i++) found |= a->outputs[i].name == name;
+            for (uint32_t i = 0; i < a->ninputs; i++) found |= a->inputs[i].name == name;
+            if (!found)
+                nc_diag_error(NC_DIAG(sm), s->span, "E6005", "the template names operand '[%.*s]', which does not exist",
+                              (int)(end - q - 1), q + 1);
+            q = end;
+        } else if (*q >= '0' && *q <= '9') {
+            unsigned long k = strtoul(q, (char **)&q, 10);
+            q--;
+            if (k >= nops)
+                nc_diag_error(NC_DIAG(sm), s->span, "E6005", "the template refers to operand %%%lu, but there are %u", k, nops);
+        }
+    }
 }

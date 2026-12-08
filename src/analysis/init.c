@@ -27,6 +27,11 @@ static void set(word *s, uint32_t i) { s[i / WBITS] |= (word)1 << (i % WBITS); }
 
 static void mark_assigned(word *s, const nc_nir_stmt *st)
 {
+    if (st->kind == NC_ST_ASM) {
+        for (uint32_t k = 0; k < st->asm_->nouts; k++)
+            if (st->asm_->outs[k].base == NC_PLACE_LOCAL && st->asm_->outs[k].nprojs == 0) set(s, st->asm_->outs[k].id);
+        return;
+    }
     if (st->dest.base == NC_PLACE_LOCAL && st->dest.nprojs == 0) set(s, st->dest.id);
     if (st->kind == NC_ST_CHECKED) set(s, st->flag);
 }
@@ -90,6 +95,15 @@ static void use(checker *c, const word *state, const nc_operand *o)
 
 static void use_stmt(checker *c, const word *state, const nc_nir_stmt *st)
 {
+    if (st->kind == NC_ST_ASM) {
+        const nc_nir_asm *a = st->asm_;
+        for (uint32_t k = 0; k < a->nins; k++) use(c, state, &a->ins[k]);
+        for (uint32_t k = 0; k < a->nouts; k++) {
+            bool rw = a->out_cons[k][0] == '+';
+            if (rw || a->outs[k].nprojs) need(c, state, &a->outs[k], st->span, !rw && a->outs[k].projs[0].kind != NC_PROJ_DEREF);
+        }
+        return;
+    }
     use(c, state, &st->rv.a);
     if (st->kind == NC_ST_CHECKED || st->rv.kind == NC_RV_BINARY || st->rv.kind == NC_RV_PTR_OFFSET ||
         st->rv.kind == NC_RV_PTR_DIFF)

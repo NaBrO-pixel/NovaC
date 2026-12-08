@@ -1,7 +1,10 @@
 /* NIR utilities: release, verification and the --emit=nir dump. */
 #include "nir/nir.h"
 
+#include "lex/lexer.h"
+
 #include <inttypes.h>
+#include <string.h>
 #include <stdlib.h>
 
 void nc_nir_free(nc_nir_module *m)
@@ -183,6 +186,13 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n)
             const nc_nir_block *blk = &f->blocks[b];
             for (uint32_t s = 0; s < blk->nstmts; s++) {
                 const nc_nir_stmt *st = &blk->stmts[s];
+                if (st->kind == NC_ST_ASM) {
+                    for (uint32_t k = 0; k < st->asm_->nouts; k++)
+                        if (!check_place(m, f, &st->asm_->outs[k], why, n)) return false;
+                    for (uint32_t k = 0; k < st->asm_->nins; k++)
+                        if (!check_operand(m, f, &st->asm_->ins[k], why, n)) return false;
+                    continue;
+                }
                 if (!check_place(m, f, &st->dest, why, n)) return false;
                 if (st->dest.base == NC_PLACE_STATIC && m->statics[st->dest.id].is_const) {
                     snprintf(why, n, "bb%u: assignment to an immutable static", b);
@@ -403,6 +413,23 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
             fprintf(out, "  bb%u:\n", b);
             for (uint32_t k = 0; k < blk->nstmts; k++) {
                 const nc_nir_stmt *st = &blk->stmts[k];
+                if (st->kind == NC_ST_ASM) {
+                    const nc_nir_asm *a = st->asm_;
+                    fputs("    asm ", out);
+                    nc_print_escaped(out, a->tmpl, strlen(a->tmpl));
+                    fputs(" (out", out);
+                    for (uint32_t q = 0; q < a->nouts; q++) {
+                        fprintf(out, " \"%s\" ", a->out_cons[q]);
+                        place(s, out, &a->outs[q]);
+                    }
+                    fputs(") (in", out);
+                    for (uint32_t q = 0; q < a->nins; q++) {
+                        fprintf(out, " \"%s\" ", a->in_cons[q]);
+                        operand(s, out, &a->ins[q]);
+                    }
+                    fputs(")\n", out);
+                    continue;
+                }
                 if (st->kind == NC_ST_CHECKED) {
                     fputs("    (", out);
                     place(s, out, &st->dest);
@@ -414,7 +441,7 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                 } else {
                     fputs("    ", out);
                     place(s, out, &st->dest);
-                    fputs(" = ", out);
+                    fputs(st->is_volatile ? " = volatile " : " = ", out);
                     rvalue(s, out, &st->rv, st->dest.type);
                     fputc('\n', out);
                 }

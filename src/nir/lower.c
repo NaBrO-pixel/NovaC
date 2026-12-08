@@ -760,6 +760,44 @@ static nc_operand lower_assign(lowerer *lx, nc_expr *e)
     return op_bool(false, e->span); /* assignments have type void */
 }
 
+/* volatile_load / volatile_store (D-027): one ASSIGN marked volatile
+ * between a local and the place *p. */
+static nc_operand lower_volatile(lowerer *lx, nc_expr *e)
+{
+    nc_operand p = lower_expr(lx, e->u.builtin.operand);
+    nc_place pp;
+    if (p.kind == NC_OP_COPY) {
+        pp = p.place;
+    } else {
+        nc_local_id t = new_local(lx, p.type, 0, e->span, false);
+        copy_to(lx, place_local(lx, t), p, e->span);
+        pp = place_local(lx, t);
+    }
+    nc_place target = deref_place(lx, pp, p.type->elem);
+    nc_nir_stmt st = {0};
+    st.kind = NC_ST_ASSIGN;
+    st.rv.kind = NC_RV_USE;
+    st.is_volatile = true;
+    st.span = e->span;
+    if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE) {
+        nc_operand v = lower_expr(lx, e->u.builtin.value);
+        if (v.kind == NC_OP_COPY) { /* the stored value must be a local or a constant */
+            nc_local_id t = new_local(lx, v.type, 0, e->span, false);
+            copy_to(lx, place_local(lx, t), v, e->span);
+            v = op_local(lx, t, e->span);
+        }
+        st.dest = target;
+        st.rv.a = v;
+        push_stmt(lx, st);
+        return op_bool(false, e->span); /* the call has type void */
+    }
+    nc_local_id t = new_local(lx, e->type, 0, e->span, false);
+    st.dest = place_local(lx, t);
+    st.rv.a = op_place(target, e->span);
+    push_stmt(lx, st);
+    return op_local(lx, t, e->span);
+}
+
 static nc_operand lower_expr(lowerer *lx, nc_expr *e)
 {
     if (e->cval.kind != NC_CV_NONE) {
@@ -781,6 +819,8 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         return o;
     }
     case NC_E_BUILTIN: {
+        if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
+            return lower_volatile(lx, e);
         nc_operand x = lower_expr(lx, e->u.builtin.operand);
         nc_cast_kind k = e->u.builtin.kind == NC_BUILTIN_ADDR            ? NC_CAST_PTR_TO_INT
                          : e->u.builtin.kind == NC_BUILTIN_PTR_FROM_ADDR ? NC_CAST_INT_TO_PTR
@@ -871,6 +911,43 @@ static void lower_loop_body(lowerer *lx, nc_stmt *body, nc_block_id brk, nc_bloc
     lower_stmt(lx, body);
     lx->vars.len = mark;
     lx->loops.len--;
+}
+
+static void lower_asm(lowerer *lx, nc_stmt *s)
+{
+    const nc_asm *a = s->u.asm_;
+    nc_arena *ar = &lx->s->arena;
+    nc_nir_asm *na = nc_arena_alloc(ar, sizeof *na);
+    na->tmpl = nc_sym_str(&lx->s->strtab, a->tmpl);
+    na->is_volatile = a->is_volatile;
+    na->nins = a->ninputs;
+    na->ins = nc_arena_alloc(ar, (a->ninputs + 1) * sizeof *na->ins);
+    na->in_cons = nc_arena_alloc(ar, (a->ninputs + 1) * sizeof *na->in_cons);
+    na->in_names = nc_arena_alloc(ar, (a->ninputs + 1) * sizeof *na->in_names);
+    for (uint32_t i = 0; i < a->ninputs; i++) {
+        const char *c = nc_sym_str(&lx->s->strtab, a->inputs[i].constraint);
+        na->in_cons[i] = c;
+        na->in_names[i] = a->inputs[i].name;
+        na->ins[i] = strchr(c, 'm') ? op_place(place_of(lx, a->inputs[i].expr), a->inputs[i].span)
+                                    : lower_expr(lx, a->inputs[i].expr);
+    }
+    na->nouts = a->noutputs;
+    na->outs = nc_arena_alloc(ar, (a->noutputs + 1) * sizeof *na->outs);
+    na->out_cons = nc_arena_alloc(ar, (a->noutputs + 1) * sizeof *na->out_cons);
+    na->out_names = nc_arena_alloc(ar, (a->noutputs + 1) * sizeof *na->out_names);
+    for (uint32_t i = 0; i < a->noutputs; i++) {
+        na->out_cons[i] = nc_sym_str(&lx->s->strtab, a->outputs[i].constraint);
+        na->out_names[i] = a->outputs[i].name;
+        na->outs[i] = lower_place(lx, a->outputs[i].expr);
+    }
+    na->nclobbers = a->nclobbers;
+    na->clobbers = nc_arena_alloc(ar, (a->nclobbers + 1) * sizeof *na->clobbers);
+    for (uint32_t i = 0; i < a->nclobbers; i++) na->clobbers[i] = nc_sym_str(&lx->s->strtab, a->clobbers[i]);
+    nc_nir_stmt st = {0};
+    st.kind = NC_ST_ASM;
+    st.asm_ = na;
+    st.span = s->span;
+    push_stmt(lx, st);
 }
 
 /* switch (D-025): one block per case; an empty case and `fallthrough`
@@ -1037,6 +1114,7 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
     }
     case NC_S_SWITCH: lower_switch(lx, s); break;
     case NC_S_UNSAFE: lower_stmt(lx, s->u.unsafe_body); break;
+    case NC_S_ASM: lower_asm(lx, s); break;
     case NC_S_FALLTHROUGH: goto_block(lx, lx->fallthrough, s->span); break;
     case NC_S_UNSUPPORTED: nc_ice("nir lowering", "unsupported statement reached lowering");
     }

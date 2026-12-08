@@ -6,6 +6,21 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — kernel support for NovarisOS (D-048)
+
+- `--target=x86_64-novaris-kernel`: objects for the NovarisOS amd64 kernel
+  link (kernel code model, static relocations, no red zone, no SSE/MMX,
+  `"no-builtins"`); floating point is E7010 and executables E8007.
+- `asm` statements with GCC constraints and AT&T templates in
+  `@mode(kernel)` modules (E6002, E6005).
+- `volatile_load::<T>(p)` and `volatile_store::<T>(p, v)`.
+- `@panic_handler` (E3042).
+
+### Fixed
+
+- `ptr_cast` and the other pointer builtins left a stale field in the
+  syntax tree that a later pass could read.
+
 ### Added — Phase 5a-1: references, impl blocks and methods
 
 - `impl` blocks with methods (`Self self`, `const Self& self`,

@@ -29,6 +29,10 @@ typedef struct nc_target {
     /* Linked statically against LibNovaC, not by the C compiler driver
      * (NOVAC_ABI.md §10.1): non-PIC code, `ld`, crt0.o and libNovaC.a. */
     bool libnovac;
+    /* The NovarisOS kernel (NOVAC_ABI.md §10.2): freestanding objects with
+     * the kernel code model, no red zone, no SSE/MMX (so no floating point,
+     * E7010), no default panic handler, and no library-call idioms. */
+    bool kernel;
 } nc_target;
 
 /* NULL if unknown. */
