@@ -66,5 +66,11 @@ done
 if grep -q "NovaC panic" "$work/build64/serial.log" 2>/dev/null; then
     echo "run.sh: a NovaC check panicked in the guest"; fail=1
 fi
+# The kernel's own bring-up checks print "NOVARIS64: FAIL" and carry on,
+# so a failure there need not cost a PASS line.
+if grep -q "^NOVARIS64: FAIL" "$work/build64/serial.log" 2>/dev/null; then
+    grep "^NOVARIS64: FAIL" "$work/build64/serial.log" | head -n 5
+    echo "run.sh: a kernel bring-up check failed"; fail=1
+fi
 [ "$fail" -eq 0 ] || exit 1
 echo "run.sh: OK: $npass PASS lines with$modules in NovaC"

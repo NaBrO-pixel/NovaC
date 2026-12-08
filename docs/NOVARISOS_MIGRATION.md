@@ -7,7 +7,7 @@ specified in NOVAC_ABI.md §10.2.
 
 ## 1. Status
 
-**Verified.** Eleven kernel modules have been ported to NovaC. NovarisOS
+**Verified.** Fourteen kernel modules have been ported to NovaC. NovarisOS
 builds with them in place of their C originals and passes its own amd64
 test. That test boots the kernel under QEMU, runs the kernel's bring-up
 self-checks and compares the guest's output with the same programs run on
@@ -26,6 +26,9 @@ Linux. Results:
 | `kstring` | 233 | `tests/novarisos/kernel/kstring.nc` | the string and memory routines every C file calls: `rep movsq`/`stosq`, `divl` |
 | `vmspace64` | 698 | `tests/novarisos/kernel/vmspace64.nc` | address spaces and copy-on-write fork: a C function pointer parameter (D-049), a `goto` restructured into a helper, `volatile_store` |
 | `net` | 676 | `tests/novarisos/kernel/net.nc` | Ethernet, ARP, IPv4, ICMP, UDP and the loopback: packed wire headers, `@config` sizes set by `-D` (D-050), a nullable C callback held as `c_void*` and called after `ptr_cast`, a registered C function pointer (D-049) |
+| `tcp` | 1,062 | `tests/novarisos/kernel/tcp.nc` | TCP with a send window, Reno congestion control and reassembly: sequence arithmetic that wraps (`+%`, `bitcast::<i32>`), a C enum as `c_int` constants, `extern "C"` functions handed to C as function pointers |
+| `pe64` | 461 | `tests/novarisos/kernel/pe64.nc` | the PE32+ and DLL loader: eight `goto done` become early returns, CR3 switches in `asm`, thunks written as machine code |
+| `idt64` | 361 | `tests/novarisos/kernel/idt64.nc` | the IDT, PIC remap and interrupt dispatch: a table of nullable C handlers as `c_void*`, the assembly entry stubs' addresses taken from their names |
 
 The memory allocators are not peripheral. Every page table, process and
 kernel heap allocation in the test goes through the NovaC `pmm64` and
@@ -33,8 +36,13 @@ kernel heap allocation in the test goes through the NovaC `pmm64` and
 
 The run used NovarisOS commit `7656729`, QEMU 8 without KVM, and the
 `x86_64-novaris-kernel` target at `-O2`. It produced all 31 `PASS` lines,
-no `FAIL` and no NovaC panic. Every exported symbol of each NovaC object
-matches the C object it replaces. The NovaC objects additionally reference
+no `FAIL`, no NovaC panic, and none of the kernel's own 378 bring-up
+checks printed `NOVARIS64: FAIL` (`run.sh` now fails if one does: those
+checks carry on after a failure, so a failure need not cost a `PASS`
+line). Every exported symbol of each NovaC object
+matches the C object it replaces, with two additions: `net_no_tcp` (in
+`net`) and `tcp_receive` (in `tcp`, static in C) are global because a
+C-convention function pointer can only name an `extern "C"` function. The NovaC objects additionally reference
 `__nova_panic`, provided by `tests/novarisos/support/nova_panic64.nc`.
 
 One run printed `inet64: 2MB in 71746 ms`, where the C kernel printed 41
@@ -45,7 +53,7 @@ with the same objects printed 44 ms (and 157 ms for the upload, against
 The test detects breakage. With `pmm64_alloc_frame` changed so that it
 never marks a frame used, the kernel faults repeatedly and `run.sh` fails.
 
-**Not yet done.** The other 22 C files of the amd64 kernel (22,589
+**Not yet done.** The other 19 C files of the amd64 kernel (20,705
 lines) have not been ported. §4 lists what each one needs. The 32-bit
 kernel cannot be ported, because NovaC has no 32-bit target (D-023).
 
@@ -132,10 +140,10 @@ Counts are from the 33 C files in `Makefile.amd64`'s `OBJS`.
 
 | Needs | Files | Approach |
 | --- | --- | --- |
-| Nothing beyond §3 | `win32_64`, `sock64`, `fb64`, `elf64`, `rtl8139_64`, `proc64`, `pipe64`, `paging64`, `wmdev64`, `input64`, `idt64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
-| `#if` on build flags | `sched64`, `inet64`, `tcp`, `kmain64`, `syscall64`; `kstring` and `net` (done) | Implemented for values (D-050): `#ifndef X / #define X default` is `@config constexpr T X = default;`, set by the same `-D` flag, and `#if X` is an ordinary `if` on the constant. Conditional declarations need `@cfg` (Phase 6, F-505) |
-| Function pointers | `tcp`; `net`, `vmspace64` and `pmm64` (done) | Implemented (D-049): `int (*f)(uint64_t)` from C is `@callconv(c) c_int fn(u64)`; a pointer only NovaC code uses can be `i32 fn(u64)`. They are never null. A C variable that starts NULL and is set later by registration gets a non-null default function (`net`'s `tcp_input`). A struct field C may leave NULL is `c_void*`, converted with `ptr_cast` after the null check (`netdev_t.send`) |
-| `goto` | `pe64` (8), `vmspace64` (3), `kmain64` (2), `syscall64` (1) | `goto` is excluded (D-034). Use structured exits now and `defer` (Phase 6) for cleanup paths |
+| Nothing beyond §3 | `win32_64`, `sock64`, `fb64`, `elf64`, `rtl8139_64`, `proc64`, `pipe64`, `paging64`, `wmdev64`, `input64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
+| `#if` on build flags | `sched64`, `inet64`, `kmain64`, `syscall64`; `kstring`, `net` and `tcp` (done) | Implemented for values (D-050): `#ifndef X / #define X default` is `@config constexpr T X = default;`, set by the same `-D` flag, and `#if X` is an ordinary `if` on the constant. Conditional declarations need `@cfg` (Phase 6, F-505) |
+| Function pointers | `net`, `tcp`, `idt64`, `vmspace64` and `pmm64` (done) | Implemented (D-049): `int (*f)(uint64_t)` from C is `@callconv(c) c_int fn(u64)`; a pointer only NovaC code uses can be `i32 fn(u64)`. They are never null. A C variable that starts NULL and is set later by registration gets a non-null default function (`net`'s `tcp_input`). A struct field C may leave NULL is `c_void*`, converted with `ptr_cast` after the null check (`netdev_t.send`) |
+| `goto` | `kmain64` (2), `syscall64` (1); `pe64` (8) and `vmspace64` (3) done | `goto` is excluded (D-034). Every one found so far jumps forward to a shared exit: an early `return` when the exit does nothing on that path (`pe64`), a helper function when it does (`vmspace64`). `defer` (Phase 6) will cover cleanup paths |
 | Size | `kmain64` (5,512 lines, the bring-up checks), `syscall64` (7,223) | port last, function by function. A NovaC file and a C file can share a module's work while it moves |
 
 These stay in assembly: `boot64.s` (32-bit entry), `isr64.s` and
@@ -145,8 +153,8 @@ real-mode AP trampoline), and the userland test programs linked in as
 would let the stubs move. The trampoline starts in 16-bit mode and has
 no NovaC equivalent.
 
-Recommended order: the remaining leaf drivers and tables first (`idt64`,
-`rtl8139_64`, `fb64`), then the memory system around the modules already
+Recommended order: the remaining leaf drivers first (`rtl8139_64`,
+`fb64`), then the memory system around the modules already
 ported (`paging64`), then processes and
 filesystems, and `syscall64` and `kmain64` last. Add each module to
 `tests/novarisos/kernel/` and run `make novarisos-test`.
