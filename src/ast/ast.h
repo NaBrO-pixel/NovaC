@@ -155,6 +155,8 @@ typedef enum nc_builtin {
     NC_BUILTIN_PTR_FROM_ADDR, /* ptr_from_addr::<T>(a): T*, unsafe */
     NC_BUILTIN_VOLATILE_LOAD,  /* volatile_load::<T>(p): T, unsafe (D-027) */
     NC_BUILTIN_VOLATILE_STORE, /* volatile_store::<T>(p, v): void, unsafe (D-027) */
+    NC_BUILTIN_TRUNCATE,      /* truncate::<T>(x): the low bits of an integer, safe */
+    NC_BUILTIN_BITCAST,       /* bitcast::<T>(x): the same bits as another scalar of the same size, safe */
 } nc_builtin;
 
 typedef enum nc_unop {

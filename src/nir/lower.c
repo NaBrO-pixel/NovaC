@@ -822,9 +822,13 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
             return lower_volatile(lx, e);
         nc_operand x = lower_expr(lx, e->u.builtin.operand);
-        nc_cast_kind k = e->u.builtin.kind == NC_BUILTIN_ADDR            ? NC_CAST_PTR_TO_INT
-                         : e->u.builtin.kind == NC_BUILTIN_PTR_FROM_ADDR ? NC_CAST_INT_TO_PTR
-                                                                         : NC_CAST_NOP;
+        nc_builtin bk = e->u.builtin.kind;
+        nc_cast_kind k = bk == NC_BUILTIN_ADDR            ? NC_CAST_PTR_TO_INT
+                         : bk == NC_BUILTIN_PTR_FROM_ADDR ? NC_CAST_INT_TO_PTR
+                         : bk == NC_BUILTIN_TRUNCATE      ? NC_CAST_INT_RESIZE
+                         : bk == NC_BUILTIN_BITCAST       ? (nc_ty_is_integer(x.type) && nc_ty_is_integer(e->type) ? NC_CAST_INT_RESIZE
+                                                                                                            : NC_CAST_BITCAST)
+                                                          : NC_CAST_NOP;
         return emit_cast(lx, k, x, e->type, e->span);
     }
     case NC_E_AGGREGATE: return lower_aggregate(lx, e);
@@ -1209,6 +1213,7 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         ns->is_public = st->is_public;
         ns->init = st->init;
         ns->export_symbol = st->export_symbol;
+        ns->align = st->align;
         if (st->export_symbol) ns->is_public = true;
     }
     for (size_t i = 0; i < fdecls.len; i++) {

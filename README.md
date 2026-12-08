@@ -119,6 +119,7 @@ int main(void) {
 | [NOVAC_DECISIONS.md](docs/NOVAC_DECISIONS.md) | architectural decision records, open questions |
 | [FEATURE_STATUS.md](docs/FEATURE_STATUS.md) | implemented / planned / open / unsupported |
 | [NOVARISOS_INTEGRATION.md](docs/NOVARISOS_INTEGRATION.md) | Phase 0 report, integration requirements, risks |
+| [NOVARISOS_MIGRATION.md](docs/NOVARISOS_MIGRATION.md) | Porting the NovarisOS kernel to NovaC: verified modules, how to port, what remains |
 
 ## The NovarisOS ecosystem
 

@@ -863,6 +863,11 @@ other freestanding targets) is not needed to start. The alternatives:
   fields of `__nova_panic_info` (E3042). Without one, a kernel provides
   `__nova_panic` itself, in C or NovaC.
 
+Porting showed that `truncate`/`bitcast` (NOVAC_TYPE_SYSTEM.md §5.3),
+`@align` on statics and `@noreturn` were also needed, and they are also
+implemented now. `tests/novarisos/` builds NovarisOS with ported modules
+and runs its own boot test under QEMU (docs/NOVARISOS_MIGRATION.md).
+
 **Consequences.** Phase 5 (ownership, the borrow checker) is paused, not
 dropped. Kernel modules can be ported one at a time; what blocks the rest
 (function pointers, bitfields, variadic definitions, the 32-bit kernel)

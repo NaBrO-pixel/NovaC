@@ -1,0 +1,162 @@
+# Migrating NovarisOS to NovaC
+
+This document records what has been verified about moving the NovarisOS
+amd64 kernel from C to NovaC, how to port a module, and what still stands
+in the way of the rest. The decision behind it is D-048; the target is
+specified in NOVAC_ABI.md §10.2.
+
+## 1. Status
+
+**Verified.** Five kernel modules have been ported to NovaC. NovarisOS
+builds with them in place of their C originals and passes its own amd64
+test. That test boots the kernel under QEMU, runs the kernel's bring-up
+self-checks and compares the guest's output with the same programs run on
+Linux. Results:
+
+| Module | C lines | NovaC file | What it exercises |
+| --- | --- | --- | --- |
+| `serial64` | 66 | `tests/novarisos/kernel/serial64.nc` | port I/O through `asm`, C strings, the console every other module reports on |
+| `pmm64` | 485 | `tests/novarisos/kernel/pmm64.nc` | the physical frame allocator: packed Multiboot structures, bitmaps behind raw pointers, mutable statics |
+| `kheap64` | 228 | `tests/novarisos/kernel/kheap64.nc` | the kernel heap: intrusive linked lists, pointer arithmetic over headers, calls into C (`paging64_map`) |
+| `clock64` | 36 | `tests/novarisos/kernel/clock64.nc` | the tick counter written from the timer interrupt: `volatile_load`/`volatile_store` |
+| `pci` | 139 | `tests/novarisos/kernel/pci.nc` | PCI configuration space: `inl`/`outl`, `truncate`, a static table handed to C by pointer |
+
+The memory allocators are not peripheral. Every page table, process and
+kernel heap allocation in the test goes through the NovaC `pmm64` and
+`kheap64`.
+
+The run used NovarisOS commit `7656729`, QEMU 8 without KVM, and the
+`x86_64-novaris-kernel` target at `-O2`. It produced all 31 `PASS` lines,
+no `FAIL` and no NovaC panic. Every exported symbol of each NovaC object
+matches the C object it replaces. The NovaC objects additionally reference
+`__nova_panic`, provided by `tests/novarisos/support/nova_panic64.nc`.
+
+One run printed `inet64: 2MB in 71746 ms`, where the C kernel printed 41
+ms. The NovarisOS test prints this rate without asserting it. A re-run
+with the same objects printed 44 ms (and 157 ms for the upload, against
+248 ms), so the slow run did not reproduce. Its cause is not known.
+
+The test detects breakage. With `pmm64_alloc_frame` changed so that it
+never marks a frame used, the kernel faults repeatedly and `run.sh` fails.
+
+**Not yet done.** The other 28 C files of the amd64 kernel (about 24,000
+lines) have not been ported. §4 lists what each one needs. The 32-bit
+kernel cannot be ported, because NovaC has no 32-bit target (D-023).
+
+## 2. Running it
+
+```bash
+make novarisos-test NOVARISOS_SRC=../novarisos
+```
+
+This calls `tests/novarisos/run.sh <checkout> <ncc>`, which:
+
+1. copies the checkout to a temporary directory (`NOVARISOS_WORK` to
+   choose it) and never modifies the original;
+2. deletes `kernel/X.c` for each `tests/novarisos/kernel/X.nc`, so the C
+   version cannot be linked by mistake;
+3. writes `novac.mk`, which compiles each module with
+   `ncc --target=x86_64-novaris-kernel -O2 -c` to the same `build64/X.o`
+   and adds `nova_panic64.o` to the kernel link;
+4. runs `make -f Makefile.amd64 -f novac.mk test`;
+5. fails unless `make` succeeds, at least `MIN_PASS` (31) `PASS` lines
+   appear, every NovaC object was built by `ncc`, and the guest's serial
+   log contains no NovaC panic.
+
+It needs the NovarisOS build dependencies: GCC, NASM, binutils, GRUB
+(`grub-pc-bin`, `xorriso`, `mtools`), `qemu-system-x86` and MinGW-w64.
+A run takes about 8 minutes without KVM.
+
+## 3. Porting a module
+
+### 3.1 The boundary
+
+A ported module keeps the C module's symbols. Exported functions are
+`extern "C"` with a body, and functions it calls in C are `extern "C"`
+declarations without one. Calling those is unsafe. Types shared with C
+headers are re-declared in the module with the same layout. NovaC uses C
+layout by default; use `@packed` where the header has
+`__attribute__((packed))`.
+
+Until modules and C header import exist (Phase 6), these re-declarations
+are maintained by hand. The harness guards against layout mismatches
+only through behaviour. When porting a module whose structures cross the
+boundary, check the layout against the header: same field order and
+types, and `sizeof` and `offsetof`.
+
+### 3.2 Mapping
+
+| C in NovarisOS | NovaC |
+| --- | --- |
+| `uint8_t`…`uint64_t`, `int32_t`, `size_t` | `u8`…`u64`, `i32`, `usize` |
+| `int` in a C signature, `char` | `c_int`, `c_char` (D-045) |
+| `void*` | `c_void*` |
+| `#define N 0x3F8` | `constexpr u16 N = 0x3F8;` |
+| `static T x;` (module level) | `static T x = 0;` (an initialiser is required; access is unsafe) |
+| `static T x;` inside a function | a module-level `static` (local statics are E9001) |
+| `__attribute__((aligned(4096)))` on a static | `@align(4096) static ...` |
+| `__attribute__((packed))` | `@packed struct` |
+| `__attribute__((noreturn))` | `@noreturn` (checked: E4061) |
+| `static inline` helpers from `io.h` | private functions with `asm volatile (...)`; the same GCC constraints work |
+| `volatile T x` and accesses to it | a plain `T` accessed with `volatile_load::<T>(&x)` / `volatile_store::<T>(&mut x, v)` |
+| `(uint8_t)x` that drops high bits | `truncate::<u8>(x)` |
+| `(uint8_t)c` from `char`, `(int32_t)u` of the same width | `bitcast::<u8>(c)` |
+| `(uint64_t)x` that widens | `u64(x)`, which is checked and never fails for widening |
+| `(T*)addr` | `ptr_from_addr::<T>(addr)` |
+| `(T*)p` | `ptr_cast::<T*>(p)` |
+| `"text"` passed to C | `c"text"` (`const c_char*`) |
+| `'\n'` compared with a `char` | `bitcast::<u8>(c) == '\n'`, because character literals are `u8` |
+| `x++` that may wrap | `x +% 1`. Plain `+ - *` panic on overflow, as do `--` at 0 and `f-- > stop` loops |
+| `if (p)` | `if (p != null)`; conditions are `bool` |
+| `__builtin_offsetof` | `offsetof(T, f)` |
+
+### 3.3 Checks that remain
+
+NovaC keeps checks C does not have: overflow, array bounds and
+conversions. A failed check calls `__nova_panic`. In the kernel,
+`nova_panic64.nc` (`@panic_handler`) prints the file, line and message
+on COM1 and halts. The ported modules keep every check; none was disabled
+to make the test pass. Where C relied on unsigned wraparound (the
+downward frame scan in `pmm64`), the NovaC version is written so the
+value cannot wrap.
+
+## 4. The rest of the kernel
+
+Counts are from the 33 C files in `Makefile.amd64`'s `OBJS`.
+
+| Needs | Files | Approach |
+| --- | --- | --- |
+| Nothing beyond §3 | `rtc`, `initrd64`, `win32_64`, `gdt64`, `sock64`, `fb64`, `elf64`, `rtl8139_64`, `proc64`, `pipe64`, `paging64`, `wmdev64`, `input64`, `idt64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
+| `#if` on build flags | `kstring`, `sched64`, `inet64` (and `net`, `tcp`, `kmain64`, `syscall64`) | `@cfg` is Phase 6 (F-505). Until then, a `constexpr` for each `-D` value |
+| Function pointers | `net`, `tcp` (`net_register_tcp`), `vmspace64` (`vmspace64_reclaim_unused`); `pmm64` (done, restructured) | D-046 puts them in Phase 6. Each use here has one target, so call it directly: `net` calls `tcp`'s input, and `vmspace64`'s caller passes what the callback computed |
+| `goto` | `pe64` (8), `vmspace64` (3), `kmain64` (2), `syscall64` (1) | `goto` is excluded (D-034). Use structured exits now and `defer` (Phase 6) for cleanup paths |
+| Size | `kmain64` (5,512 lines, the bring-up checks), `syscall64` (7,223) | port last, function by function. A NovaC file and a C file can share a module's work while it moves |
+
+These stay in assembly: `boot64.s` (32-bit entry), `isr64.s` and
+`syscall64.s` (interrupt and syscall entry stubs), `ap_blob.s` (the
+real-mode AP trampoline), and the userland test programs linked in as
+`*_blob` objects. `@naked` and `@interrupt` (Phase 7, F-603 and F-606)
+would let the stubs move. The trampoline starts in 16-bit mode and has
+no NovaC equivalent.
+
+Recommended order: the leaf drivers and tables first (`rtc`, `gdt64`,
+`idt64`, `rtl8139_64`, `fb64`), then the memory system around the
+allocators already ported (`paging64`, `vmspace64`), then processes and
+filesystems, and `syscall64` and `kmain64` last. Add each module to
+`tests/novarisos/kernel/` and run `make novarisos-test`.
+
+## 5. What NovaC added for this
+
+D-048 brought these forward from Phase 7. Each has its own tests in
+`tests/`:
+
+- `--target=x86_64-novaris-kernel` (F-601);
+- `asm` statements (F-602, D-028);
+- `volatile_load` / `volatile_store` (F-604);
+- `@panic_handler` (F-605).
+
+These Phase 4 and Phase 6 items were also implemented for porting:
+
+- `truncate::<T>` and `bitcast::<T>` for scalars (NOVAC_TYPE_SYSTEM.md §5.3);
+- `@align(N)` on statics;
+- `@noreturn`.

@@ -1497,6 +1497,45 @@ static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_
     return set_type(e, store ? nc_ty_prim(NC_PRIM_VOID) : t);
 }
 
+/* truncate::<T>(x): an integer to a narrower integer, keeping the low bits;
+ * bitcast::<T>(x): the bits of an integer or float as another of the same
+ * size (NOVAC_TYPE_SYSTEM.md §5.3). Both are defined for every value.
+ * bitcast of arrays and structs is not implemented yet. */
+static const nc_type *check_bits_conversion(nc_sema *sm, nc_expr *e, int kind, const nc_type *target, nc_type_expr *te)
+{
+    bool trunc = kind == NC_BUILTIN_TRUNCATE;
+    const char *name = trunc ? "truncate" : "bitcast";
+    nc_expr **slot = &e->u.builtin.operand;
+    const nc_type *from = nc_check_value(sm, slot, NULL);
+    if (nc_ty_is_error(from)) return fail(e);
+    if (nc_ty_is_untyped(from)) { /* truncate::<u8>(0x1234): the constant as a 64-bit integer */
+        const nc_type *wide = (*slot)->cval.kind == NC_CV_INT && !(*slot)->cval.neg && (*slot)->cval.mag > INT64_MAX
+                                  ? nc_ty_prim(NC_PRIM_U64)
+                                  : nc_ty_prim(nc_ty_is_float(from) || from == nc_ty_untyped_float() ? NC_PRIM_F64 : NC_PRIM_I64);
+        if (!nc_coerce(sm, slot, wide, trunc ? "the argument of 'truncate'" : "the argument of 'bitcast'")) return fail(e);
+        from = wide;
+    }
+    if (trunc) {
+        if (!nc_ty_is_integer(target) || !nc_ty_is_integer(from) || nc_ty_bits(target) >= nc_ty_bits(from)) {
+            nc_diag_error(NC_DIAG(sm), e->span, "E4007", "'truncate' converts an integer to a narrower integer, not '%s' to '%s'",
+                          nc_type_name(from), nc_type_name(target));
+            if (nc_ty_is_integer(target) && nc_ty_is_integer(from) && nc_ty_bits(target) == nc_ty_bits(from))
+                nc_diag_help(NC_DIAG(sm), "use `bitcast::<%s>(...)` between integers of the same width", nc_type_name(target));
+            return fail(e);
+        }
+        return set_type(e, target);
+    }
+    bool scalar_from = nc_ty_is_integer(from) || nc_ty_is_float(from);
+    bool scalar_to = nc_ty_is_integer(target) || nc_ty_is_float(target);
+    if (!scalar_from || !scalar_to || nc_ty_size(from) != nc_ty_size(target)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4007", "'%s' reinterprets an integer or float as another of the same size, not '%s' as '%s'",
+                      name, nc_type_name(from), nc_type_name(target));
+        (void)te;
+        return fail(e);
+    }
+    return set_type(e, target);
+}
+
 /* addr(p), ptr_cast::<U*>(p), ptr_cast_mut::<U*>(p), ptr_from_addr::<T>(a)
  * (NOVAC_TYPE_SYSTEM.md §5.3). Returns NULL if the call is not one. */
 static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
@@ -1504,9 +1543,9 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     nc_expr *callee = e->u.call.callee;
     nc_expr *base = callee->kind == NC_E_GENERIC ? callee->u.generic.base : callee;
     static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr", "volatile_load",
-                                        "volatile_store"};
+                                        "volatile_store", "truncate", "bitcast"};
     int kind = -1;
-    for (int k = 0; k < 6; k++)
+    for (int k = 0; k < 8; k++)
         if (is_builtin_name(sm, base, names[k])) kind = k;
     if (kind < 0) return NULL;
     const char *name = names[kind];
@@ -1541,6 +1580,7 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     e->u.builtin.operand = arg;
     e->u.builtin.value = NULL;
     nc_expr **slot = &e->u.builtin.operand;
+    if (kind == NC_BUILTIN_TRUNCATE || kind == NC_BUILTIN_BITCAST) return check_bits_conversion(sm, e, kind, target, te);
     if (kind == NC_BUILTIN_PTR_FROM_ADDR) {
         const nc_type *usize = nc_ty_prim(NC_PRIM_USIZE);
         nc_check_value(sm, slot, usize);

@@ -172,6 +172,7 @@ static bool check_return(nc_sema *sm, nc_stmt *s)
 {
     nc_fn_info *fn = sm->cur_fn;
     const char *name = nc_sema_sym(sm, fn->decl->u.fn.name);
+    if (fn->noreturn) nc_diag_error(NC_DIAG(sm), s->span, "E4061", "'@noreturn' function '%s' returns", name);
     if (!s->u.ret) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
             nc_diag_error(NC_DIAG(sm), s->span, "E4008", "function '%s' must return a value of type '%s'", name,
@@ -419,9 +420,13 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
     }
     case NC_S_RETURN:
         return check_return(sm, s);
-    case NC_S_EXPR:
+    case NC_S_EXPR: {
         nc_check_expr_stmt(sm, &s->u.expr);
-        return false;
+        /* A call of a @noreturn function ends the path. */
+        const nc_expr *e = s->u.expr;
+        return e->kind == NC_E_CALL && e->u.call.callee->binding_kind == NC_BIND_FN &&
+               ((const nc_fn_info *)e->u.call.callee->binding)->noreturn;
+    }
     case NC_S_EMPTY:
     case NC_S_UNSUPPORTED:
         return false;
@@ -465,7 +470,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
-    unsigned allowed = !is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT;
+    unsigned allowed = NC_ATTR_NORETURN |
+                       (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, allowed);
     if (is_c && d->u.fn.extern_abi && strcmp(nc_sema_sym(sm, d->u.fn.extern_abi), "C") != 0) {
         nc_diag_error(NC_DIAG(sm), d->span, "E7034", "unsupported ABI \"%s\": only `extern \"C\"` exists",
@@ -546,6 +552,11 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
     }
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
+    if (attrs & NC_ATTR_NORETURN) {
+        if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
+            nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");
+        else fn->noreturn = true;
+    }
     if (fn->owner) nc_vec_push(&sm->methods, fn); /* found through the type, not by name */
     else nc_vec_push(&sm->fns, fn);
     d->u.fn.info = fn;
@@ -570,6 +581,9 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     nc_stmt *body = d->u.fn.body;
     for (uint32_t i = 0; i < body->u.block.count; i++)
         if (nc_check_stmt(sm, body->u.block.stmts[i])) term = true;
+    if (!term && fn->noreturn)
+        nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4061", "'@noreturn' function '%s' can reach its end",
+                      nc_sema_sym(sm, d->u.fn.name));
     if (!term && !nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret)) {
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4060",
                       "function '%s' does not return a value on every path", nc_sema_sym(sm, d->u.fn.name));

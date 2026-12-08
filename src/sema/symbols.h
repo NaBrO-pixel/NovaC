@@ -39,6 +39,7 @@ typedef struct nc_fn_info {
     const nc_type *owner;  /* a method's or associated function's impl type, or NULL */
     nc_self_kind self_kind;
     bool panic_handler; /* @panic_handler: __nova_panic calls it (NOVAC_ABI.md §9.1) */
+    bool noreturn;      /* @noreturn: never returns to its caller (checked, E4061, unless imported) */
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant
@@ -52,6 +53,7 @@ typedef struct nc_static_info {
     bool is_public;
     nc_expr *init;   /* NULL until resolved */
     nc_sym export_symbol; /* @export("sym"): an unmangled external symbol, or 0 */
+    uint64_t align;       /* @align(N), or 0: at least this alignment */
     nc_layout_state state;
 } nc_static_info;
 

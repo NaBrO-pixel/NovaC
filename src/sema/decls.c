@@ -38,6 +38,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "export") == 0  ? NC_ATTR_EXPORT
                         : strcmp(name, "link_name") == 0 ? NC_ATTR_LINK_NAME
                         : strcmp(name, "panic_handler") == 0 ? NC_ATTR_PANIC_HANDLER
+                        : strcmp(name, "align") == 0 ? NC_ATTR_ALIGN
+                        : strcmp(name, "noreturn") == 0 ? NC_ATTR_NORETURN
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -47,7 +49,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "attribute '@%s' cannot be applied here", name);
             continue;
         }
-        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER) && a[i].has_parens) {
+        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN) && a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
         }
@@ -67,6 +69,15 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             else if (strcmp(m, "kernel") == 0) sm->mode = NC_MODE_KERNEL;
             else {
                 nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@mode' takes one argument: `safe`, `controlled` or `kernel`");
+                continue;
+            }
+        }
+        if (flag == NC_ATTR_ALIGN) {
+            /* @align(N): a power of two up to 2^29, LLVM's limit. */
+            const nc_expr *arg = a[i].nargs == 1 ? a[i].args[0].value : NULL;
+            uint64_t v = arg && arg->kind == NC_E_INT && !arg->u.int_lit.suffix ? arg->u.int_lit.value : 0;
+            if (v == 0 || (v & (v - 1)) != 0 || v > (1u << 29)) {
+                nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@align' takes one argument, a power of two such as `@align(4096)`");
                 continue;
             }
         }
@@ -655,8 +666,12 @@ nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
     if (st->state != NC_LAYOUT_NONE) return st;
     st->state = NC_LAYOUT_BUSY;
     nc_decl *d = st->decl;
-    if (nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT) & NC_ATTR_EXPORT)
-        st->export_symbol = nc_sema_attr_string(sm, d->attrs, d->nattrs, "export");
+    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT | NC_ATTR_ALIGN);
+    if (attrs & NC_ATTR_EXPORT) st->export_symbol = nc_sema_attr_string(sm, d->attrs, d->nattrs, "export");
+    if (attrs & NC_ATTR_ALIGN) {
+        for (uint32_t i = 0; i < d->nattrs; i++)
+            if (strcmp(nc_sema_sym(sm, d->attrs[i].name), "align") == 0) st->align = d->attrs[i].args[0].value->u.int_lit.value;
+    }
     const nc_type *t = nc_sema_value_type(sm, d->u.var.type, &st->is_const, false, "a static");
     st->type = t;
     if (nc_ty_is_error(t)) {

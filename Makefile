@@ -5,6 +5,7 @@
 #   make test-all        `make test` with both CC=gcc and CC=clang
 #   make test LIBNOVAC_SRC=../libnovac   also test x86_64-novaris against LibNovaC
 #   make check-docs      documentation consistency checks
+#   make novarisos-test NOVARISOS_SRC=../novarisos   boot NovarisOS with NovaC kernel modules
 #   make fuzz            build the libFuzzer harness (Clang only)
 #   make fuzz-run FUZZ_SECONDS=1800   run it on the test corpus
 #   make clean
@@ -49,7 +50,7 @@ LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 UNIT_SRC := $(wildcard tests/unit/*.c)
 UNIT_OBJ := $(UNIT_SRC:%.c=$(BUILD)/%.o)
 
-.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help libnovac
+.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help libnovac novarisos-test
 
 all: $(BUILD)/ncc
 
@@ -104,6 +105,12 @@ check: test
 check-docs:
 	$(PYTHON) tools/check_docs.py
 
+# Builds NovarisOS with the kernel modules in tests/novarisos/kernel in
+# NovaC and runs its amd64 boot test under QEMU (docs/NOVARISOS_MIGRATION.md).
+novarisos-test: $(BUILD)/ncc
+	@test -n "$(NOVARISOS_SRC)" || { echo "set NOVARISOS_SRC to a NovarisOS checkout"; exit 2; }
+	tests/novarisos/run.sh $(NOVARISOS_SRC) $(BUILD)/ncc
+
 # ---- fuzzing (NOVAC_ROADMAP.md step 2.8) ----
 FUZZ_BUILD := build/fuzz
 FUZZ_CFLAGS := -std=c11 $(WARN) -Isrc -isystem $(LLVM_INCLUDE) -MMD -MP -O1 -g -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all
@@ -131,6 +138,6 @@ clean:
 	rm -rf build
 
 help:
-	@sed -n '3,13p' Makefile
+	@sed -n '3,14p' Makefile
 
 -include $(LIB_OBJ:.o=.d) $(UNIT_OBJ:.o=.d) $(BUILD)/src/driver/main.d

@@ -20,6 +20,7 @@ at the top of that file and in
 | `selftest/` | fixtures the runner must reject | `run_tests.py --selftest` |
 | `fuzz/` | libFuzzer harness and dictionary | `make fuzz-run` |
 | `regress/` | one test per fixed bug | `// MODE:` line, default `--check` |
+| `novarisos/` | NovarisOS kernel modules ported to NovaC (`kernel/`) and the kernel's panic handler (`support/`) | `make novarisos-test NOVARISOS_SRC=...`: NovarisOS built with them must pass its own boot test ([NOVARISOS_MIGRATION.md](../docs/NOVARISOS_MIGRATION.md)) |
 
 The programs in `../examples/` are also checked (`--check`, no errors).
 Set `NOVAC_CROSS=0` to skip the cross-target runs; skipped configurations

@@ -325,6 +325,7 @@ static const char *cast_name(nc_cast_kind k)
     case NC_CAST_NOP: return "nop";
     case NC_CAST_PTR_TO_INT: return "ptr_to_int";
     case NC_CAST_INT_TO_PTR: return "int_to_ptr";
+    case NC_CAST_BITCAST: return "bitcast";
     }
     return "?";
 }

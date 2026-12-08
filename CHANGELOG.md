@@ -15,6 +15,12 @@ released versions yet.
   `@mode(kernel)` modules (E6002, E6005).
 - `volatile_load::<T>(p)` and `volatile_store::<T>(p, v)`.
 - `@panic_handler` (E3042).
+- `truncate::<T>(x)` and `bitcast::<T>(x)` for integers and floats.
+- `@align(N)` on statics; `@noreturn` on functions and imports (E4061).
+- `tests/novarisos/` and `make novarisos-test`: NovarisOS built with its
+  serial driver, physical memory manager, kernel heap, clock and PCI
+  modules ported to NovaC passes its own amd64 boot test (all 31 checks).
+  docs/NOVARISOS_MIGRATION.md is the porting guide.
 
 ### Fixed
 

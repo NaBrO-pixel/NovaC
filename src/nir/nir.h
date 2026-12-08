@@ -94,6 +94,7 @@ typedef enum nc_cast_kind {
     NC_CAST_NOP,          /* same representation: enum <-> underlying integer, pointer -> pointer */
     NC_CAST_PTR_TO_INT,   /* addr(p) */
     NC_CAST_INT_TO_PTR,   /* ptr_from_addr */
+    NC_CAST_BITCAST,      /* bitcast::<T>: same size, integer <-> float */
 } nc_cast_kind;
 
 typedef enum nc_rvalue_kind {
@@ -217,6 +218,7 @@ typedef struct nc_nir_static {
     bool is_public;
     const nc_expr *init;    /* a constant expression (nc_is_constant_expr) */
     nc_sym export_symbol;   /* @export: the unmangled symbol, or 0 */
+    uint64_t align;         /* @align(N), or 0 */
 } nc_nir_static;
 
 typedef struct nc_nir_module {

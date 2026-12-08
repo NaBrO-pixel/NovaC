@@ -560,6 +560,7 @@ static LLVMValueRef cast(cg *g, nc_cast_kind k, const nc_operand *oa, const nc_t
     case NC_CAST_NOP: return a;
     case NC_CAST_PTR_TO_INT: return LLVMBuildPtrToInt(g->b, a, ty, "");
     case NC_CAST_INT_TO_PTR: return LLVMBuildIntToPtr(g->b, a, ty, "");
+    case NC_CAST_BITCAST: return LLVMBuildBitCast(g->b, a, ty, "");
     }
     nc_ice("codegen", "invalid cast");
 }
@@ -1319,7 +1320,9 @@ static void gen_statics(cg *g)
         LLVMSetInitializer(gv, init);
         LLVMSetGlobalConstant(gv, st->is_const);
         LLVMSetLinkage(gv, st->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
-        LLVMSetAlignment(gv, (unsigned)nc_ty_align(st->type));
+        uint64_t align = nc_ty_align(st->type);
+        if (st->align > align) align = st->align; /* @align(N) only raises it */
+        LLVMSetAlignment(gv, (unsigned)align);
         g->static_vals[i] = gv;
     }
 }
@@ -1445,6 +1448,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             LLVMSetLinkage(fv, LLVMExternalLinkage);
             if (!f->is_import) common_fn_attrs(&g, fv);
             else add_attr(&g, fv, "nounwind");
+            if (f->info->noreturn) add_attr(&g, fv, "noreturn");
             c_attrs(&g, f, abi, sig.first, fv, false);
             free(sig.first);
             continue;
@@ -1469,6 +1473,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
         LLVMSetLinkage(g.fn_vals[i], f->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
         common_fn_attrs(&g, g.fn_vals[i]);
+        if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);

@@ -58,6 +58,7 @@ It aims to combine:
 | [NOVAC_DECISIONS.md](NOVAC_DECISIONS.md) | decision records and open questions |
 | [FEATURE_STATUS.md](FEATURE_STATUS.md) | implemented / planned / unsupported |
 | [NOVARISOS_INTEGRATION.md](NOVARISOS_INTEGRATION.md) | Phase 0 findings and integration requirements |
+| [NOVARISOS_MIGRATION.md](NOVARISOS_MIGRATION.md) | NovarisOS kernel modules ported to NovaC, the porting guide |
 
 When documents disagree, the order of precedence is: NOVAC_DECISIONS.md
 (newest record), then NOVAC_GRAMMAR.md for syntax, NOVAC_TYPE_SYSTEM.md
