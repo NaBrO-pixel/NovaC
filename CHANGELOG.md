@@ -35,8 +35,11 @@ released versions yet.
 - `@align(N)` on statics; `@noreturn` on functions and imports (E4061).
 - `tests/novarisos/` and `make novarisos-test`: NovarisOS built with its
   serial driver, physical memory manager, kernel heap, clock, PCI, RTC,
-  initrd, GDT, string, address-space and network-stack modules ported to
-  NovaC passes its own amd64 boot test (all 31 checks).
+  initrd, GDT, string, address-space, network-stack (Ethernet to TCP,
+  DHCP, RTL8139), IDT, paging, ELF and PE loader, framebuffer, socket,
+  pipe, process-table, window-device, Win32 and PS/2 input modules
+  (25 in all) ported to NovaC passes its own amd64 boot test (all 31
+  checks).
   docs/NOVARISOS_MIGRATION.md is the porting guide.
 
 ### Fixed
