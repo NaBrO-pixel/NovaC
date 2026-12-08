@@ -222,6 +222,8 @@ typedef struct nc_nir_static {
     const nc_expr *init;    /* a constant expression (nc_is_constant_expr) */
     nc_sym export_symbol;   /* @export: the unmangled symbol, or 0 */
     uint64_t align;         /* @align(N), or 0 */
+    bool is_import;         /* defined in C: a declaration with no initialiser (D-051) */
+    nc_sym symbol;          /* is_import: the C symbol */
 } nc_nir_static;
 
 typedef struct nc_nir_module {

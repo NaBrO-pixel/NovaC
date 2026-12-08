@@ -672,6 +672,9 @@ static void check_symbols(nc_sema *sm)
         } else if (ms->kind == NC_MSYM_STATIC && ((nc_static_info *)ms->info)->export_symbol) {
             sym = ((nc_static_info *)ms->info)->export_symbol;
             span = ms->decl->u.var.name_span;
+        } else if (ms->kind == NC_MSYM_STATIC && ((nc_static_info *)ms->info)->is_import) {
+            sym = ((nc_static_info *)ms->info)->symbol;
+            span = ms->decl->u.var.name_span;
         }
         if (!sym) continue;
         const char *str = nc_sema_sym(sm, sym);

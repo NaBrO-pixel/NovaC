@@ -476,6 +476,8 @@ struct nc_decl {
             nc_span name_span;
             nc_type_expr *type;
             nc_init *init;         /* STATIC: may be NULL; CONSTEXPR: an expression */
+            bool in_extern_block;  /* STATIC declared in `extern "C" { ... }`: imported */
+            nc_sym extern_abi;     /* its ABI string, when in_extern_block */
         } var; /* TYPEDEF, STATIC, CONSTEXPR */
         struct {
             nc_type_expr *target;  /* the type the methods belong to */

@@ -1,6 +1,8 @@
 (module sys (attr mode (name controlled))
   (fn printf extern "C" (ret (path c_int)) (params (param (ptr (const (path c_char))) fmt) ...) -)
   (fn sys_write extern "C" (attr link_name (string "write")) (ret isize) (params (param (path c_int) fd) (param (ptr (const u8)) buf) (param usize n)) -)
+  (static table extern (array (const u32) (int 4)))
+  (static count extern (attr link_name (string "c_count")) (path c_int))
   (fn crc extern "C" (ret u32) (params (param (ptr (const u8)) p) (param usize n)) -)
   (fn hash extern "C" (attr export (string "nova_hash")) (ret u64) (params (param (ptr (const u8)) p))
     (block

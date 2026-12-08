@@ -1,5 +1,7 @@
 module ext
 
+extern "C" static total: i64; // symbol c_total
+
 extern "C" fn printf(const i8*, ...) -> i32; // symbol printf
 
 extern "C" fn absolute(i64) -> i64; // symbol labs
@@ -12,10 +14,15 @@ fn extern "C" public exported(_0: i32) -> i32 {
 fn use(_0: i64) -> i64 {
     let _1: i32;
     let _2: i64;
+    let _3: i64;
+    let _4: bool;
   bb0:
     _1 = call printf(c"%ld\x0a", _0, const 2.5f64) -> bb1
   bb1:
     _2 = call absolute(_0) -> bb2
   bb2:
-    return _2
+    (_3, _4) = checked_add(_2, @total)
+    assert !_4, "integer overflow in '+'" -> bb3
+  bb3:
+    return _3
 }

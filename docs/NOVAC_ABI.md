@@ -384,6 +384,23 @@ whether declared in an `extern "C" { }` block or as `extern "C" R f(...);`.
 with the `-l`/`-L` driver options; `.o`, `.a` and `.so` inputs go to the
 linker too. Only the ABI string `"C"` exists (E7034).
 
+`static` declarations in the block import C data (D-051):
+
+```c
+extern "C" {
+    static c_int counter;            // mutable: `unsafe` to read or write
+    static const u32[4] table;       // const: readable from safe code
+    @link_name("blob_start") static const u8 blob;  // `extern const uint8_t blob_start[];`
+}
+```
+
+Each is an external global with the C symbol (or `@link_name`'s), no
+initialiser and no storage of its own. The type must be one C can store
+and NovaC read as written (E7030): enums need an explicit underlying
+type, and a function pointer C may leave null is declared as `c_void*`.
+A C array of unknown length is imported as its first element and used
+through `&name`.
+
 A variadic import is called with explicit promotions, as in Rust: C would
 promote `float` to `double` and integers narrower than `int` (and `_Bool`)
 to `int`, so passing an `f32`, `bool`, `i8`, `u8`, `i16` or `u16` there,

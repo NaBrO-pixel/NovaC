@@ -955,6 +955,47 @@ in C. `@cfg` stays planned for selecting code by target and feature.
 
 ---
 
+## D-051 — Statics imported from C
+
+**Status:** Accepted (Phase 5, NovarisOS migration)
+
+**Context.** NovaC could import C functions but not C data. The NovarisOS
+kernel files that remain in C read data other objects define:
+`kmain64.c` refers to 62 such symbols (the linked-in userland images and
+their lengths, among others), `syscall64.c` to 3 and `smp64.c` to the AP
+trampoline's bytes and length. A port has to reach that storage under
+its C symbol. The alternatives:
+
+1. Read the address with `asm` (`leaq sym(%rip), %0`) and convert it with
+   `ptr_from_addr`. It works today, but needs `asm` (kernel mode only),
+   gives up the type, and hides the dependency from the compiler.
+2. An accessor function written in C for each symbol. It adds C code to
+   a migration that is removing it.
+3. Allow `static` declarations in `extern "C" { }` blocks: a typed
+   declaration of storage C defines. (Recommended; the grammar already
+   reserved the form.)
+
+**Decision.** Option 3. `extern "C" { static T name; static const T
+name; }` declares an external global under the symbol `name`, or the one
+`@link_name("sym")` gives, with no initialiser (E2001). A mutable one is
+accessed only in `unsafe` code (E6003), as any mutable static; a `const`
+one can be read from safe code and never written (E4004). Its type must
+be one C can store and NovaC read as written (E7030): an enum needs an
+explicit underlying type, and a function pointer, which C may leave null,
+is declared as `c_void*` and converted with `ptr_cast` after a null check.
+Arrays and `@packed` structs are allowed: data has no calling convention.
+A C array declared without a length (`extern const uint8_t blob[];`) is
+imported as its first element, `static const u8 blob;`, and `&blob` used
+as a pointer: NovaC has no unsized arrays.
+
+**Consequences.** The compiler trusts the declaration: a type or
+constness that differs from the C definition is undefined behaviour, as
+in C with a wrong `extern`. The imported symbol takes part in the
+duplicate-symbol check (E3002). No storage is emitted, so the object
+needs the C definition at link time.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

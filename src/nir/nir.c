@@ -408,6 +408,11 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
     dump_module = m;
     for (uint32_t i = 0; i < m->nstatics; i++) {
         const nc_nir_static *st = &m->statics[i];
+        if (st->is_import) {
+            fprintf(out, "\nextern \"C\" static %s%s: %s; // symbol %s\n", st->is_const ? "const " : "",
+                    nc_sym_str(&s->strtab, st->name), nc_type_name(st->type), nc_sym_str(&s->strtab, st->symbol));
+            continue;
+        }
         fprintf(out, "\nstatic %s%s%s: %s\n", st->is_public ? "public " : "", st->is_const ? "const " : "",
                 nc_sym_str(&s->strtab, st->name), nc_type_name(st->type));
     }

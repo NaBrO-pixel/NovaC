@@ -388,8 +388,8 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
 
 typedef NC_VEC(nc_decl *) decl_vec;
 
-/* extern "C" { prototypes } (NOVAC_ABI.md §11.1): each becomes a function
- * declaration of its own. */
+/* extern "C" { prototypes and statics } (NOVAC_ABI.md §11.1): each becomes
+ * a declaration of its own. A static there is imported (D-051). */
 static void parse_extern_block(nc_parser *p, attr_vec *outer, decl_vec *decls)
 {
     if (outer->len) nc_p_error(p, outer->data[0].span, "E2001", "attributes cannot apply to an `extern` block");
@@ -407,6 +407,21 @@ static void parse_extern_block(nc_parser *p, attr_vec *outer, decl_vec *decls)
         attrs.len = 0;
         d->is_public = nc_p_accept(p, NC_T_KW_PUBLIC);
         if (nc_p_at(p, NC_T_KW_EXTERN)) nc_p_error(p, nc_p_cur_span(p), "E2001", "`extern` is already given by the block");
+        if (nc_p_at(p, NC_T_KW_STATIC)) {
+            parse_var_like(p, d, NC_D_STATIC);
+            d->u.var.in_extern_block = true;
+            d->u.var.extern_abi = abi;
+            if (d->u.var.init)
+                nc_p_error(p, d->u.var.init->span, "E2001",
+                           "a static in an `extern` block is defined in C: it cannot have an initialiser");
+            nc_vec_push(decls, d);
+            if (p->panic) {
+                nc_p_skip_decl(p);
+                p->panic = false;
+            }
+            if (p->pos == before) nc_p_advance(p);
+            continue;
+        }
         parse_function(p, d);
         d->u.fn.has_extern = true;
         d->u.fn.in_extern_block = true;

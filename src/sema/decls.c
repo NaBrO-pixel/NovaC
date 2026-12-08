@@ -769,12 +769,74 @@ static bool type_has_union(const nc_type *t)
     return false;
 }
 
+/* Why C storage of type t cannot be read as t, or NULL. Unlike a parameter,
+ * data has no calling convention: arrays and @packed structs are fine. */
+static const char *data_ffi_problem(const nc_type *t, const nc_type **culprit)
+{
+    *culprit = t;
+    switch (t->kind) {
+    case NC_TY_REF: return "C may store a null pointer; declare it as a raw pointer";
+    case NC_TY_FN:
+        return t->c_conv ? "C may store a null pointer; declare it as `c_void*` and convert with `ptr_cast` after a null check"
+                         : "C stores only `@callconv(c)` function pointers; NovaC functions use NovaC's convention";
+    case NC_TY_ENUM:
+        return t->en->decl->u.en.underlying ? NULL : "an enum needs an explicit underlying type, such as `: c_int`, to match C";
+    case NC_TY_ARRAY: return data_ffi_problem(t->elem, culprit);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (t->agg->nfields == 0) return "an empty struct has no C equivalent";
+        for (uint32_t i = 0; i < t->agg->nfields; i++) {
+            const char *why = data_ffi_problem(t->agg->fields[i].type, culprit);
+            if (why) return why;
+        }
+        return NULL;
+    default: return NULL;
+    }
+}
+
+/* `extern "C" { static T name; }` (D-051): storage C defines. It has no
+ * initialiser here; reading a mutable one is unsafe like any mutable static,
+ * and its type must be one C can share (E7030). */
+static nc_static_info *import_static(nc_sema *sm, nc_static_info *st)
+{
+    nc_decl *d = st->decl;
+    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_LINK_NAME);
+    st->is_import = true;
+    st->is_public = true;
+    nc_sym sym = attrs & NC_ATTR_LINK_NAME ? nc_sema_attr_string(sm, d->attrs, d->nattrs, "link_name") : 0;
+    st->symbol = sym ? sym : st->name;
+    if (d->u.var.extern_abi && strcmp(nc_sema_sym(sm, d->u.var.extern_abi), "C") != 0)
+        nc_diag_error(NC_DIAG(sm), d->span, "E7034", "unsupported ABI \"%s\": only `extern \"C\"` exists",
+                      nc_sema_sym(sm, d->u.var.extern_abi));
+    const nc_type *t = nc_sema_value_type(sm, d->u.var.type, &st->is_const, false, "a static");
+    st->type = t;
+    if (nc_ty_is_error(t) || !nc_sema_complete(sm, t, d->u.var.type->span)) {
+        st->type = nc_ty_error();
+        st->state = NC_LAYOUT_FAILED;
+        return st;
+    }
+    const nc_type *culprit;
+    const char *why = data_ffi_problem(t, &culprit);
+    if (why) {
+        nc_diag_error(NC_DIAG(sm), d->u.var.type->span, "E7030", "imported static '%s' has type '%s', which C cannot share",
+                      nc_sema_sym(sm, st->name), nc_type_name(t));
+        if (culprit != t) nc_diag_note(NC_DIAG(sm), d->u.var.type->span, "because it contains '%s'", nc_type_name(culprit));
+        nc_diag_help(NC_DIAG(sm), "%s", why);
+        st->type = nc_ty_error();
+        st->state = NC_LAYOUT_FAILED;
+        return st;
+    }
+    st->state = NC_LAYOUT_DONE;
+    return st;
+}
+
 nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
 {
     nc_static_info *st = ms->info;
     if (st->state != NC_LAYOUT_NONE) return st;
     st->state = NC_LAYOUT_BUSY;
     nc_decl *d = st->decl;
+    if (d->u.var.in_extern_block) return import_static(sm, st);
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT | NC_ATTR_ALIGN);
     if (attrs & NC_ATTR_EXPORT) st->export_symbol = nc_sema_attr_string(sm, d->attrs, d->nattrs, "export");
     if (attrs & NC_ATTR_ALIGN) {

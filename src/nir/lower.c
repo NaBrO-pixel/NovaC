@@ -1229,6 +1229,8 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         ns->export_symbol = st->export_symbol;
         ns->align = st->align;
         if (st->export_symbol) ns->is_public = true;
+        ns->is_import = st->is_import;
+        ns->symbol = st->symbol;
     }
     for (size_t i = 0; i < fdecls.len; i++) {
         nc_decl *d = fdecls.data[i];

@@ -525,6 +525,7 @@ static void decl(dumper *d, const nc_decl *dc)
         fprintf(d->out, "(%s %s", dc->kind == NC_D_TYPEDEF ? "typedef" : dc->kind == NC_D_STATIC ? "static" : "constexpr",
                 sym(d, dc->u.var.name));
         if (dc->is_public) fputs(" public", d->out);
+        if (dc->kind == NC_D_STATIC && dc->u.var.in_extern_block) fputs(" extern", d->out);
         attrs(d, dc->attrs, dc->nattrs);
         fputc(' ', d->out);
         type_expr(d, dc->u.var.type);

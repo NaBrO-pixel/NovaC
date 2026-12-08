@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — statics imported from C (D-051)
+
+- `extern "C" { static T name; static const T name; }` declares data C
+  defines, under its C symbol or `@link_name`'s. No initialiser (E2001);
+  mutable ones are accessed in `unsafe` code; the type must be one C can
+  share (E7030).
+
 ### Added — build-time constants (D-050)
 
 - `@config constexpr T NAME = default;` takes its value from

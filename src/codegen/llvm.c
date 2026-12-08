@@ -1374,6 +1374,15 @@ static void gen_statics(cg *g)
     g->static_vals = nc_xcalloc(g->m->nstatics ? g->m->nstatics : 1, sizeof *g->static_vals);
     for (uint32_t i = 0; i < g->m->nstatics; i++) {
         const nc_nir_static *st = &g->m->statics[i];
+        if (st->is_import) {
+            /* Defined in C (D-051): an external declaration, no initialiser. */
+            LLVMValueRef gv = LLVMAddGlobal(g->mod, llvm_type(g, st->type), nc_sym_str(&g->s->strtab, st->symbol));
+            LLVMSetGlobalConstant(gv, st->is_const);
+            LLVMSetLinkage(gv, LLVMExternalLinkage);
+            LLVMSetAlignment(gv, (unsigned)nc_ty_align(st->type));
+            g->static_vals[i] = gv;
+            continue;
+        }
         LLVMValueRef init;
         if (has_union(st->type)) {
             /* A union constant has no LLVM constant of the union's type;

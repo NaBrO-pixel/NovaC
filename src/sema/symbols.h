@@ -53,6 +53,8 @@ typedef struct nc_static_info {
     bool is_public;
     nc_expr *init;   /* NULL until resolved */
     nc_sym export_symbol; /* @export("sym"): an unmangled external symbol, or 0 */
+    bool is_import;       /* declared in `extern "C" { }`: defined in C (D-051) */
+    nc_sym symbol;        /* is_import: the C symbol (its name, or @link_name) */
     uint64_t align;       /* @align(N), or 0: at least this alignment */
     nc_layout_state state;
 } nc_static_info;
