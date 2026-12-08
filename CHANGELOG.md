@@ -44,9 +44,11 @@ released versions yet.
   serial driver, physical memory manager, kernel heap, clock, PCI, RTC,
   initrd, GDT, string, address-space, network-stack (Ethernet to TCP,
   DHCP, RTL8139), IDT, paging, ELF and PE loader, framebuffer, socket,
-  pipe, process-table, window-device, Win32 and PS/2 input modules
-  (25 in all) ported to NovaC passes its own amd64 boot test (all 31
-  checks).
+  pipe, process-table, window-device, Win32, PS/2 input, SMP, user
+  address-space, root-filesystem and scheduler modules (29 in all) ported
+  to NovaC passes its own amd64 boot test (all 31 checks).
+  `tests/novarisos/support/nova_mem64.nc` provides the `memcpy`/`memset`
+  LLVM emits, which the kernel does not define.
   docs/NOVARISOS_MIGRATION.md is the porting guide.
 
 ### Fixed
