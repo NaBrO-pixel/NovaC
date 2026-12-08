@@ -329,6 +329,8 @@ DRIVER_CASES = [
     (["--target=x86_64-unknown-none", "x.nc"], 2, ["E9002"], ""),
     (["--target=sparc-sun", "x.nc"], 2, ["E0003"], ""),
     (["-O9", "x.nc"], 2, ["E0003"], ""),
+    (["-D", "=1", "x.nc"], 2, ["E0003"], ""),
+    (["x.nc", "-D"], 2, ["E0003"], ""),
     (["-fpanic=loud", "x.nc"], 2, ["E0003"], ""),
     (["-o"], 2, ["E0003"], ""),
     (["-c", "-o", "{tmp}/x.o", "tests/driver/ok.nc", "tests/driver/ok2.nc"], 2, ["E0003"], ""),

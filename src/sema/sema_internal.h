@@ -85,6 +85,7 @@ enum {
     NC_ATTR_PANIC_HANDLER = 1u << 5,
     NC_ATTR_ALIGN = 1u << 6,
     NC_ATTR_NORETURN = 1u << 7,
+    NC_ATTR_CONFIG = 1u << 8,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

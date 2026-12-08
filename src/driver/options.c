@@ -50,6 +50,8 @@ void nc_print_help(FILE *out)
           "                        default: $NOVAC_LIBNOVAC\n"
           "  -fpanic=verbose|minimal   panic messages with or without text and file name\n"
           "  --max-mode=safe|controlled|kernel   reject modules with a higher @mode\n"
+          "  -DNAME=VALUE          the value of `@config constexpr NAME` (an integer or true/false;\n"
+          "                        -DNAME means 1); names no module declares are ignored\n"
           "\n"
           "Diagnostics:\n"
           "  -Werror               treat warnings as errors\n"
@@ -119,7 +121,8 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     o->target = nc_target_host();
     o->inputs = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->inputs);
     o->link_args = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->link_args);
-    if (!o->inputs || !o->link_args) return false;
+    o->defines = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->defines);
+    if (!o->inputs || !o->link_args || !o->defines) return false;
     bool ok = true;
     bool conflict = false;
     bool explicit_action = false;
@@ -130,6 +133,16 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
         if (only_inputs || a[0] != '-' || a[1] == '\0') {
             if (is_link_input(a)) o->link_args[o->nlink_args++] = a; /* objects and libraries go to the linker */
             else o->inputs[o->ninputs++] = a;
+            continue;
+        }
+        if (a[1] == 'D') { /* -DNAME=VALUE, -D NAME=VALUE (D-050) */
+            const char *def = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : NULL);
+            if (!def || !*def || *def == '=') {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "-D needs a name: -DNAME=VALUE");
+                ok = false;
+            } else {
+                o->defines[o->ndefines++] = def;
+            }
             continue;
         }
         if ((a[1] == 'l' || a[1] == 'L') && a[2] != '\0') {

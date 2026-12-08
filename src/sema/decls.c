@@ -17,7 +17,7 @@
 static const char *const known_attrs[] = {
     "mode", "cfg", "export", "link_name", "callconv", "interrupt", "naked", "section", "used", "align",
     "packed", "repr", "nocopy", "inline", "cold", "noreturn", "must_use", "deprecated", "thread_local",
-    "overflow", "panic_handler", "asm_syntax", "unsafe_impl",
+    "overflow", "panic_handler", "asm_syntax", "unsafe_impl", "config",
 };
 
 unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allowed)
@@ -40,6 +40,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "panic_handler") == 0 ? NC_ATTR_PANIC_HANDLER
                         : strcmp(name, "align") == 0 ? NC_ATTR_ALIGN
                         : strcmp(name, "noreturn") == 0 ? NC_ATTR_NORETURN
+                        : strcmp(name, "config") == 0 ? NC_ATTR_CONFIG
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -49,7 +50,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "attribute '@%s' cannot be applied here", name);
             continue;
         }
-        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN) && a[i].has_parens) {
+        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG) &&
+            a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
         }
@@ -649,6 +651,69 @@ bool nc_sema_complete(nc_sema *sm, const nc_type *t, nc_span span)
 
 /* ---- constexpr and static ------------------------------------------------------------- */
 
+/* Parses the VALUE of -DNAME=VALUE: an integer (decimal, 0x hex, 0b
+ * binary, with C suffixes u/l ignored) or true/false. */
+static bool parse_define(const char *v, nc_cval *out)
+{
+    if (strcmp(v, "true") == 0 || strcmp(v, "false") == 0) {
+        *out = nc_cv_bool(v[0] == 't');
+        return true;
+    }
+    bool neg = *v == '-';
+    if (neg || *v == '+') v++;
+    unsigned base = 10;
+    if (v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) base = 16, v += 2;
+    else if (v[0] == '0' && (v[1] == 'b' || v[1] == 'B')) base = 2, v += 2;
+    uint64_t mag = 0;
+    bool any = false;
+    for (; *v; v++) {
+        unsigned dgt;
+        if (*v >= '0' && *v <= '9') dgt = (unsigned)(*v - '0');
+        else if (*v >= 'a' && *v <= 'f') dgt = (unsigned)(*v - 'a' + 10);
+        else if (*v >= 'A' && *v <= 'F') dgt = (unsigned)(*v - 'A' + 10);
+        else break;
+        if (dgt >= base) break;
+        if (mag > (UINT64_MAX - dgt) / base) return false;
+        mag = mag * base + dgt;
+        any = true;
+    }
+    while (*v == 'u' || *v == 'U' || *v == 'l' || *v == 'L') v++;
+    if (!any || *v) return false;
+    *out = nc_cv_int(neg && mag, mag);
+    return true;
+}
+
+/* `@config constexpr T NAME = default;`: -DNAME=VALUE replaces the
+ * default (D-050). The last -D of a name wins, as in C compilers. */
+static void config_value(nc_sema *sm, nc_const_info *c, const nc_decl *d, const nc_type *t)
+{
+    if (!nc_ty_is_integer(t) && !nc_ty_is_bool(t)) {
+        nc_diag_error(NC_DIAG(sm), d->u.var.type->span, "E3043", "a '@config' constexpr must have an integer or bool type");
+        return;
+    }
+    const char *name = nc_sema_sym(sm, d->u.var.name);
+    size_t len = strlen(name);
+    const char *value = NULL;
+    for (unsigned i = 0; i < sm->s->ndefines; i++) {
+        const char *def = sm->s->defines[i];
+        if (strncmp(def, name, len) == 0 && (def[len] == '=' || def[len] == '\0')) value = def[len] ? def + len + 1 : "1";
+    }
+    if (!value) return;
+    nc_cval v;
+    bool ok = parse_define(value, &v);
+    if (ok && nc_ty_is_bool(t) && v.kind == NC_CV_INT) { /* -DFLAG, -DFLAG=0 */
+        ok = v.mag <= 1 && !v.neg;
+        v = nc_cv_bool(v.mag == 1);
+    }
+    if (ok && nc_ty_is_integer(t)) ok = v.kind == NC_CV_INT && nc_cv_fits(v, t);
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), d->u.var.name_span, "E3043", "-D%s=%s is not a valid value of type '%s'", name, value,
+                      nc_type_name(t));
+        return;
+    }
+    c->value = v;
+}
+
 nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
 {
     nc_const_info *c = ms->info;
@@ -661,7 +726,7 @@ nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
         return c;
     }
     c->state = NC_LAYOUT_BUSY;
-    nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
+    bool config = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_CONFIG) & NC_ATTR_CONFIG;
     bool k;
     const nc_type *t = nc_sema_resolve_type(sm, d->u.var.type, &k);
     if (!nc_ty_is_error(t) && !nc_ty_is_integer(t) && !nc_ty_is_float(t) && !nc_ty_is_bool(t) && !nc_ty_is_enum(t)) {
@@ -690,6 +755,7 @@ nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
     c->type = t;
     c->value = (*slot)->cval;
     c->state = NC_LAYOUT_DONE;
+    if (config) config_value(sm, c, d, t);
     return c;
 }
 

@@ -244,6 +244,7 @@ they apply to. Unknown attributes are E3040.
 | `@thread_local` | static | safe | per-thread storage (hosted) | 8 |
 | `@overflow(wrap\|trap)` | module, function | controlled | overflow policy (D-016) | 5 |
 | `@panic_handler` | function | controlled | defines `__nova_panic` (NOVAC_ABI.md §9.1) | 7 |
+| `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050) | 5 |
 | `@asm_syntax(att\|intel)` | function, module | kernel | x86 assembly dialect | 7 |
 | `@unsafe_impl(Send\|Sync)` | struct | controlled | assert thread safety | 8 |
 
@@ -263,6 +264,16 @@ Conditions are constant expressions over:
 
 Combined with `&&`, `||`, `!`, `==`, `!=`. Removed code must still parse;
 it is not name-resolved or type-checked.
+
+Build-time values (implemented, D-050): `@config constexpr T NAME = v;`
+with `T` an integer type or `bool` takes its value from `-DNAME=VALUE` on
+the command line when one is given (the last one wins), and is `v`
+otherwise. `VALUE` is a decimal, `0x` or `0b` integer (C's `u` and `l`
+suffixes are accepted and ignored) or `true`/`false`; `-DNAME` alone
+means 1. A value that does not fit `T` is E3043. `-D` names that no
+compiled module declares are ignored, so one set of flags can be passed
+to every object of a build. Code that C guards with `#if NAME` becomes an
+ordinary `if (NAME != 0)`, folded away when the condition is constant.
 
 ## 11. Errors and panics
 
@@ -428,6 +439,7 @@ here:
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
+| E3043 | `@config` on a constexpr that is not an integer or `bool`, or a `-D` value that is not valid for its type |
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |

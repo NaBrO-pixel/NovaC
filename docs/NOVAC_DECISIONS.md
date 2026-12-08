@@ -920,6 +920,36 @@ be NULL still needs `optional<R fn(P...)>`, which stays in Phase 6 with
 D-046; until then a C prototype can declare such a parameter `c_void*`
 and the caller pass `null` or a cast.
 
+## D-050 — `@config` constexprs take build-time values from `-D`
+
+**Status:** Accepted (Phase 5, NovarisOS migration)
+
+**Context.** NovarisOS sizes its network tables with
+`#ifndef TCP_MAX_CONNECTIONS / #define TCP_MAX_CONNECTIONS 4`, and its
+amd64 Makefile passes `-DTCP_MAX_CONNECTIONS=128` and similar to every
+object. Struct layouts shared with C code depend on the values, so a
+NovaC port must get the same numbers as the C objects it links with.
+`@cfg` (§10, planned) selects code by boolean conditions; it does not
+supply numbers. The alternatives:
+
+1. Hard-code the values in the port. A change to the Makefile would
+   silently give NovaC and C objects different layouts.
+2. A restricted preprocessor (`#define` only). D-004 rejects any
+   preprocessor.
+3. A constexpr attribute whose value the command line can replace, with
+   the C spelling `-DNAME=VALUE`. (Recommended.)
+
+**Decision.** Option 3: `@config constexpr T NAME = default;`
+(NOVAC_SPEC.md §10). Only integer and `bool` constexprs can be `@config`
+(E3043); a `-D` value is parsed as an integer literal or `true`/`false`
+and must fit `T` (E3043). `-D` names that no module declares are ignored,
+as C ignores unused macros, so a build passes one set of flags to every
+object.
+
+**Consequences.** A Makefile passes its existing `-D` flags to `ncc`
+unchanged. A `-D` name misspelt on the command line is not reported, as
+in C. `@cfg` stays planned for selecting code by target and feature.
+
 ---
 
 ## Outstanding questions

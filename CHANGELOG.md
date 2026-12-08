@@ -6,6 +6,11 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — build-time constants (D-050)
+
+- `@config constexpr T NAME = default;` takes its value from
+  `-DNAME=VALUE`; unknown `-D` names are ignored, as in C (E3043).
+
 ### Added — function pointers (D-049)
 
 - Non-null function pointer types `R fn(P...)` and

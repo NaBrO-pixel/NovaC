@@ -150,12 +150,15 @@ int main(int argc, char **argv)
         s.diag.werror = opts.werror;
         s.diag.error_limit = opts.error_limit;
         s.max_mode = opts.max_mode;
+        s.defines = opts.defines;
+        s.ndefines = (unsigned)opts.ndefines;
         s.target = opts.target;
         ok = compile(&s, &opts);
         status = ok && !s.diag.errors ? 0 : 1;
     }
     free(opts.inputs);
     free(opts.link_args);
+    free(opts.defines);
     nc_session_free(&s);
     return status;
 }
