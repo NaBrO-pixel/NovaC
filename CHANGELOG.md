@@ -18,7 +18,9 @@ released versions yet.
   statics; calls go through variables, expressions and fields
   (`s.f(x)`, `p->f(x)`); calls through C pointers are unsafe. C callbacks
   such as `qsort`'s comparator work. Nullable ones wait for `optional`
-  (D-046).
+  (D-046); until then a nullable C callback is held as `c_void*`, and
+  `ptr_cast` converts between it and a C function pointer (unsafe
+  towards the function pointer).
 
 ### Added — kernel support for NovarisOS (D-048)
 
@@ -32,8 +34,9 @@ released versions yet.
 - `truncate::<T>(x)` and `bitcast::<T>(x)` for integers and floats.
 - `@align(N)` on statics; `@noreturn` on functions and imports (E4061).
 - `tests/novarisos/` and `make novarisos-test`: NovarisOS built with its
-  serial driver, physical memory manager, kernel heap, clock and PCI
-  modules ported to NovaC passes its own amd64 boot test (all 31 checks).
+  serial driver, physical memory manager, kernel heap, clock, PCI, RTC,
+  initrd, GDT, string, address-space and network-stack modules ported to
+  NovaC passes its own amd64 boot test (all 31 checks).
   docs/NOVARISOS_MIGRATION.md is the porting guide.
 
 ### Fixed
