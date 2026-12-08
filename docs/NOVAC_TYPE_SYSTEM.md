@@ -181,11 +181,18 @@ integer constants or a `bitset` type (planned).
 
 ### 3.5 Function types: `R fn(P...)`
 
-Planned for Phase 6, with `optional` (D-046). Function pointers. Never
-null (use `optional<R fn(P...)>`, which has
-pointer size). The calling convention is part of the type:
+Function pointers (implemented, D-049). Never null: `null` does not
+convert, and nothing leaves one zero-filled. A nullable one is
+`optional<R fn(P...)>`, which has pointer size (planned for Phase 6, with
+`optional`, D-046). The calling convention is part of the type:
 `@callconv(c) i32 fn(i32)` is distinct from `i32 fn(i32)` (D-018).
-Functions convert implicitly to their function-pointer type.
+Functions convert implicitly to their function-pointer type: a NovaC
+function to `R fn(P...)`, an `extern "C"` function to
+`@callconv(c) R fn(P...)`. A call through a C function pointer is unsafe.
+`const R fn(P...)` is an immutable pointer (a result is a value, so the
+`const` applies to the pointer). Pointers to unsafe functions and to
+methods, variadic function types, and comparison of function pointers are
+not implemented yet (E9001, E4011).
 
 ### 3.6 Raw pointers: `T*`, `const T*`
 

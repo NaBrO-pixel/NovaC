@@ -21,7 +21,7 @@ static leaf_kind scalar_kind(const nc_type *t)
 static nc_abi_ext scalar_ext(const nc_target *tg, const nc_type *t)
 {
     t = nc_ty_repr(t);
-    if (tg->c_abi == NC_CABI_AAPCS64 || nc_ty_is_float(t) || nc_ty_is_addr(t)) return NC_EXT_NONE;
+    if (tg->c_abi == NC_CABI_AAPCS64 || nc_ty_is_float(t) || nc_ty_is_addr(t) || nc_ty_is_fn(t)) return NC_EXT_NONE;
     if (nc_ty_is_bool(t)) return NC_EXT_ZERO;
     unsigned bits = nc_ty_bits(t);
     if (bits < 32) return nc_ty_is_signed(t) ? NC_EXT_SIGN : NC_EXT_ZERO;

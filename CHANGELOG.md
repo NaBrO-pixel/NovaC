@@ -6,6 +6,15 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — function pointers (D-049)
+
+- Non-null function pointer types `R fn(P...)` and
+  `@callconv(c) R fn(P...)`. Functions convert to them and may initialise
+  statics; calls go through variables, expressions and fields
+  (`s.f(x)`, `p->f(x)`); calls through C pointers are unsafe. C callbacks
+  such as `qsort`'s comparator work. Nullable ones wait for `optional`
+  (D-046).
+
 ### Added — kernel support for NovarisOS (D-048)
 
 - `--target=x86_64-novaris-kernel`: objects for the NovarisOS amd64 kernel

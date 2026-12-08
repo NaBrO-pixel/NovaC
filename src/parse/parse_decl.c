@@ -7,7 +7,7 @@ typedef NC_VEC(nc_attr) attr_vec;
 
 static void parse_attrs(nc_parser *p, attr_vec *out)
 {
-    while (nc_p_at(p, NC_T_AT)) {
+    while (nc_p_at(p, NC_T_AT) && !nc_p_at_callconv(p, p->pos)) {
         const nc_token *at = nc_p_advance(p);
         nc_attr a = {0};
         a.span = at->span;

@@ -128,7 +128,7 @@ Counts are from the 33 C files in `Makefile.amd64`'s `OBJS`.
 | --- | --- | --- |
 | Nothing beyond §3 | `rtc`, `initrd64`, `win32_64`, `gdt64`, `sock64`, `fb64`, `elf64`, `rtl8139_64`, `proc64`, `pipe64`, `paging64`, `wmdev64`, `input64`, `idt64`, `smp64`, `uspace64`, `ramfs64`, `signal64`, `dhcp` | port as in §3 |
 | `#if` on build flags | `kstring`, `sched64`, `inet64` (and `net`, `tcp`, `kmain64`, `syscall64`) | `@cfg` is Phase 6 (F-505). Until then, a `constexpr` for each `-D` value |
-| Function pointers | `net`, `tcp` (`net_register_tcp`), `vmspace64` (`vmspace64_reclaim_unused`); `pmm64` (done, restructured) | D-046 puts them in Phase 6. Each use here has one target, so call it directly: `net` calls `tcp`'s input, and `vmspace64`'s caller passes what the callback computed |
+| Function pointers | `net`, `tcp` (`net_register_tcp`), `vmspace64` (`vmspace64_reclaim_unused`); `pmm64` (done, restructured) | Implemented (D-049): `int (*f)(uint64_t)` from C is `@callconv(c) c_int fn(u64)`; a pointer only NovaC code uses can be `i32 fn(u64)`. They are never null: a C variable that starts NULL and is set later by registration needs a non-null default function, or `c_void*` until `optional` |
 | `goto` | `pe64` (8), `vmspace64` (3), `kmain64` (2), `syscall64` (1) | `goto` is excluded (D-034). Use structured exits now and `defer` (Phase 6) for cleanup paths |
 | Size | `kmain64` (5,512 lines, the bring-up checks), `syscall64` (7,223) | port last, function by function. A NovaC file and a C file can share a module's work while it moves |
 

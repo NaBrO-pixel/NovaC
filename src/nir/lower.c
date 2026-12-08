@@ -731,12 +731,17 @@ static nc_nir_fn *nir_fn_of(lowerer *lx, const nc_fn_info *info)
 
 static nc_operand lower_call(lowerer *lx, nc_expr *e)
 {
-    nc_nir_fn *callee = nir_fn_of(lx, e->u.call.callee->binding);
+    nc_expr *ce = e->u.call.callee;
+    bool direct = ce->kind == NC_E_NAME && ce->binding_kind == NC_BIND_FN;
+    nc_nir_fn *callee = direct ? nir_fn_of(lx, ce->binding) : NULL;
+    nc_operand fnptr = {0};
+    if (!direct) fnptr = lower_expr(lx, ce); /* the pointer first, then the arguments */
     nc_operand *args = e->u.call.nargs ? nc_xcalloc(e->u.call.nargs, sizeof *args) : NULL;
     for (uint32_t i = 0; i < e->u.call.nargs; i++) args[i] = lower_expr(lx, e->u.call.args[i]); /* left to right */
     nc_terminator t = {0};
     t.kind = NC_TERM_CALL;
     t.callee = callee;
+    t.fnptr = fnptr;
     t.args = args;
     t.nargs = e->u.call.nargs;
     t.span = e->span;
@@ -805,11 +810,20 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         return op_const(e->cval, e->type, e->span);
     }
     switch (e->kind) {
-    case NC_E_NAME:
     case NC_E_MEMBER:
     case NC_E_ARROW:
     case NC_E_INDEX: return op_place(lower_place(lx, e), e->span);
     case NC_E_NULL: return op_zero(e->type, e->span);
+    case NC_E_NAME:
+        if (e->binding_kind == NC_BIND_FN) { /* a function as a value */
+            nc_operand o = {0};
+            o.kind = NC_OP_FNADDR;
+            o.fn = nir_fn_of(lx, e->binding);
+            o.type = e->type;
+            o.span = e->span;
+            return o;
+        }
+        return op_place(lower_place(lx, e), e->span);
     case NC_E_CSTRING: {
         nc_operand o = {0};
         o.kind = NC_OP_CSTRING;

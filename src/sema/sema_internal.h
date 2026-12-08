@@ -94,6 +94,8 @@ const nc_type *nc_sema_ffi_type(nc_sema *sm, const char *name);
 /* Reports E7030 (and E7032) unless t may appear in an extern "C"
  * signature; `what` names the position ("parameter 'x' of 'f'"). */
 bool nc_sema_check_ffi(nc_sema *sm, const nc_type *t, nc_span span, const char *what);
+/* The function pointer type of `fn` used as a value, or the error type (D-049). */
+const nc_type *nc_sema_fn_value_type(nc_sema *sm, const struct nc_fn_info *fn, nc_span span);
 /* Is the current code in an unsafe context? If not, reports E6003 for
  * `what` ("dereferencing a raw pointer") and returns false. */
 bool nc_sema_require_unsafe(nc_sema *sm, nc_span span, const char *what);
@@ -134,6 +136,7 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot);
 bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what);
 /* Give an untyped constant its default type (i32 / f64). */
 void nc_default_untyped(nc_sema *sm, nc_expr **slot);
+bool nc_const_has_fn_addr(const nc_expr *e);
 /* Check a `bool` condition (E4020). */
 void nc_check_condition(nc_sema *sm, nc_expr **slot);
 /* Check an initialiser for a value of type `t`: an expression, or a list

@@ -123,7 +123,8 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
     case NC_TY_UNION: return aggregate_type(g, t->agg);
     case NC_TY_ENUM: return llvm_type(g, t->en->underlying);
     case NC_TY_PTR:
-    case NC_TY_REF: return g->ptr_ty;
+    case NC_TY_REF:
+    case NC_TY_FN: return g->ptr_ty;
     case NC_TY_PRIM: break;
     default: nc_ice("codegen", "unexpected type");
     }
@@ -395,6 +396,13 @@ static LLVMValueRef place_addr(cg *g, const nc_place *p, bool *misaligned)
     return addr;
 }
 
+static uint32_t fn_index(cg *g, const nc_nir_fn *f)
+{
+    for (uint32_t i = 0; i < g->m->nfns; i++)
+        if (g->m->fns[i] == f) return i;
+    nc_ice("codegen", "function without NIR");
+}
+
 static LLVMValueRef operand(cg *g, const nc_operand *o)
 {
     switch (o->kind) {
@@ -402,6 +410,7 @@ static LLVMValueRef operand(cg *g, const nc_operand *o)
     case NC_OP_ZERO: return LLVMConstNull(llvm_type(g, o->type));
     case NC_OP_UNDEF: return LLVMGetUndef(llvm_type(g, o->type));
     case NC_OP_CSTRING: return cstring(g, o->str);
+    case NC_OP_FNADDR: return g->fn_vals[fn_index(g, o->fn)];
     case NC_OP_COPY: break;
     }
     bool misaligned;
@@ -868,8 +877,43 @@ static void add_ext(cg *g, LLVMValueRef fn_or_call, bool call, unsigned idx, nc_
     else LLVMAddAttributeAtIndex(fn_or_call, idx, at);
 }
 
+/* The signature of a function or function pointer: what the C ABI helpers need. */
+typedef struct fn_shape {
+    const nc_type *ret;
+    const nc_type *const *params;
+    uint32_t nparams;
+    bool variadic;
+} fn_shape;
+
+static fn_shape shape_of_fn(const nc_nir_fn *f)
+{
+    fn_shape sh = {f->ret, (const nc_type *const *)f->info->params, f->nparams, f->info->variadic};
+    return sh;
+}
+
+static fn_shape shape_of_type(const nc_type *ft)
+{
+    fn_shape sh = {ft->elem, ft->params, ft->nparams, false};
+    return sh;
+}
+
+/* The LLVM type of a NovaC-convention function: an aggregate result is
+ * written through a leading pointer, aggregate parameters are passed by
+ * address. */
+static LLVMTypeRef nova_fn_type(cg *g, const fn_shape *f)
+{
+    bool sret = indirect(f->ret);
+    LLVMTypeRef *ps = nc_xcalloc(f->nparams + 1, sizeof *ps);
+    if (sret) ps[0] = g->ptr_ty;
+    for (uint32_t p = 0; p < f->nparams; p++)
+        ps[p + sret] = indirect(f->params[p]) ? g->ptr_ty : llvm_type(g, f->params[p]);
+    LLVMTypeRef ty = LLVMFunctionType(sret ? LLVMVoidTypeInContext(g->ctx) : llvm_type(g, f->ret), ps, f->nparams + sret, 0);
+    free(ps);
+    return ty;
+}
+
 /* Attributes of a C function, on its declaration or on a call. */
-static void c_attrs(cg *g, const nc_nir_fn *f, const nc_abi_fn *abi, const unsigned *first, LLVMValueRef v, bool call)
+static void c_attrs(cg *g, const fn_shape *f, const nc_abi_fn *abi, const unsigned *first, LLVMValueRef v, bool call)
 {
     void (*add)(LLVMValueRef, LLVMAttributeIndex, LLVMAttributeRef) = call ? LLVMAddCallSiteAttribute : LLVMAddAttributeAtIndex;
     if (abi->ret.kind == NC_ABI_DIRECT) add_ext(g, v, call, LLVMAttributeReturnIndex, abi->ret.ext);
@@ -878,7 +922,7 @@ static void c_attrs(cg *g, const nc_nir_fn *f, const nc_abi_fn *abi, const unsig
     for (unsigned i = 0; i < abi->nparams; i++) {
         const nc_abi_arg *a = &abi->params[i];
         unsigned idx = first[i] + 1;
-        const nc_type *pt = f->info->params[i];
+        const nc_type *pt = f->params[i];
         if (a->kind == NC_ABI_DIRECT) add_ext(g, v, call, idx, a->ext);
         if (a->kind == NC_ABI_INDIRECT && a->byval) {
             add(v, idx, LLVMCreateTypeAttribute(g->ctx, attr_kind("byval"), llvm_type(g, pt)));
@@ -889,7 +933,7 @@ static void c_attrs(cg *g, const nc_nir_fn *f, const nc_abi_fn *abi, const unsig
     }
 }
 
-static c_sig c_signature(cg *g, const nc_nir_fn *f, nc_abi_fn *abi)
+static c_sig c_signature(cg *g, const fn_shape *f, nc_abi_fn *abi)
 {
     c_sig sig;
     unsigned cap = f->nparams * 4 + 2;
@@ -911,7 +955,7 @@ static c_sig c_signature(cg *g, const nc_nir_fn *f, nc_abi_fn *abi)
         const nc_abi_arg *a = &abi->params[i];
         sig.first[i] = n;
         switch (a->kind) {
-        case NC_ABI_DIRECT: ps[n++] = llvm_type(g, f->info->params[i]); break;
+        case NC_ABI_DIRECT: ps[n++] = llvm_type(g, f->params[i]); break;
         case NC_ABI_INDIRECT: ps[n++] = g->ptr_ty; break;
         case NC_ABI_COERCE: {
             LLVMTypeRef one = coerce_type(g, a, false);
@@ -923,7 +967,7 @@ static c_sig c_signature(cg *g, const nc_nir_fn *f, nc_abi_fn *abi)
         default: break;
         }
     }
-    sig.ty = LLVMFunctionType(ret, ps, n, f->info->variadic);
+    sig.ty = LLVMFunctionType(ret, ps, n, f->variadic);
     free(ps);
     return sig;
 }
@@ -974,11 +1018,10 @@ static unsigned load_pieces(cg *g, const nc_abi_arg *a, LLVMValueRef slot, LLVMT
     return a->npieces;
 }
 
-/* A call to a C function. */
-static void gen_c_call(cg *g, const nc_terminator *t, uint32_t idx)
+/* A call to a C function: fv of LLVM type fty, with signature callee. */
+static void gen_c_call(cg *g, const nc_terminator *t, const fn_shape *callee, const nc_abi_fn *abi, LLVMTypeRef fty,
+                       LLVMValueRef fv)
 {
-    const nc_nir_fn *callee = t->callee;
-    const nc_abi_fn *abi = &g->abis[idx];
     unsigned cap = t->nargs * 4 + 2, n = 0;
     LLVMValueRef *args = nc_xcalloc(cap, sizeof *args);
     unsigned *first = nc_xcalloc(t->nargs + 1, sizeof *first);
@@ -1014,7 +1057,7 @@ static void gen_c_call(cg *g, const nc_terminator *t, uint32_t idx)
             n += load_pieces(g, a, slot, coerce_type(g, a, false), args + n);
         }
     }
-    LLVMValueRef r = LLVMBuildCall2(g->b, g->fn_tys[idx], g->fn_vals[idx], args, n, "");
+    LLVMValueRef r = LLVMBuildCall2(g->b, fty, fv, args, n, "");
     c_attrs(g, callee, abi, first, r, true);
     for (uint32_t i = callee->nparams; i < t->nargs; i++) add_ext(g, r, true, first[i] + 1, vabi[i].ext);
     if (t->dest != UINT32_MAX) {
@@ -1135,20 +1178,45 @@ static void gen_term(cg *g, const nc_terminator *t)
         break;
     }
     case NC_TERM_CALL: {
-        uint32_t idx = 0;
-        while (idx < g->m->nfns && g->m->fns[idx] != t->callee) idx++;
-        if (t->callee->is_c) {
-            gen_c_call(g, t, idx);
-            LLVMBuildBr(B, g->bbs[t->target]);
-            break;
+        LLVMTypeRef fty;
+        LLVMValueRef fv;
+        const nc_type *ret;
+        if (t->callee) {
+            uint32_t idx = fn_index(g, t->callee);
+            if (t->callee->is_c) {
+                fn_shape sh = shape_of_fn(t->callee);
+                gen_c_call(g, t, &sh, &g->abis[idx], g->fn_tys[idx], g->fn_vals[idx]);
+                LLVMBuildBr(B, g->bbs[t->target]);
+                break;
+            }
+            fty = g->fn_tys[idx];
+            fv = g->fn_vals[idx];
+            ret = t->callee->ret;
+        } else { /* through a function pointer (D-049) */
+            const nc_type *ft = t->fnptr.type;
+            fv = operand(g, &t->fnptr);
+            fn_shape sh = shape_of_type(ft);
+            if (ft->c_conv) {
+                nc_abi_fn abi = {0};
+                abi.params = nc_xcalloc(ft->nparams + 1, sizeof *abi.params);
+                nc_abi_classify_fn(g->o->target, sh.ret, sh.params, sh.nparams, &abi);
+                c_sig sig = c_signature(g, &sh, &abi);
+                gen_c_call(g, t, &sh, &abi, sig.ty, fv);
+                free(sig.first);
+                free(abi.params);
+                LLVMBuildBr(B, g->bbs[t->target]);
+                break;
+            }
+            fty = nova_fn_type(g, &sh);
+            ret = sh.ret;
         }
-        bool sret = indirect(t->callee->ret);
+        bool sret = indirect(ret);
         uint32_t n = t->nargs + sret;
         LLVMValueRef *args = nc_xcalloc(n ? n : 1, sizeof *args);
         if (sret) args[0] = g->allocas[t->dest];
         for (uint32_t i = 0; i < t->nargs; i++)
             args[i + sret] = indirect(t->args[i].type) ? operand_addr(g, &t->args[i]) : operand(g, &t->args[i]);
-        LLVMValueRef r = LLVMBuildCall2(B, g->fn_tys[idx], g->fn_vals[idx], args, n, "");
+        LLVMValueRef r = LLVMBuildCall2(B, fty, fv, args, n, "");
         free(args);
         if (t->dest != UINT32_MAX && !sret) LLVMBuildStore(B, r, g->allocas[t->dest]);
         LLVMBuildBr(B, g->bbs[t->target]);
@@ -1285,6 +1353,11 @@ static LLVMValueRef const_init(cg *g, const nc_expr *e, const nc_type *t)
     if (e->kind == NC_E_CSTRING) return cstring(g, e->u.str);
     if (e->cval.kind != NC_CV_NONE) return const_value(g, e->cval, t);
     if (e->kind == NC_E_IMPLICIT) return const_init(g, e->u.convert.operand, t);
+    if (e->kind == NC_E_NAME && e->binding_kind == NC_BIND_FN) { /* a function's address (D-049) */
+        for (uint32_t i = 0; i < g->m->nfns; i++)
+            if (g->m->fns[i]->info == e->binding) return g->fn_vals[i];
+        nc_ice("codegen", "function without NIR in a static initialiser");
+    }
     if (e->kind != NC_E_AGGREGATE) nc_ice("codegen", "static initialiser is not constant");
     if (e->u.agg.nelems == 0) return LLVMConstNull(ty);
     uint32_t n = e->u.agg.nelems;
@@ -1428,7 +1501,6 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     if (o->debug) init_debug(&g);
 
     declare_panic(&g);
-    gen_statics(&g);
     g.fn_vals = nc_xcalloc(m->nfns ? m->nfns : 1, sizeof *g.fn_vals);
     g.fn_tys = nc_xcalloc(m->nfns ? m->nfns : 1, sizeof *g.fn_tys);
     g.abis = nc_xcalloc(m->nfns ? m->nfns : 1, sizeof *g.abis);
@@ -1438,7 +1510,8 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             nc_abi_fn *abi = &g.abis[i];
             abi->params = nc_xcalloc(f->nparams + 1, sizeof *abi->params);
             nc_abi_classify_fn(o->target, f->ret, f->info->params, f->nparams, abi);
-            c_sig sig = c_signature(&g, f, abi);
+            fn_shape sh = shape_of_fn(f);
+            c_sig sig = c_signature(&g, &sh, abi);
             g.fn_tys[i] = sig.ty;
             const char *sym = nc_sym_str(&s->strtab, f->info->symbol);
             /* An import may already be declared, e.g. by the panic handler (`abort`). */
@@ -1449,18 +1522,12 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             if (!f->is_import) common_fn_attrs(&g, fv);
             else add_attr(&g, fv, "nounwind");
             if (f->info->noreturn) add_attr(&g, fv, "noreturn");
-            c_attrs(&g, f, abi, sig.first, fv, false);
+            c_attrs(&g, &sh, abi, sig.first, fv, false);
             free(sig.first);
             continue;
         }
-        bool sret = indirect(f->ret);
-        LLVMTypeRef *ps = nc_xcalloc(f->nparams + 1, sizeof *ps);
-        if (sret) ps[0] = g.ptr_ty;
-        for (uint32_t p = 0; p < f->nparams; p++)
-            ps[p + sret] = indirect(f->info->params[p]) ? g.ptr_ty : llvm_type(&g, f->info->params[p]);
-        g.fn_tys[i] = LLVMFunctionType(sret ? LLVMVoidTypeInContext(g.ctx) : llvm_type(&g, f->ret), ps,
-                                       f->nparams + sret, 0);
-        free(ps);
+        fn_shape sh = shape_of_fn(f);
+        g.fn_tys[i] = nova_fn_type(&g, &sh);
         char name[512];
         mangle(&g, f->name, name, sizeof name);
         if (f->owner) { /* _NC<module>M<Type><method>: replace the item path after the 'M' */
@@ -1475,6 +1542,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         common_fn_attrs(&g, g.fn_vals[i]);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
+    gen_statics(&g); /* after the functions: an initialiser may take one's address */
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
     if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));

@@ -18,6 +18,7 @@ typedef enum nc_type_kind {
     NC_TY_PRIM,
     NC_TY_PTR,
     NC_TY_REF,           /* `T&`, `const T&` (elem, pointee_const), interned like pointers */
+    NC_TY_FN,            /* `R fn(P...)`: elem = R, params, c_conv; a non-null code address (D-049) */
     NC_TY_ARRAY,
     NC_TY_STRUCT,
     NC_TY_UNION,
@@ -41,6 +42,9 @@ struct nc_type {
     nc_enum_type *en;        /* ENUM */
     const char *name;        /* display name ("const u8*", "i32[4]", "Point") */
     const nc_type *next;     /* interning list */
+    const nc_type *const *params; /* FN */
+    uint32_t nparams;             /* FN */
+    bool c_conv;                  /* FN: `@callconv(c)` */
 };
 
 typedef struct nc_field {
@@ -90,6 +94,8 @@ struct nc_enum_type {
 };
 
 const nc_type *nc_ty_prim(nc_prim p);
+/* `R fn(P...)`, with `@callconv(c)` when c_conv (interned; params copied). */
+const nc_type *nc_ty_fn(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv);
 const nc_type *nc_ty_untyped_int(void);
 const nc_type *nc_ty_untyped_float(void);
 const nc_type *nc_ty_error(void);
@@ -120,6 +126,7 @@ bool nc_ty_is_array(const nc_type *t);
 bool nc_ty_is_struct(const nc_type *t);
 bool nc_ty_is_union(const nc_type *t);
 bool nc_ty_is_enum(const nc_type *t);
+bool nc_ty_is_fn(const nc_type *t);
 bool nc_ty_is_aggregate(const nc_type *t); /* struct, union or array */
 /* Values that occupy storage (not void, error or untyped). */
 bool nc_ty_is_sized(const nc_type *t);

@@ -90,6 +90,9 @@ static bool check_operand(const nc_nir_module *m, const nc_nir_fn *f, const nc_o
     } else if (o->kind == NC_OP_CONST && o->cval.kind == NC_CV_NONE) {
         snprintf(why, n, "constant operand without a value");
         return false;
+    } else if (o->kind == NC_OP_FNADDR && (!o->fn || !nc_ty_is_fn(o->type))) {
+        snprintf(why, n, "function address without a function or of non-function type");
+        return false;
     }
     if (nc_ty_is_untyped(o->type) || nc_ty_is_error(o->type)) {
         snprintf(why, n, "operand of type %s reached NIR", nc_type_name(o->type));
@@ -231,8 +234,23 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n)
                 break;
             case NC_TERM_CALL:
                 if (!check_block_id(f, t->target, why, n)) return false;
-                if (!t->callee || (t->callee->info->variadic ? t->nargs < t->callee->nparams
-                                                             : t->nargs != t->callee->nparams)) {
+                if (!t->callee) { /* through a function pointer */
+                    if (!check_operand(m, f, &t->fnptr, why, n)) return false;
+                    const nc_type *ft = t->fnptr.type;
+                    if (!nc_ty_is_fn(ft) || t->nargs != ft->nparams) {
+                        snprintf(why, n, "bb%u: indirect call with a wrong argument count", b);
+                        return false;
+                    }
+                    for (uint32_t a = 0; a < t->nargs; a++) {
+                        if (!check_operand(m, f, &t->args[a], why, n)) return false;
+                        if (t->args[a].type != ft->params[a]) {
+                            snprintf(why, n, "bb%u: argument %u has the wrong type", b, a);
+                            return false;
+                        }
+                    }
+                    break;
+                }
+                if (t->callee->info->variadic ? t->nargs < t->callee->nparams : t->nargs != t->callee->nparams) {
                     snprintf(why, n, "bb%u: call with a wrong argument count", b);
                     return false;
                 }
@@ -311,6 +329,10 @@ static void operand(nc_session *s, FILE *out, const nc_operand *o)
         return;
     }
     case NC_OP_CONST: cval(out, o->cval, o->type); return;
+    case NC_OP_FNADDR:
+        fprintf(out, "fn %s%s%s", o->fn->owner ? o->fn->owner : "", o->fn->owner ? "." : "",
+                nc_sym_str(&s->strtab, o->fn->name));
+        return;
     }
 }
 
@@ -466,8 +488,14 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                 break;
             case NC_TERM_CALL:
                 if (t->dest != UINT32_MAX) fprintf(out, "_%u = ", t->dest);
-                fprintf(out, "call %s%s%s(", t->callee->owner ? t->callee->owner : "", t->callee->owner ? "." : "",
-                        nc_sym_str(&s->strtab, t->callee->name));
+                if (t->callee) {
+                    fprintf(out, "call %s%s%s(", t->callee->owner ? t->callee->owner : "", t->callee->owner ? "." : "",
+                            nc_sym_str(&s->strtab, t->callee->name));
+                } else {
+                    fputs("call (", out);
+                    operand(s, out, &t->fnptr);
+                    fputs(")(", out);
+                }
                 for (uint32_t a = 0; a < t->nargs; a++) {
                     if (a) fputs(", ", out);
                     operand(s, out, &t->args[a]);

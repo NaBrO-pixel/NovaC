@@ -147,6 +147,8 @@ static const char *ffi_problem(nc_sema *sm, const nc_type *t, bool top, const nc
     case NC_TY_PRIM:
     case NC_TY_PTR:
     case NC_TY_REF: return NULL; /* a reference crosses as a non-null pointer (NOVAC_ABI.md §11.3) */
+    case NC_TY_FN:
+        return t->c_conv ? NULL : "C can call only `@callconv(c)` function pointers; NovaC functions use NovaC's convention";
     case NC_TY_ENUM:
         return t->en->decl->u.en.underlying ? NULL : "an enum needs an explicit underlying type, such as `: c_int`, to match C";
     case NC_TY_ARRAY:
@@ -345,6 +347,37 @@ static const nc_type *array_type(nc_sema *sm, const nc_type_expr *te, bool *is_c
     return nc_ty_array(sm->s, elem, len->cval.mag);
 }
 
+/* `R fn(P...)` (D-049): never null; nullable ones wait for optional<>. */
+static const nc_type *fn_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
+{
+    sm->allow_ref = false;
+    bool c;
+    const nc_type *ret = nc_sema_value_type(sm, te->u.fn.ret, &c, true, "a return value");
+    /* `const R fn(P)`: a result is a value, so the `const` makes the pointer immutable */
+    *is_const = *is_const || c;
+    bool ok = !nc_ty_is_error(ret);
+    const nc_type *ps[64];
+    if (te->u.fn.nparams > 64) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4089", "a function type has at most 64 parameters");
+        return nc_ty_error();
+    }
+    for (uint32_t i = 0; i < te->u.fn.nparams; i++) {
+        ps[i] = nc_sema_value_type(sm, te->u.fn.params[i], &c, false, "a parameter");
+        if (nc_ty_is_error(ps[i])) ok = false;
+    }
+    if (te->u.fn.variadic) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E9001", "variadic function pointer types are not implemented in this version");
+        return nc_ty_error();
+    }
+    if (!ok) return nc_ty_error();
+    const nc_type *t = nc_ty_fn(sm->s, ret, ps, te->u.fn.nparams, te->u.fn.c_conv);
+    if (t->c_conv) {
+        for (uint32_t i = 0; i < t->nparams; i++) nc_sema_check_ffi(sm, ps[i], te->u.fn.params[i]->span, "a parameter of a C function type");
+        nc_sema_check_ffi(sm, ret, te->u.fn.ret->span, "the result of a C function type");
+    }
+    return t;
+}
+
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     *is_const = te->is_const;
@@ -389,7 +422,7 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         }
         return nc_ty_ref(sm->s, inner, shared);
     }
-    case NC_TE_FN: what = "function pointer types are"; phase = 6; break; /* with optional<> (D-046) */
+    case NC_TE_FN: return fn_type(sm, te, is_const);
     case NC_TE_PATH: {
         const nc_path *p = &te->u.path.path;
         const char *first = nc_sema_sym(sm, p->parts[0]);
@@ -660,6 +693,16 @@ nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
     return c;
 }
 
+static bool type_has_union(const nc_type *t)
+{
+    if (nc_ty_is_union(t)) return true;
+    if (nc_ty_is_array(t)) return type_has_union(t->elem);
+    if (nc_ty_is_struct(t))
+        for (uint32_t i = 0; i < t->agg->nfields; i++)
+            if (type_has_union(t->agg->fields[i].type)) return true;
+    return false;
+}
+
 nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
 {
     nc_static_info *st = ms->info;
@@ -692,6 +735,13 @@ nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
     }
     if (!nc_is_constant_expr(d->u.var.init->expr)) {
         nc_diag_error(NC_DIAG(sm), d->u.var.init->span, "E4082", "the initialiser of a static must be a constant expression");
+        st->state = NC_LAYOUT_FAILED;
+        return st;
+    }
+    if (type_has_union(t) && nc_const_has_fn_addr(d->u.var.init->expr)) {
+        /* Its bytes are emitted directly, and an address has none until linking. */
+        nc_diag_error(NC_DIAG(sm), d->u.var.init->span, "E9001",
+                      "a function address in the initialiser of a static containing a union is not implemented in this version");
         st->state = NC_LAYOUT_FAILED;
         return st;
     }

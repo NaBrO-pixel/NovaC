@@ -14,6 +14,8 @@ bool nc_p_is_decl_start(nc_parser *p)
     case NC_T_KW_CONST:
     case NC_T_KW_SELF_TYPE:
         return true;
+    case NC_T_AT: /* `@callconv(c) R fn(P) f` */
+        return nc_p_at_callconv(p, p->pos);
     case NC_T_IDENT: {
         /* Also covers C type names: `long x`, `unsigned int x`. */
         uint32_t after = nc_skip_type(p, p->pos);

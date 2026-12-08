@@ -180,8 +180,10 @@ static void check_fn(checker *c, const nc_nir_fn *f)
         const nc_terminator *t = &blk->term;
         if (t->kind == NC_TERM_BRANCH || t->kind == NC_TERM_ASSERT || t->kind == NC_TERM_SWITCH) use(c, tmp, &t->cond);
         if (t->kind == NC_TERM_RETURN && t->has_value) use(c, tmp, &t->value);
-        if (t->kind == NC_TERM_CALL)
+        if (t->kind == NC_TERM_CALL) {
+            if (!t->callee) use(c, tmp, &t->fnptr); /* a call through a function pointer reads it */
             for (uint32_t a = 0; a < t->nargs; a++) use(c, tmp, &t->args[a]);
+        }
     }
     free(c->reported);
     free(stack);

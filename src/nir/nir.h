@@ -62,6 +62,7 @@ typedef enum nc_operand_kind {
     NC_OP_ZERO,  /* the all-zero value of `type` (omitted initialiser members, D-043; null) */
     NC_OP_UNDEF, /* `uninit`: no value; storing it leaves the destination unchanged */
     NC_OP_CSTRING, /* c"...": the address of a NUL-terminated constant array */
+    NC_OP_FNADDR,  /* the address of function `fn` (a function pointer, D-049) */
 } nc_operand_kind;
 
 typedef struct nc_operand {
@@ -69,6 +70,7 @@ typedef struct nc_operand {
     nc_place place;      /* COPY */
     nc_cval cval;        /* CONST */
     nc_sym str;          /* CSTRING: the bytes, without the NUL */
+    struct nc_nir_fn *fn; /* FNADDR */
     const nc_type *type;
     nc_span span;        /* source of the value, for diagnostics */
 } nc_operand;
@@ -178,7 +180,8 @@ typedef struct nc_terminator {
     nc_cval *case_values;      /* SWITCH (session arena) */
     nc_block_id *case_targets; /* SWITCH (session arena) */
     uint32_t ncases;
-    struct nc_nir_fn *callee;
+    struct nc_nir_fn *callee; /* CALL: the function, or NULL for a call through fnptr */
+    nc_operand fnptr;    /* CALL with no callee: the function pointer (fnptr.type is its NC_TY_FN type) */
     nc_operand *args;
     uint32_t nargs;
     nc_local_id dest;    /* CALL; UINT32_MAX for a void call */

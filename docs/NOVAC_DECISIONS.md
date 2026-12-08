@@ -787,7 +787,7 @@ of it in the prelude, so programs keep compiling.
 
 ## D-046 — Function pointer types move to Phase 6, with `optional`
 
-**Status:** Accepted (Phase 4)
+**Status:** Accepted (Phase 4); superseded for non-null function pointers by D-049
 
 **Context.** NOVAC_TYPE_SYSTEM.md §3.5 makes function pointers non-null,
 with `optional<R fn(P...)>` for nullable ones, so that C callbacks that may
@@ -872,6 +872,53 @@ and runs its own boot test under QEMU (docs/NOVARISOS_MIGRATION.md).
 dropped. Kernel modules can be ported one at a time; what blocks the rest
 (function pointers, bitfields, variadic definitions, the 32-bit kernel)
 is listed in docs/NOVARISOS_MIGRATION.md.
+
+## D-049 — Non-null function pointers come before `optional`
+
+**Status:** Accepted (Phase 5, NovarisOS migration)
+
+**Context.** D-046 deferred function pointers to Phase 6 so that nullable
+C callbacks would have a sound type (`optional<R fn(P...)>`). Migrating
+NovarisOS needs them now: `net` registers TCP's input routine, and
+`vmspace64_reclaim_unused` takes a predicate. Neither pointer is ever
+null. The alternatives:
+
+1. Keep D-046 and restructure each callback into a direct call. This
+   works for one caller and one target, but couples modules that the C
+   design keeps apart, and C libraries that take callbacks (`qsort`)
+   stay unusable.
+2. Make function pointers nullable raw pointers now. Their meaning would
+   change when `optional` arrives (D-046 rejected this).
+3. Implement the non-null types of NOVAC_TYPE_SYSTEM.md §3.5 now, and
+   leave only the nullable form to Phase 6. (Recommended.)
+
+**Decision.** Option 3:
+
+- `R fn(P...)` is a pointer to a NovaC-convention function and
+  `@callconv(c) R fn(P...)` to a C-convention one; they are distinct
+  types (D-018). Both are 8 bytes, never null: `null` does not convert,
+  and a static, a field or an initialiser list cannot leave one
+  zero-filled (E4086, E4081).
+- A function name converts to its pointer type: a NovaC function to
+  `R fn(P...)`, an `extern "C"` function (defined or imported) to
+  `@callconv(c) R fn(P...)`. It is a constant expression, so statics can
+  hold tables of functions. A static containing a union cannot (E9001):
+  its bytes are emitted directly.
+- `f(x)` calls through a pointer held by a variable, a parameter, a
+  static or any expression; `s.f(x)` and `p->f(x)` call through a field
+  when the type has no method of that name. Calling through a C pointer
+  is unsafe, like calling a C function. A C pointer's parameters and
+  result must be FFI-safe (E7030); a NovaC pointer cannot cross a C
+  boundary.
+- Not yet (E9001): pointers to unsafe NovaC functions (the type has no
+  unsafe form), to methods, and variadic function types. Function
+  pointers cannot be compared or converted to integers.
+
+**Consequences.** C callbacks that are never NULL (`qsort`'s comparator,
+NovarisOS's registration functions) work now. A C API whose callback may
+be NULL still needs `optional<R fn(P...)>`, which stays in Phase 6 with
+D-046; until then a C prototype can declare such a parameter `c_void*`
+and the caller pass `null` or a cast.
 
 ---
 

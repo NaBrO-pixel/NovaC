@@ -3,17 +3,17 @@
 #include <string.h>
 
 static const nc_type prims[NC_PRIM_COUNT] = {
-#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL}
+#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
     P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"), P(NC_PRIM_U32, "u32"),
     P(NC_PRIM_U64, "u64"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
-static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL};
-static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL};
-static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL};
-static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL};
+static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false};
+static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false};
+static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false};
+static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false};
 
 const nc_type *nc_ty_prim(nc_prim p) { return &prims[p]; }
 const nc_type *nc_ty_untyped_int(void) { return &untyped_int; }
@@ -45,6 +45,30 @@ const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_con
     t->elem = pointee;
     t->pointee_const = pointee_const;
     t->name = format_name(s, pointee_const ? "const %s*" : "%s*", nc_type_name(pointee), 0);
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
+const nc_type *nc_ty_fn(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv)
+{
+    for (const nc_type *t = s->types; t; t = t->next) {
+        if (t->kind != NC_TY_FN || t->elem != ret || t->nparams != nparams || t->c_conv != c_conv) continue;
+        bool same = true;
+        for (uint32_t i = 0; i < nparams && same; i++) same = t->params[i] == params[i];
+        if (same) return t;
+    }
+    nc_type *t = new_type(s, NC_TY_FN);
+    t->elem = ret;
+    t->nparams = nparams;
+    t->c_conv = c_conv;
+    t->params = nparams ? nc_arena_memdup(&s->arena, params, nparams * sizeof *params) : NULL;
+    char buf[1024];
+    size_t n = (size_t)snprintf(buf, sizeof buf, "%s%s fn(", c_conv ? "@callconv(c) " : "", nc_type_name(ret));
+    for (uint32_t i = 0; i < nparams && n < sizeof buf; i++)
+        n += (size_t)snprintf(buf + n, sizeof buf - n, "%s%s", i ? ", " : "", nc_type_name(params[i]));
+    if (n < sizeof buf) snprintf(buf + n, sizeof buf - n, ")");
+    t->name = nc_arena_strndup(&s->arena, buf, strlen(buf));
     t->next = s->types;
     s->types = t;
     return t;
@@ -115,6 +139,7 @@ bool nc_ty_is_array(const nc_type *t) { return t && t->kind == NC_TY_ARRAY; }
 bool nc_ty_is_struct(const nc_type *t) { return t && t->kind == NC_TY_STRUCT; }
 bool nc_ty_is_union(const nc_type *t) { return t && t->kind == NC_TY_UNION; }
 bool nc_ty_is_enum(const nc_type *t) { return t && t->kind == NC_TY_ENUM; }
+bool nc_ty_is_fn(const nc_type *t) { return t && t->kind == NC_TY_FN; }
 bool nc_ty_is_aggregate(const nc_type *t)
 {
     return t && (t->kind == NC_TY_STRUCT || t->kind == NC_TY_UNION || t->kind == NC_TY_ARRAY);
@@ -155,7 +180,8 @@ uint64_t nc_ty_size(const nc_type *t)
         default: return 8;
         }
     case NC_TY_PTR:
-    case NC_TY_REF: return 8; /* every version-1 target is 64-bit (D-023) */
+    case NC_TY_REF:
+    case NC_TY_FN: return 8; /* every version-1 target is 64-bit (D-023) */
     case NC_TY_ARRAY: return t->len * nc_ty_size(t->elem);
     case NC_TY_STRUCT: case NC_TY_UNION: return t->agg->size;
     case NC_TY_ENUM: return nc_ty_size(nc_ty_repr(t));

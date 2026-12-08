@@ -39,6 +39,8 @@ bool nc_p_accept(nc_parser *p, nc_tok kind);
 const nc_token *nc_p_advance(nc_parser *p);
 /* Reports E2001 "expected <what>" when the current token is not `kind`. */
 bool nc_p_expect(nc_parser *p, nc_tok kind, const char *what);
+/* Is the parser at `@callconv`, which belongs to the type that follows? */
+bool nc_p_at_callconv(nc_parser *p, uint32_t pos);
 
 /* ---- diagnostics ---- */
 /* Reported only outside panic mode; enters panic mode (the caller will

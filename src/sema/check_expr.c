@@ -555,6 +555,30 @@ static const nc_type *check_binary(nc_sema *sm, nc_expr *e, const nc_type *expec
 
 /* ---- names, fields, indexing --------------------------------------------------------------- */
 
+/* The function pointer type of function `fn` used as a value (D-049):
+ * `@callconv(c)` for extern "C" functions. */
+const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span span)
+{
+    if (!fn->ret || nc_ty_is_error(fn->ret)) return nc_ty_error();
+    for (uint32_t i = 0; i < fn->nparams; i++)
+        if (nc_ty_is_error(fn->params[i])) return nc_ty_error();
+    if (fn->variadic) {
+        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to variadic C functions are not implemented in this version");
+        return nc_ty_error();
+    }
+    if (fn->self_kind != NC_SELF_NONE) {
+        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to methods are not implemented in this version");
+        return nc_ty_error();
+    }
+    if (!fn->is_c && fn->decl->u.fn.is_unsafe) {
+        /* Its callers would not need `unsafe`: the type has no unsafe form yet. */
+        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to unsafe functions are not implemented in this version");
+        nc_diag_help(NC_DIAG(sm), "make it a safe function with an `unsafe` block inside, or `extern \"C\"`");
+        return nc_ty_error();
+    }
+    return nc_ty_fn(sm->s, fn->ret, fn->params, fn->nparams, fn->is_c);
+}
+
 /* A NAME that is not a local variable: a module-level item. */
 static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
 {
@@ -568,9 +592,7 @@ static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
     case NC_MSYM_FN:
         e->binding_kind = NC_BIND_FN;
         e->binding = ms->info;
-        nc_diag_error(NC_DIAG(sm), e->span, "E9001", "functions used as values are not implemented in this version (Phase 4)");
-        nc_diag_help(NC_DIAG(sm), "to call '%s', write `%s(...)`", name, name);
-        return fail(e);
+        return set_type(e, nc_sema_fn_value_type(sm, ms->info, e->span));
     case NC_MSYM_CONST: {
         nc_const_info *c = nc_sema_const(sm, ms);
         if (c->state != NC_LAYOUT_DONE) return fail(e);
@@ -1213,10 +1235,23 @@ static const nc_type *check_struct_lit(nc_sema *sm, nc_expr **slot)
     return agg->type;
 }
 
+/* Whether constant expression e takes a function's address. */
+bool nc_const_has_fn_addr(const nc_expr *e)
+{
+    if (!e) return false;
+    if (e->kind == NC_E_NAME) return e->binding_kind == NC_BIND_FN;
+    if (e->kind == NC_E_IMPLICIT) return nc_const_has_fn_addr(e->u.convert.operand);
+    if (e->kind != NC_E_AGGREGATE) return false;
+    for (uint32_t i = 0; i < e->u.agg.nelems; i++)
+        if (nc_const_has_fn_addr(e->u.agg.elems[i])) return true;
+    return false;
+}
+
 bool nc_is_constant_expr(const nc_expr *e)
 {
     if (!e) return true; /* a zero-initialised member */
     if (e->cval.kind != NC_CV_NONE || e->kind == NC_E_NULL || e->kind == NC_E_CSTRING) return true;
+    if (e->kind == NC_E_NAME && e->binding_kind == NC_BIND_FN) return true; /* a function's address (D-049) */
     if (e->kind == NC_E_IMPLICIT) return nc_is_constant_expr(e->u.convert.operand);
     if (e->kind != NC_E_AGGREGATE) return false;
     for (uint32_t i = 0; i < e->u.agg.nelems; i++)
@@ -1673,6 +1708,17 @@ static void check_args_unbound(nc_sema *sm, nc_expr *e)
  * this form. Otherwise *out is the function (NULL after an error), the
  * receiver has been checked and prepended to the arguments, and *first is
  * the index of the first argument still to check. */
+static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type *ft);
+
+/* The function pointer type of field `name` of owner, or NULL. */
+static const nc_type *fn_field_type(const nc_type *owner, nc_sym name)
+{
+    if (!(nc_ty_is_struct(owner) || nc_ty_is_union(owner)) || owner->agg->state != NC_LAYOUT_DONE) return NULL;
+    for (uint32_t i = 0; i < owner->agg->nfields; i++)
+        if (owner->agg->fields[i].name == name && nc_ty_is_fn(owner->agg->fields[i].type)) return owner->agg->fields[i].type;
+    return NULL;
+}
+
 static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
 {
     nc_expr *callee = e->u.call.callee;
@@ -1723,6 +1769,24 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         return true;
     }
     nc_fn_info *fn = nc_sema_find_method(sm, owner, name);
+    if (!fn && fn_field_type(owner, name)) {
+        /* `s.f(x)`, `p->f(x)`: a call through a function pointer field (D-049) */
+        const nc_type *t;
+        if (!arrow && lv.is_place && lv.why == 1 && !lv.immutable &&
+            !nc_sema_require_unsafe(sm, callee->span, "accessing a mutable static")) {
+            t = nc_ty_error();
+        } else {
+            t = arrow ? arrow_access(sm, callee, bt, true) : field_access(sm, callee, bt, true);
+        }
+        if (nc_ty_is_error(t)) {
+            fail(callee);
+            check_args_unbound(sm, e);
+            return true;
+        }
+        e->type = check_indirect_call(sm, e, t);
+        *first = UINT32_MAX; /* checked: an indirect call */
+        return true;
+    }
     if (!fn) {
         nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no method named '%s'", nc_type_name(owner),
                       mname);
@@ -2012,6 +2076,32 @@ static void check_call_borrows(nc_sema *sm, nc_expr *e, bool two_phase_receiver)
     free(per);
 }
 
+/* A call through a function pointer of type ft (D-049). Through a C one it
+ * is unsafe, as calling a C function is. */
+static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type *ft)
+{
+    if (e->u.call.nargs != ft->nparams) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "a '%s' takes %u argument%s, but %u %s given", nc_type_name(ft),
+                      ft->nparams, ft->nparams == 1 ? "" : "s", e->u.call.nargs, e->u.call.nargs == 1 ? "was" : "were");
+    }
+    bool ok = e->u.call.nargs == ft->nparams;
+    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+        const nc_type *pt = i < ft->nparams ? ft->params[i] : NULL;
+        nc_check_value(sm, &e->u.call.args[i], pt);
+        if (pt) {
+            char what[64];
+            snprintf(what, sizeof what, "argument %u of the call", i + 1);
+            if (!nc_coerce(sm, &e->u.call.args[i], pt, what)) ok = false;
+        } else {
+            nc_default_untyped(sm, &e->u.call.args[i]);
+        }
+    }
+    if (!ok) return fail(e);
+    check_call_borrows(sm, e, false);
+    if (ft->c_conv && !nc_sema_require_unsafe(sm, e->span, "calling a C function pointer")) return fail(e);
+    return set_type(e, ft->elem);
+}
+
 static const nc_type *check_call(nc_sema *sm, nc_expr *e)
 {
     nc_expr *callee = e->u.call.callee;
@@ -2019,6 +2109,7 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
     uint32_t first = 0;
     bool is_method = false;
     if (method_call(sm, e, &fn, &first)) {
+        if (first == UINT32_MAX) return e->type; /* through a function pointer field */
         if (!fn) return fail(e);
         is_method = first == 1;
         goto arguments;
@@ -2056,11 +2147,19 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
             callee->binding_kind = NC_BIND_VAR;
             callee->binding = v;
             set_type(callee, v->type);
+            if (nc_ty_is_fn(v->type)) return check_indirect_call(sm, e, v->type);
             nc_diag_error(NC_DIAG(sm), callee->span, "E4003", "'%s' is a variable of type '%s', not a function",
                           nc_sema_sym(sm, v->name), nc_type_name(v->type));
         } else {
             fn = nc_sema_find_fn(sm, callee->u.name);
-            if (!fn) {
+            nc_module_sym *ms = fn ? NULL : nc_sema_find_module_sym(sm, callee->u.name);
+            if (ms && ms->kind == NC_MSYM_STATIC) { /* a static of function pointer type */
+                const nc_type *t = check_expr(sm, &e->u.call.callee, NULL);
+                if (nc_ty_is_fn(t)) return check_indirect_call(sm, e, t);
+                if (!nc_ty_is_error(t))
+                    nc_diag_error(NC_DIAG(sm), callee->span, "E4003", "'%s' is a static of type '%s', not a function",
+                                  nc_sema_sym(sm, callee->u.name), nc_type_name(t));
+            } else if (!fn) {
                 nc_diag_error(NC_DIAG(sm), callee->span, "E3001", "use of undeclared function '%s'",
                               nc_sema_sym(sm, callee->u.name));
                 fail(callee);
@@ -2072,6 +2171,7 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e)
         }
     } else {
         const nc_type *t = check_expr(sm, &e->u.call.callee, NULL);
+        if (nc_ty_is_fn(t)) return check_indirect_call(sm, e, t);
         if (!nc_ty_is_error(t))
             nc_diag_error(NC_DIAG(sm), e->u.call.callee->span, "E4003",
                           "called expression is not a function (it has type '%s')", nc_type_name(t));

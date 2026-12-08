@@ -82,6 +82,7 @@ struct nc_type_expr {
             nc_type_expr **params;
             uint32_t nparams;
             bool variadic;
+            bool c_conv;         /* `@callconv(c)` */
         } fn;
     } u;
 };
