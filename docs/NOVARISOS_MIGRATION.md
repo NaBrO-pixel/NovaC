@@ -7,7 +7,7 @@ specified in NOVAC_ABI.md §10.2.
 
 ## 1. Status
 
-**Verified.** Five kernel modules have been ported to NovaC. NovarisOS
+**Verified.** Ten kernel modules have been ported to NovaC. NovarisOS
 builds with them in place of their C originals and passes its own amd64
 test. That test boots the kernel under QEMU, runs the kernel's bring-up
 self-checks and compares the guest's output with the same programs run on
@@ -20,6 +20,11 @@ Linux. Results:
 | `kheap64` | 228 | `tests/novarisos/kernel/kheap64.nc` | the kernel heap: intrusive linked lists, pointer arithmetic over headers, calls into C (`paging64_map`) |
 | `clock64` | 36 | `tests/novarisos/kernel/clock64.nc` | the tick counter written from the timer interrupt: `volatile_load`/`volatile_store` |
 | `pci` | 139 | `tests/novarisos/kernel/pci.nc` | PCI configuration space: `inl`/`outl`, `truncate`, a static table handed to C by pointer |
+| `rtc` | 122 | `tests/novarisos/kernel/rtc.nc` | the CMOS clock: port I/O, BCD, civil-date arithmetic with explicit wrapping |
+| `initrd64` | 127 | `tests/novarisos/kernel/initrd64.nc` | the initrd archive: packed headers read through the direct map, fixed-width names |
+| `gdt64` | 179 | `tests/novarisos/kernel/gdt64.nc` | per-CPU GDTs and TSSs: two-dimensional static tables, `@align(16)` IST stacks, `str` |
+| `kstring` | 233 | `tests/novarisos/kernel/kstring.nc` | the string and memory routines every C file calls: `rep movsq`/`stosq`, `divl` |
+| `vmspace64` | 698 | `tests/novarisos/kernel/vmspace64.nc` | address spaces and copy-on-write fork: a C function pointer parameter (D-049), a `goto` restructured into a helper, `volatile_store` |
 
 The memory allocators are not peripheral. Every page table, process and
 kernel heap allocation in the test goes through the NovaC `pmm64` and

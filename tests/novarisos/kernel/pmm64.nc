@@ -4,8 +4,8 @@
 // the design are in the C original and are not repeated here.
 //
 // Port notes:
-// - for_each_available took a function pointer (mmap_fn). NovaC has no
-//   function pointers yet (D-046), so it takes which pass to run.
+// - for_each_available took a function pointer (mmap_fn). It was ported
+//   before function pointers existed (D-049), so it takes which pass to run.
 // - `for (f = start; f-- > stop; )` relies on unsigned wraparound at 0,
 //   which is a panic in NovaC; the downward scan is written so that f
 //   never goes below stop.
