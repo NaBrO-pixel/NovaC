@@ -917,8 +917,11 @@ null. The alternatives:
 **Consequences.** C callbacks that are never NULL (`qsort`'s comparator,
 NovarisOS's registration functions) work now. A C API whose callback may
 be NULL still needs `optional<R fn(P...)>`, which stays in Phase 6 with
-D-046; until then a C prototype can declare such a parameter `c_void*`
-and the caller pass `null` or a cast.
+D-046; until then a C prototype or struct declares such a callback
+`c_void*`, which may be null, and `ptr_cast` converts between `c_void*` (or
+any raw pointer) and a C function pointer, as a C cast does. To a function
+pointer it is unsafe: nothing checks that the address is a function, or
+that it is not null.
 
 ## D-050 — `@config` constexprs take build-time values from `-D`
 

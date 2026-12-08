@@ -27,5 +27,8 @@ void f1() {
     K(2);
     K = add1;                                            // ERROR E4004
     @callconv(c) i32 fn(bool) n = add1;                  // ERROR E4001
+    c_void* raw = ptr_cast::<c_void*>(e);
+    e = ptr_cast::<@callconv(c) c_int fn(c_int)>(raw);   // ERROR E6003
+    unsafe { a = ptr_cast::<i32 fn(i32)>(raw); }          // ERROR E4007
 }
 void takes(@callconv(c) void fn(i32 fn(i32)) f) { }     // ERROR E7030

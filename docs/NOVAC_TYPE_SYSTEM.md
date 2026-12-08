@@ -192,7 +192,9 @@ function to `R fn(P...)`, an `extern "C"` function to
 `const R fn(P...)` is an immutable pointer (a result is a value, so the
 `const` applies to the pointer). Pointers to unsafe functions and to
 methods, variadic function types, and comparison of function pointers are
-not implemented yet (E9001, E4011).
+not implemented yet (E9001, E4011). `ptr_cast` converts a C function
+pointer to a raw pointer and, in unsafe code, back, so a C callback that
+may be NULL can be held as `c_void*` until `optional` exists.
 
 ### 3.6 Raw pointers: `T*`, `const T*`
 

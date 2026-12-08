@@ -1627,6 +1627,21 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     const nc_type *any_ptr = target && nc_ty_is_ptr(target) ? target : nc_ty_ptr(sm->s, nc_ty_prim(NC_PRIM_U8), true);
     const nc_type *from = nc_check_value(sm, slot, any_ptr);
     if (nc_ty_is_error(from)) return fail(e);
+    /* A C function pointer and a raw pointer convert with ptr_cast, as a C
+     * cast does: C structs whose callbacks may be NULL hold them as
+     * `c_void*` until `optional` exists (D-049). To a function pointer it
+     * is unsafe: nothing checks the address is a function, or not null. */
+    if (kind == NC_BUILTIN_PTR_CAST && nc_ty_is_fn(from) && from->c_conv && target && nc_ty_is_ptr(target))
+        return set_type(e, target);
+    if (kind == NC_BUILTIN_PTR_CAST && target && nc_ty_is_fn(target) && nc_ty_is_ptr(from)) {
+        if (!target->c_conv) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'ptr_cast' converts a pointer only to a C function pointer, not '%s'",
+                          nc_type_name(target));
+            return fail(e);
+        }
+        if (!nc_sema_require_unsafe(sm, e->span, "converting a pointer to a function pointer")) return fail(e);
+        return set_type(e, target);
+    }
     if (!nc_ty_is_ptr(from)) {
         nc_diag_error(NC_DIAG(sm), (*slot)->span, "E4001", "the argument of '%s' must be a pointer, found '%s'", name,
                       nc_type_name(from));

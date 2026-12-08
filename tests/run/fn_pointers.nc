@@ -45,5 +45,13 @@ i32 main() {
         if (c(ptr_cast::<const c_void*>(&xs[0]), ptr_cast::<const c_void*>(&xs[1])) != -1) return 7;
     }
     if (xs[0] != 1 || xs[3] != 4) return 6;
+    // A C callback held as c_void*, which may be null (D-049).
+    c_void* raw = null;
+    if (raw != null) return 12;
+    raw = ptr_cast::<c_void*>(cmp);
+    unsafe {
+        @callconv(c) c_int fn(const c_void*, const c_void*) back = ptr_cast::<@callconv(c) c_int fn(const c_void*, const c_void*)>(raw);
+        if (back(ptr_cast::<const c_void*>(&xs[3]), ptr_cast::<const c_void*>(&xs[0])) != 1) return 13;
+    }
     return 0;
 }
