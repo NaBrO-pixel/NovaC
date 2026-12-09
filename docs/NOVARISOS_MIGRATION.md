@@ -7,7 +7,7 @@ specified in NOVAC_ABI.md §10.2.
 
 ## 1. Status
 
-**Verified.** Thirty kernel modules have been ported to NovaC. NovarisOS
+**Verified.** Thirty-one kernel modules have been ported to NovaC. NovarisOS
 builds with them in place of their C originals and passes its own amd64
 test. That test boots the kernel under QEMU, runs the kernel's bring-up
 self-checks and compares the guest's output with the same programs run on
@@ -45,6 +45,7 @@ Linux. Results:
 | `ramfs64` | 961 | `tests/novarisos/kernel/ramfs64.nc` | the root filesystem: a heap node table, path walking with symlinks, files grown in page frames |
 | `sched64` | 976 | `tests/novarisos/kernel/sched64.nc` | the scheduler: `task64_t` with its FXSAVE area 16-byte aligned (checked at compile time and at boot), `@config` slice length, futex and deadline waits, resume through the assembly stub as `@noreturn` |
 | `signal64` | 878 | `tests/novarisos/kernel/signal64.nc` | signals: per-process handler tables, per-thread masks and alternate stacks, kill/tgkill pending sets, the Linux x86-64 signal frame (its offsets and sizes checked at compile time), FXSAVE/FXRSTOR in `asm` |
+| `inet64` | 1,061 | `tests/novarisos/kernel/inet64.nc` | AF_INET sockets: the pump between pipes and TCP, UDP, interface ioctls and `/proc/net`; the clock C's network stack calls (`pit_get_ticks`); sched64's volatile `sched64_external_wakers` imported as data (D-051) |
 
 The memory allocators are not peripheral. Every page table, process and
 kernel heap allocation in the test goes through the NovaC `pmm64` and
@@ -80,8 +81,8 @@ KVM on a shared host.
 The test detects breakage. With `pmm64_alloc_frame` changed so that it
 never marks a frame used, the kernel faults repeatedly and `run.sh` fails.
 
-**Not yet done.** The other 3 C files of the amd64 kernel (`inet64`,
-`syscall64`, `kmain64`; 13,796 lines) have not been ported. §4 lists what each one needs. The 32-bit
+**Not yet done.** The other 2 C files of the amd64 kernel (`syscall64`
+and `kmain64`; 12,735 lines) have not been ported. §4 lists what each one needs. The 32-bit
 kernel cannot be ported, because NovaC has no 32-bit target (D-023).
 
 ## 2. Running it
@@ -173,7 +174,7 @@ Counts are from the 33 C files in `Makefile.amd64`'s `OBJS`.
 | Needs | Files | Approach |
 | --- | --- | --- |
 | Nothing beyond §3 | `input64`, `smp64`, `uspace64`, `ramfs64` and `signal64` (done) | port as in §3 |
-| `#if` on build flags | `inet64`, `kmain64`, `syscall64`; `kstring`, `net`, `tcp` and `sched64` (done) | Implemented for values (D-050): `#ifndef X / #define X default` is `@config constexpr T X = default;`, set by the same `-D` flag, and `#if X` is an ordinary `if` on the constant. Conditional declarations need `@cfg` (Phase 6, F-505) |
+| `#if` on build flags | `kmain64`, `syscall64`; `kstring`, `net`, `tcp`, `sched64` and `inet64` (done) | Implemented for values (D-050): `#ifndef X / #define X default` is `@config constexpr T X = default;`, set by the same `-D` flag, and `#if X` is an ordinary `if` on the constant. Conditional declarations need `@cfg` (Phase 6, F-505) |
 | Function pointers | `net`, `tcp`, `idt64`, `vmspace64` and `pmm64` (done) | Implemented (D-049): `int (*f)(uint64_t)` from C is `@callconv(c) c_int fn(u64)`; a pointer only NovaC code uses can be `i32 fn(u64)`. They are never null. A C variable that starts NULL and is set later by registration gets a non-null default function (`net`'s `tcp_input`). A struct field C may leave NULL is `c_void*`, converted with `ptr_cast` after the null check (`netdev_t.send`) |
 | `goto` | `kmain64` (2), `syscall64` (1); `pe64` (8) and `vmspace64` (3) done | `goto` is excluded (D-034). Every one found so far jumps forward to a shared exit: an early `return` when the exit does nothing on that path (`pe64`), a helper function when it does (`vmspace64`). `defer` (Phase 6) will cover cleanup paths |
 | Size | `kmain64` (5,512 lines, the bring-up checks), `syscall64` (7,223) | port last, function by function. A NovaC file and a C file can share a module's work while it moves |
