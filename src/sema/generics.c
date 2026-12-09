@@ -55,6 +55,8 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
 
 /* ---- substitution and inference ------------------------------------------------------------ */
 
+static const nc_type *agg_instance(nc_sema *sm, nc_aggregate *g, const nc_type **targs);
+
 const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const *from, const nc_type *const *to, uint32_t n)
 {
     nc_session *s = sm->s;
@@ -70,6 +72,20 @@ const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const
     case NC_TY_OPTIONAL: return nc_ty_optional(s, nc_sema_subst(sm, t->elem, from, to, n));
     case NC_TY_RESULT:
         return nc_ty_result(s, nc_sema_subst(sm, t->elem, from, to, n), nc_sema_subst(sm, t->err, from, to, n));
+    case NC_TY_STRUCT:
+    case NC_TY_UNION: {
+        if (!t->agg->generic) return t;
+        nc_aggregate *a = t->agg;
+        const nc_type **ts = nc_xcalloc(a->ntparams, sizeof *ts);
+        bool changed = false;
+        for (uint32_t i = 0; i < a->ntparams; i++) {
+            ts[i] = nc_sema_subst(sm, a->targs[i], from, to, n);
+            changed |= ts[i] != a->targs[i];
+        }
+        const nc_type *r = changed ? agg_instance(sm, a->generic, ts) : t;
+        free(ts);
+        return r;
+    }
     case NC_TY_FN: {
         const nc_type **ps = nc_xcalloc(t->nparams ? t->nparams : 1, sizeof *ps);
         for (uint32_t i = 0; i < t->nparams; i++) ps[i] = nc_sema_subst(sm, t->params[i], from, to, n);
@@ -116,6 +132,12 @@ static void unify(const nc_type *pat, const nc_type *act, const nc_type *const *
         unify(pat->elem, act->elem, from, out, n, defaults);
         unify(pat->err, act->err, from, out, n, defaults);
         return;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION: /* Pair<A, B> against Pair<i32, u8> */
+        if (pat->agg->generic && pat->agg->generic == act->agg->generic)
+            for (uint32_t i = 0; i < pat->agg->ntparams; i++)
+                unify(pat->agg->targs[i], act->agg->targs[i], from, out, n, defaults);
+        return;
     case NC_TY_FN:
         unify(pat->elem, act->elem, from, out, n, defaults);
         if (pat->nparams == act->nparams)
@@ -149,6 +171,8 @@ static void put(sbuf *b, const char *fmt, ...)
     }
 }
 
+static nc_session *sm_strtab; /* for code(): set by instantiate() */
+
 /* Type codes for mangled names (NOVAC_ABI.md §7). */
 static void code(sbuf *b, const nc_type *t)
 {
@@ -165,6 +189,16 @@ static void code(sbuf *b, const nc_type *t)
         for (uint32_t i = 0; i < t->nparams; i++) code(b, t->params[i]);
         put(b, "E");
         return;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (t->agg->generic) { /* Pair<i32, u8>: 4PairI3i322u8E */
+            const char *n = nc_sym_str(&sm_strtab->strtab, t->agg->name);
+            put(b, "%zu%sI", strlen(n), n);
+            for (uint32_t i = 0; i < t->agg->ntparams; i++) code(b, t->agg->targs[i]);
+            put(b, "E");
+            return;
+        }
+        /* fall through */
     default: {
         const char *n = nc_type_name(t);
         put(b, "%zu%s", strlen(n), n);
@@ -184,6 +218,7 @@ static nc_fn_info *instantiate(nc_sema *sm, nc_fn_info *g, const nc_type **targs
         if (same) return f;
     }
     sbuf name = {0}, mcode = {0};
+    sm_strtab = sm->s;
     put(&name, "%s<", nc_sema_sym(sm, g->decl->u.fn.name));
     put(&mcode, "I");
     for (uint32_t k = 0; k < g->ntparams; k++) {
@@ -501,4 +536,120 @@ void nc_sema_check_ifaces(nc_sema *sm)
             iface_sig(sm, item, self);
         }
     }
+}
+
+/* ---- generic structs and unions (D-062) ---------------------------------------------------- */
+
+/* The type parameters of a generic aggregate, as NC_TY_PARAM types with
+ * their bounds (resolved once every interface is known). */
+static void agg_params(nc_sema *sm, nc_aggregate *g)
+{
+    if (g->targs) return;
+    const nc_generics *gen = &g->decl->u.agg.gen;
+    g->tnames = nc_arena_alloc(&sm->s->arena, (g->ntparams ? g->ntparams : 1) * sizeof *g->tnames);
+    g->targs = nc_arena_alloc(&sm->s->arena, (g->ntparams ? g->ntparams : 1) * sizeof *g->targs);
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < gen->n; i++) {
+        const nc_generic_param *gp = &gen->params[i];
+        if (gp->kind != NC_GP_TYPE) continue;
+        nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
+        if (gp->nbounds) {
+            nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
+            for (uint32_t b = 0; b < gp->nbounds; b++) {
+                nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
+                if (!ifc) continue;
+                if (ifc->is_copy) pt->param_copy = true;
+                bounds[pt->nbounds++] = ifc;
+            }
+            pt->bounds = bounds;
+        }
+        g->tnames[k] = gp->name;
+        g->targs[k++] = pt;
+    }
+}
+
+static const nc_type *agg_instance(nc_sema *sm, nc_aggregate *g, const nc_type **targs)
+{
+    for (size_t i = 0; i < g->instances.len; i++) {
+        nc_aggregate *a = g->instances.data[i];
+        bool same = true;
+        for (uint32_t k = 0; k < g->ntparams && same; k++) same = a->targs[k] == targs[k];
+        if (same) return a->type;
+    }
+    nc_aggregate *a = nc_arena_alloc(&sm->s->arena, sizeof *a);
+    a->name = g->name;
+    a->span = g->span;
+    a->decl = nc_ast_clone_decl(&sm->s->arena, g->pristine);
+    a->is_union = g->is_union;
+    a->ntparams = g->ntparams;
+    a->tnames = g->tnames;
+    a->targs = nc_arena_memdup(&sm->s->arena, targs, g->ntparams * sizeof *targs);
+    a->generic = g;
+    nc_type *t = nc_ty_new_aggregate(sm->s, a);
+    sbuf name = {0};
+    put(&name, "%s<", nc_sema_sym(sm, g->name));
+    for (uint32_t k = 0; k < g->ntparams; k++) put(&name, "%s%s", k ? ", " : "", nc_type_name(targs[k]));
+    put(&name, ">");
+    t->name = nc_arena_strndup(&sm->s->arena, name.p, name.len);
+    free(name.p);
+    nc_vec_push(&g->instances, a);
+    return t;
+}
+
+const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_expr *te)
+{
+    agg_params(sm, g);
+    const char *gname = nc_sema_sym(sm, g->name);
+    const nc_type **targs = nc_xcalloc(g->ntparams ? g->ntparams : 1, sizeof *targs);
+    uint32_t k = 0;
+    bool ok = true;
+    for (uint32_t i = 0; i < te->u.path.nargs; i++) {
+        const nc_generic_arg *a = &te->u.path.args[i];
+        if (!a->type) {
+            nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments only", gname);
+            ok = false;
+            continue;
+        }
+        bool c;
+        const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+        if (k < g->ntparams) targs[k] = t;
+        if (nc_ty_is_error(t)) ok = false;
+        k++;
+    }
+    if (ok && k != g->ntparams) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4101", "'%s' takes %u type argument%s, but %u %s given", gname, g->ntparams,
+                      g->ntparams == 1 ? "" : "s", k, k == 1 ? "was" : "were");
+        ok = false;
+    }
+    for (uint32_t i = 0; ok && i < g->ntparams; i++) {
+        const nc_type *t = targs[i];
+        const char *pname = nc_sema_sym(sm, g->tnames[i]);
+        if (nc_ty_is_void(t)) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, gname);
+            ok = false;
+        } else if (nc_ty_has_ref(t)) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E9001",
+                          "type arguments holding references (here '%s' for '%s') are not implemented in this version (Phase 6)",
+                          nc_type_name(t), pname);
+            ok = false;
+        }
+        for (uint32_t b = 0; ok && b < g->targs[i]->nbounds; b++)
+            if (!nc_sema_implements(sm, t, g->targs[i]->bounds[b])) {
+                nc_diag_error(NC_DIAG(sm), te->span, "E4100", "'%s' does not implement '%s', which '%s' of '%s' requires",
+                              nc_type_name(t), g->targs[i]->bounds[b]->display, pname, gname);
+                ok = false;
+            }
+    }
+    const nc_type *r = ok ? agg_instance(sm, g, targs) : nc_ty_error();
+    free(targs);
+    return r;
+}
+
+/* A generic aggregate's definition: its fields checked once, with its
+ * type parameters as NC_TY_PARAM types. */
+void nc_sema_check_generic_agg(nc_sema *sm, nc_aggregate *g)
+{
+    agg_params(sm, g);
+    const nc_type *t = agg_instance(sm, g, g->targs);
+    nc_sema_complete(sm, t, g->span);
 }

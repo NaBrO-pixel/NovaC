@@ -764,6 +764,7 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     nc_decl *d = fn->decl;
     if (fn->check_state) return; /* checked already, on demand (D-059) */
     fn->check_state = 1;
+    unsigned errors = sm->s->diag.errors;
     sm->cur_fn = fn;
     sm->self_type = fn->owner;
     sm->lt_scope = fn->lifetimes;
@@ -798,6 +799,7 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     sm->tp_types = NULL;
     sm->ntp = 0;
     fn->check_state = 2;
+    if (fn->is_generic && sm->s->diag.errors != errors) fn->body_failed = true;
     /* A generic constexpr function is validated per instance (D-061). */
     if (d->u.fn.is_constexpr && !fn->is_generic) fn->const_ok = nc_constfn_validate(sm, fn);
 }
@@ -852,10 +854,34 @@ void nc_sema_check_instances(nc_sema *sm)
     for (size_t i = 0; i < sm->instances.len; i++) {
         nc_fn_info *f = sm->instances.data[i];
         if (f->check_state) continue;
+        /* A generic body with errors has reported them once; its
+         * instances would repeat each one. */
+        if (f->generic && f->generic->body_failed) {
+            f->check_state = 2;
+            continue;
+        }
         unsigned errors = sm->s->diag.errors;
         check_isolated(sm, f);
         if (sm->s->diag.errors != errors)
             nc_diag_note(NC_DIAG(sm), f->inst_site, "in the instance '%s' requested here", f->inst_name);
+    }
+    /* Every instance of a generic aggregate is laid out, even one that is
+     * only named behind a pointer: code generation and --emit=c-header
+     * need its fields. Completing one may create more, so repeat. */
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < sm->msyms.len; i++) {
+            if (sm->msyms.data[i].kind != NC_MSYM_AGGREGATE) continue;
+            nc_aggregate *g = sm->msyms.data[i].info;
+            if (!g->is_generic) continue;
+            for (size_t k = 0; k < g->instances.len; k++) {
+                nc_aggregate *a = g->instances.data[k];
+                if (a->state == NC_LAYOUT_NONE && !nc_ty_has_param(a->type)) {
+                    nc_sema_complete(sm, a->type, a->span);
+                    more = true;
+                }
+            }
+        }
     }
 }
 
@@ -1067,6 +1093,7 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     nc_vec_free(&sm.inst_decls);
     for (size_t i = 0; i < sm.msyms.len; i++)
         if (sm.msyms.data[i].kind == NC_MSYM_IFACE) nc_vec_free(&((nc_iface *)sm.msyms.data[i].info)->impls);
+        else if (sm.msyms.data[i].kind == NC_MSYM_AGGREGATE) nc_vec_free(&((nc_aggregate *)sm.msyms.data[i].info)->instances);
     nc_vec_free(&sm.fns);
     nc_vec_free(&sm.methods);
     nc_vec_free(&sm.msyms);

@@ -1391,6 +1391,43 @@ build on the same mechanism and are planned; cross-module instances need
 
 ---
 
+## D-062 — Generic structs and unions: one aggregate per instance
+
+**Status:** Accepted (Phase 6); extends D-061.
+
+**Context.** D-061 instantiates generic functions by copying their
+declaration. Aggregates are resolved lazily (fields on first use, with a
+busy state for cycles), and NIR, the analyses and code generation work on
+concrete aggregates with fixed layouts.
+
+**Options.** (1) Each distinct list of type arguments is a new
+`nc_aggregate`, created on first use from a copy of the declaration as
+parsed and completed by the ordinary lazy path with the arguments bound
+to the parameter names. (2) One aggregate whose field types are
+substituted when a layout is needed: every consumer of an aggregate's
+fields (layout, drop elaboration, C header, debug names) would need the
+substitution. (3) Type-erased instances (`void*` fields): contrary to
+D-033 and to C layout.
+
+**Decision.** (1). The generic declaration itself is checked through one
+instance whose arguments are its own `NC_TY_PARAM` types; that instance is
+never laid out. Instances are deduplicated by their arguments, carry them
+(`targs`) so that inference (`unify`) and substitution can see through
+them, and get a display name (`Pair<i32, u8>`), a mangling code
+(`4PairI3i322u8E`) and a C name (`Pair_i32_u8`). After instance checking,
+every instance without parameters is completed, so one only named behind
+a pointer still has its fields for code generation and the C header. A
+generic function whose body has errors does not have its instances
+checked, so each error is reported once.
+
+**Consequences.** Each instance holds a copy of the declaration's AST.
+Methods are attached to one instance at a time; `impl` over all instances
+needs generic methods (planned, F-510). Lifetime parameters on generic
+types and constant parameters are E9001. Two types in one header could
+collide in C if a user names a struct `Pair_i32_u8` as well; accepted.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

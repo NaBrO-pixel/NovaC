@@ -267,6 +267,11 @@ void nc_sema_collect(nc_sema *sm)
             agg->decl = d;
             agg->is_union = d->kind == NC_D_UNION;
             agg->opaque = d->u.agg.opaque;
+            for (uint32_t k = 0; k < d->u.agg.gen.n; k++) agg->ntparams += d->u.agg.gen.params[k].kind == NC_GP_TYPE;
+            if (agg->ntparams) { /* D-062 */
+                agg->is_generic = true;
+                agg->pristine = nc_ast_clone_decl(&sm->s->arena, d);
+            }
             nc_ty_new_aggregate(sm->s, agg);
             ms.kind = NC_MSYM_AGGREGATE;
             ms.info = agg;
@@ -660,14 +665,19 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'mmio' is not implemented in this version (Phase 7)");
             return nc_ty_error();
         }
+        nc_module_sym *gms = nc_sema_find_module_sym(sm, p->parts[0]);
+        bool is_tparam = false;
+        for (uint32_t i = 0; i < sm->ntp; i++) is_tparam |= sm->tp_names[i] == p->parts[0];
+        if (!is_tparam && gms && gms->kind == NC_MSYM_AGGREGATE && ((nc_aggregate *)gms->info)->is_generic) {
+            if (!te->u.path.nargs) {
+                nc_diag_error(NC_DIAG(sm), te->span, "E4101", "the generic type '%s' needs type arguments: `%s<...>`", first, first);
+                return nc_ty_error();
+            }
+            return nc_sema_generic_type(sm, gms->info, te);
+        }
         bool only_lifetimes = true;
         for (uint32_t i = 0; i < te->u.path.nargs; i++)
             if (!te->u.path.args[i].lifetime) only_lifetimes = false;
-        if (!only_lifetimes) {
-            what = "generic types are";
-            phase = 6;
-            break;
-        }
         for (uint32_t i = 0; i < sm->ntp; i++)
             if (sm->tp_names[i] == p->parts[0]) {
                 if (te->u.path.nargs) {
@@ -679,6 +689,10 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         nc_module_sym *ms = nc_sema_find_module_sym(sm, p->parts[0]);
         if (ms) {
             const nc_type *t = nc_sema_msym_type(sm, ms);
+            if (t && !only_lifetimes) {
+                nc_diag_error(NC_DIAG(sm), te->span, "E4101", "'%s' is not generic, so it takes no type arguments", first);
+                return nc_ty_error();
+            }
             if (t) return lifetime_args(sm, te, t) ? t : nc_ty_error();
             nc_diag_error(NC_DIAG(sm), te->span, "E3006", "'%s' is not a type", first);
             return nc_ty_error();
@@ -721,7 +735,16 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     agg->packed = flags & NC_ATTR_PACKED;
     agg->nocopy = flags & NC_ATTR_NOCOPY;
     bool failed = false;
-    if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", false)) failed = true;
+    if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", agg->generic != NULL)) failed = true;
+    if (agg->generic) {
+        for (uint32_t i = 0; i < d->u.agg.gen.n; i++)
+            if (d->u.agg.gen.params[i].kind == NC_GP_LIFETIME) {
+                nc_diag_error(NC_DIAG(sm), d->u.agg.gen.params[i].span, "E9001",
+                              "generic types with lifetime parameters are not implemented in this version (Phase 6)");
+                failed = true;
+                break;
+            }
+    }
     /* Unimplemented type parameters stand for the error type, so that their
      * uses are not reported again. */
     const nc_sym *outer_tn = sm->tp_names;
@@ -735,7 +758,11 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
             errnames[nerr] = d->u.agg.gen.params[i].name;
             errtypes[nerr++] = nc_ty_error();
         }
-    if (nerr) {
+    if (agg->generic) {
+        sm->tp_names = agg->tnames;
+        sm->tp_types = agg->targs;
+        sm->ntp = agg->ntparams;
+    } else if (nerr) {
         sm->tp_names = errnames;
         sm->tp_types = errtypes;
         sm->ntp = nerr;
@@ -1245,7 +1272,8 @@ void nc_sema_resolve_decls(nc_sema *sm)
         case NC_MSYM_IFACE: break;
         case NC_MSYM_AGGREGATE: {
             nc_aggregate *agg = ms->info;
-            if (agg->opaque) nc_sema_attrs(sm, agg->decl->attrs, agg->decl->nattrs, 0);
+            if (agg->is_generic) nc_sema_check_generic_agg(sm, agg);
+            else if (agg->opaque) nc_sema_attrs(sm, agg->decl->attrs, agg->decl->nattrs, 0);
             else nc_sema_complete(sm, agg->type, agg->span);
             break;
         }

@@ -86,6 +86,16 @@ struct nc_aggregate {
     uint64_t size, align;
     nc_layout_state state;
     nc_type *type;
+    /* Generic structs and unions (D-062). The generic one is not a type by
+     * itself: `Pair<A, B>` names an instance, a copy of its declaration
+     * completed with the type arguments. */
+    bool is_generic;
+    uint32_t ntparams;
+    nc_sym *tnames;
+    const nc_type **targs;        /* generic: NC_TY_PARAM types (with bounds); instance: the arguments */
+    nc_decl *pristine;            /* generic: the declaration as parsed */
+    struct { nc_aggregate **data; size_t len, cap; } instances; /* generic */
+    nc_aggregate *generic;        /* instance: the generic one */
 };
 
 typedef struct nc_enumerator {

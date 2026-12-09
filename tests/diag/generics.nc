@@ -32,7 +32,7 @@ void unknown_bound<T: Nope>(T a) { }                    // ERROR E3001
 void dup_param<T, T>(T a) { }                           // ERROR E3002
 extern "C" void c_generic<T>(T a) { }                   // ERROR E4104
 void const_param<constexpr usize N>() { }               // ERROR E9001
-struct Box<T> { T value; }                              // ERROR E9001
+struct Box<constexpr usize N> { i32 v; }                 // ERROR E9001
 impl P {
     void method<T>(const Self& self, T x) { }           // ERROR E9001
 }

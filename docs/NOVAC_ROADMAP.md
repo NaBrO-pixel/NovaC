@@ -232,8 +232,9 @@ compile-time-checked formatting.
 **Progress.** Done: `defer` (D-034), `@cfg` (D-056), slices and `str`
 (D-057), `optional`, `result`, `is` and `try` (D-058), `constexpr`
 functions (D-059), C header generation for exports (D-060), generic
-functions and interfaces (D-061). Remaining: generic types and the rest
-of the generics list (F-509), modules, the libraries and formatting.
+functions and interfaces (D-061), generic structs and unions (D-062).
+Remaining: the rest of the generics list (F-510), modules, the libraries
+and formatting.
 
 ## Phase 7 — Systems programming
 

@@ -2,7 +2,7 @@
 @inline i32 attr() { return 0; }       // ERROR E9001
 void n<constexpr usize N>() { }        // ERROR E9001
 void decl_only();                      // ERROR E9001
-struct Gen<T> { i32 x; }               // ERROR E9001
+struct Gen<'a, T> { i32 x; }           // ERROR E9001
 void f(i32 a) {
     const i32&* r = null;              // ERROR E5023
     slice<u8> s = 0;                   // ERROR E4001: slices are implemented (D-057)

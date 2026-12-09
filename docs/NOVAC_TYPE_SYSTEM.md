@@ -471,8 +471,29 @@ generic function cannot be used as a value (E4104), be `extern "C"`
 (E4104) or be a method (planned). A `constexpr` generic function is
 validated for each instance.
 
-Planned: generic structs and unions (`Pair<A, B>`), constant parameters
-(`constexpr usize N`), generic methods and `impl` blocks, operator
+**Implemented (Phase 6, D-062): generic structs and unions.**
+`struct Pair<A, B> { A first; B second; }` and `union Either<T> { ... }`
+declare type parameters with bounds, as functions do. The definition is
+checked once with the parameters in place (a field naming an unknown type
+is E3001, a parameter held by value in its own type E4080). Every use
+names the type arguments: `Pair<i32, u8>`; `Pair` alone is E4101, as is
+the wrong number of arguments or arguments given to a type that is not
+generic. Each argument must satisfy its bounds (E4100) and must not be
+`void` (E4104) or hold a reference (planned, E9001). Each distinct list of
+arguments is an instance: a struct or union of its own, laid out from the
+fields with the arguments in place, named `Pair<i32, u8>` in messages.
+Instances are distinct types (`Pair<u8, i32>` is not `Pair<i32, u8>`) and
+behave as ordinary aggregates: initialisers, `sizeof`, pointers to them
+(`Node<T>* next` in `Node<T>`), optionals of them, destructors of their
+fields. Type arguments of a generic function are inferred through them:
+`Pair<B, A> flip<A, B>(Pair<A, B> p)` called with a `Pair<i32, u8>` gives
+`A = i32, B = u8`. `impl` blocks and `impl I for` name one concrete
+instance (`impl Pair<i32, i32> { ... }`); an instance whose fields are
+FFI-safe may cross `extern "C"` (NOVAC_ABI.md §11.2–11.3).
+
+Planned: lifetime parameters on generic types (`struct View<'a, T>`,
+E9001), constant parameters (`constexpr usize N`, E9001), generic methods
+and `impl` blocks over all instances (`impl<T> Pair<T, T>`), operator
 interfaces, type arguments holding references, cross-module instances
 with `linkonce_odr`.
 

@@ -218,7 +218,9 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   between module `a.b` item `c` and module `a` item `b.c`.
 
   Type codes (D-061): a primitive, struct, union or enum is its
-  length-prefixed name (`3u64`, `5Point`); `P` pointer, `R` reference and
+  length-prefixed name (`3u64`, `5Point`), and an instance of a generic
+  struct or union (D-062) is that name followed by `I`, its type
+  arguments' codes and `E` (`4PairI3i322u8E`); `P` pointer, `R` reference and
   `S` slice, each followed by `K` when the pointee is const, then the
   element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
   `F` function pointer (`FC` with `@callconv(c)`), its result and
@@ -446,7 +448,11 @@ Primitive types map to `<stdint.h>` names (`usize` → `size_t`, `isize` →
 with one `#define Name_ITEM ((Name)v)` per item, so its size matches the
 NovaC layout. A function pointer type, nullable or not, becomes a
 `typedef R (*<module>_fn<i>)(P...)` named after the module; its own
-parameters use the `<stdint.h>` names. Functions and statics that are not
+parameters use the `<stdint.h>` names. An instance of a generic struct or
+union (D-062) is named after the generic and its type arguments joined by
+`_`: `Pair<i32, u8>` is `Pair_i32_u8`, `Pair<u8*, Pair<i16, bool>>` is
+`Pair_u8_ptr_Pair_i16_bool` (`_cptr`/`_cref` for const pointees, `_arr<N>`
+for arrays, `opt_` for optionals). Functions and statics that are not
 exported are omitted.
 
 ### 11.3 FFI-safe types
@@ -460,7 +466,9 @@ underlying type matching the C declaration — C enums are usually
 
 Not FFI-safe (E7030): `slice`, `str`, `optional` of other types,
 `result`, `atomic` (C11 `_Atomic` layout is not guaranteed equal),
-generic types, empty structs, types with destructors passed by value.
+empty structs, types with destructors passed by value. An instance of a
+generic struct or union (D-062) is a struct like any other: FFI-safe when
+its fields are.
 
 ### 11.4 What is not compatible
 

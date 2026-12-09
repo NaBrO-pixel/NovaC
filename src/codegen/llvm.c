@@ -89,7 +89,7 @@ static LLVMTypeRef aggregate_type(cg *g, const nc_aggregate *agg)
     for (uint32_t i = 0; i < g->naggs; i++)
         if (g->agg_keys[i] == agg) return g->agg_types[i];
     char name[300];
-    snprintf(name, sizeof name, "%s.%s", agg->is_union ? "union" : "struct", nc_sym_str(&g->s->strtab, agg->name));
+    snprintf(name, sizeof name, "%s.%s", agg->is_union ? "union" : "struct", agg->type->name); /* "Pair<i32, u8>" for an instance */
     LLVMTypeRef ty = LLVMStructCreateNamed(g->ctx, name);
     if (g->naggs == g->cap_aggs) {
         g->cap_aggs = g->cap_aggs ? g->cap_aggs * 2 : 8;

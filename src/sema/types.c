@@ -352,6 +352,11 @@ bool nc_ty_has_param(const nc_type *t)
 {
     switch (t->kind) {
     case NC_TY_PARAM: return true;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        for (uint32_t i = 0; t->agg->generic && i < t->agg->ntparams; i++)
+            if (nc_ty_has_param(t->agg->targs[i])) return true;
+        return false;
     case NC_TY_PTR:
     case NC_TY_REF:
     case NC_TY_SLICE:

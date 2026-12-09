@@ -6,6 +6,23 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — generic structs and unions (Phase 6, D-062)
+
+- `struct Pair<A, B> { A first; B second; }` and generic unions, with
+  bounded type parameters; every use names its type arguments
+  (`Pair<i32, u8>`), and each list of arguments is a distinct aggregate.
+- Type arguments of generic functions are inferred through instances;
+  `impl` blocks and `impl I for` on a concrete instance.
+- `--emit=c-header` names instances `Pair_i32_u8`; FFI-safe instances may
+  cross `extern "C"`.
+
+### Fixed
+
+- An error in a generic function's body is reported once, not once more
+  per instance.
+- A type with type arguments that is not generic is E4101, and an unknown
+  one E3001, instead of "generic types are not implemented" (E9001).
+
 ### Added — generic functions and interfaces (Phase 6, D-061)
 
 - `R f<T: I + Copy>(...)`: type parameters with interface bounds, checked

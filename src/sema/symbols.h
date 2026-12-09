@@ -53,6 +53,7 @@ typedef struct nc_fn_info {
      * parameters as NC_TY_PARAM types and never lowered; each instance is a
      * copy of its declaration checked and lowered with the type arguments. */
     bool is_generic;
+    bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */
     uint32_t ntparams;
     nc_sym *tnames;               /* the type parameters' names */

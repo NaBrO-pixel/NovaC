@@ -100,6 +100,9 @@ nc_fn_info *nc_sema_declare_fn(nc_sema *sm, nc_decl *d);
 void nc_sema_check_instances(nc_sema *sm);
 void nc_sema_declare_bound_methods(nc_sema *sm, const nc_type *param, const nc_iface *ifc);
 void nc_sema_check_ifaces(nc_sema *sm);
+/* `Pair<A, B>`: the instance of a generic struct or union named by te (D-062). */
+const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_expr *te);
+void nc_sema_check_generic_agg(nc_sema *sm, nc_aggregate *g);
 
 /* ---- diagnostics helpers ---- */
 #define NC_DIAG(sm) (&(sm)->s->diag)
