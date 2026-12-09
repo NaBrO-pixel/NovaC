@@ -6,6 +6,16 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — slices and `str` (Phase 6, D-057)
+
+- `slice<T>`, `slice<const T>` and `str` (`slice<const u8>`); string
+  literals have type `str`. `&a` and `&mut a` coerce from arrays, and
+  `slice<T>` to `slice<const T>`.
+- `s[i]` (checked), `s.len`, `s.sub(a, b)` (checked), `s.as_ptr()`;
+  lifetimes as `slice<const T, 'a>` and `str<'static>`.
+- The borrow checker follows slices: escapes (E5021), conflicts with the
+  viewed array (E5011/E5012) and reborrows of mutable slices.
+
 ### Added — `@cfg` conditional compilation (Phase 6, D-056)
 
 - `@cfg(cond)` keeps or removes a declaration, `impl` item, field or

@@ -185,6 +185,8 @@ typedef enum nc_builtin {
     NC_BUILTIN_VOLATILE_STORE, /* volatile_store::<T>(p, v): void, unsafe (D-027) */
     NC_BUILTIN_TRUNCATE,      /* truncate::<T>(x): the low bits of an integer, safe */
     NC_BUILTIN_BITCAST,       /* bitcast::<T>(x): the same bits as another scalar of the same size, safe */
+    NC_BUILTIN_SLICE_SUB,     /* s.sub(a, b): operand s, value a, value2 b (D-057) */
+    NC_BUILTIN_SLICE_PTR,     /* s.as_ptr(): the first element's address, const T* or T* */
 } nc_builtin;
 
 typedef enum nc_unop {
@@ -303,7 +305,8 @@ struct nc_expr {
         struct {
             nc_builtin kind;
             nc_expr *operand;
-            nc_expr *value;      /* volatile_store: the value stored */
+            nc_expr *value;      /* volatile_store: the value stored; SLICE_SUB: the start */
+            nc_expr *value2;     /* SLICE_SUB: the end */
             nc_type_expr *type;  /* the explicit type argument, or NULL */
         } builtin;
         struct {

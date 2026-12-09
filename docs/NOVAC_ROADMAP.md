@@ -229,6 +229,9 @@ interfaces (D-033); `optional`, `result`, `try`, `is` patterns; slices and
 `defer`; the first `core`, `alloc` and `std` modules (D-021), including
 compile-time-checked formatting.
 
+**Progress.** Done: `defer` (D-034), `@cfg` (D-056), slices and `str`
+(D-057). Remaining: the rest of the list above.
+
 ## Phase 7 — Systems programming
 
 Freestanding targets for all three architectures; `x86_64-novaris-kernel`

@@ -169,6 +169,7 @@ static const char *ffi_problem(nc_sema *sm, const nc_type *t, bool top, const nc
         return t->c_conv ? NULL : "C can call only `@callconv(c)` function pointers; NovaC functions use NovaC's convention";
     case NC_TY_ENUM:
         return t->en->decl->u.en.underlying ? NULL : "an enum needs an explicit underlying type, such as `: c_int`, to match C";
+    case NC_TY_SLICE: return "a slice has no C equivalent; pass `s.as_ptr()` and `s.len`";
     case NC_TY_ARRAY:
         if (top) return "C passes arrays as pointers; pass a pointer to the first element";
         return ffi_problem(sm, t->elem, false, culprit);
@@ -487,6 +488,44 @@ static bool lifetime_args(nc_sema *sm, const nc_type_expr *te, const nc_type *t)
     return ok;
 }
 
+/* `slice<T>`, `slice<const T>`, `slice<const T, 'a>`, `str` (NOVAC_TYPE_SYSTEM.md
+ * §3.8). A slice is a borrow: without a lifetime its lifetime is elided, in
+ * fields too (D-057). */
+static const nc_type *slice_type(nc_sema *sm, const nc_type_expr *te, bool is_str)
+{
+    uint32_t n = te->u.path.nargs;
+    const nc_generic_arg *args = te->u.path.args;
+    const nc_type *elem;
+    bool shared;
+    uint32_t lt = n;
+    if (is_str) {
+        elem = nc_ty_prim(NC_PRIM_U8);
+        shared = true;
+        lt = 0;
+        if (n > 1 || (n == 1 && !args[0].lifetime)) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E4096", "'str' takes at most a lifetime argument");
+            return nc_ty_error();
+        }
+    } else {
+        if (n < 1 || n > 2 || !args[0].type || (n == 2 && !args[1].lifetime)) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E4096", "'slice' takes an element type and optionally a lifetime: `slice<const T, 'a>`");
+            return nc_ty_error();
+        }
+        bool allowed = sm->allow_ref;
+        sm->allow_ref = false;
+        elem = nc_sema_value_type(sm, args[0].type, &shared, false, "a slice element");
+        sm->allow_ref = allowed;
+        if (nc_ty_is_error(elem)) return elem;
+        lt = 1;
+    }
+    if (lt < n) {
+        if (!nc_sema_lifetime(sm, args[lt].lifetime, args[lt].span)) return nc_ty_error();
+    } else {
+        sm->lt_elided = true;
+    }
+    return nc_ty_slice(sm->s, elem, shared);
+}
+
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     *is_const = te->is_const;
@@ -553,8 +592,9 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             phase = 6;
             break;
         }
-        if (strcmp(first, "slice") == 0 || strcmp(first, "optional") == 0 || strcmp(first, "result") == 0 ||
-            strcmp(first, "str") == 0) {
+        if ((strcmp(first, "slice") == 0 || strcmp(first, "str") == 0) && !nc_sema_find_module_sym(sm, p->parts[0]))
+            return slice_type(sm, te, strcmp(first, "str") == 0);
+        if (strcmp(first, "optional") == 0 || strcmp(first, "result") == 0) {
             nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'%s' is not implemented in this version (Phase 6)", first);
             return nc_ty_error();
         }

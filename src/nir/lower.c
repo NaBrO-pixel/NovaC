@@ -674,6 +674,66 @@ static nc_place place_of(lowerer *lx, nc_expr *e)
     return place_local(lx, t);
 }
 
+static nc_place slice_field(lowerer *lx, nc_place sp, uint32_t i)
+{
+    nc_proj pr = {0};
+    pr.kind = NC_PROJ_FIELD;
+    pr.field = i;
+    pr.type = nc_ty_slice_field(sp.type, i);
+    return project(lx, sp, pr);
+}
+
+/* A usize value in a fresh local, so later code sees the value checked. */
+static nc_operand pin_usize(lowerer *lx, nc_operand v, nc_span span)
+{
+    if (v.kind == NC_OP_CONST) return v;
+    nc_local_id t = new_local(lx, nc_ty_prim(NC_PRIM_USIZE), 0, span, false);
+    copy_to(lx, place_local(lx, t), v, span);
+    return op_local(lx, t, span);
+}
+
+static nc_operand ptr_add(lowerer *lx, nc_operand p, nc_operand i, nc_span span)
+{
+    nc_rvalue rv = {0};
+    rv.kind = NC_RV_PTR_OFFSET;
+    rv.binop = NC_NB_ADD;
+    rv.a = p;
+    rv.b = i;
+    return emit_rv(lx, p.type, rv, span);
+}
+
+static nc_operand make_slice(lowerer *lx, const nc_type *st, nc_operand ptr, nc_operand len, nc_span span)
+{
+    nc_rvalue rv = {0};
+    rv.kind = NC_RV_AGGREGATE;
+    rv.nelems = 2;
+    rv.elems = nc_arena_alloc(&lx->s->arena, 2 * sizeof *rv.elems);
+    rv.elems[0] = ptr;
+    rv.elems[1] = len;
+    return emit_rv(lx, st, rv, span);
+}
+
+/* s.sub(a, b): checks a <= b and b <= s.len (D-057). */
+static nc_operand lower_slice_sub(lowerer *lx, nc_expr *e)
+{
+    nc_place sp = place_of(lx, e->u.builtin.operand);
+    const nc_type *b1 = nc_ty_prim(NC_PRIM_BOOL);
+    const nc_type *usize = nc_ty_prim(NC_PRIM_USIZE);
+    nc_operand a = pin_usize(lx, lower_expr(lx, e->u.builtin.value), e->span);
+    nc_operand b = pin_usize(lx, lower_expr(lx, e->u.builtin.value2), e->span);
+    nc_operand len = op_place(slice_field(lx, sp, 1), e->span);
+    emit_assert(lx, emit_binary(lx, NC_NB_LE, a, b, b1, e->span), true, "slice range start is after its end", e->span);
+    emit_assert(lx, emit_binary(lx, NC_NB_LE, b, len, b1, e->span), true, "slice range end is out of bounds", e->span);
+    /* A copy of the slice, then narrowed: the copy carries the slice's loans. */
+    nc_local_id t = new_local(lx, e->type, 0, e->span, false);
+    copy_to(lx, place_local(lx, t), op_place(sp, e->span), e->span);
+    nc_place tp = place_local(lx, t);
+    nc_operand p = ptr_add(lx, op_place(slice_field(lx, tp, 0), e->span), a, e->span);
+    copy_to(lx, slice_field(lx, tp, 0), p, e->span);
+    copy_to(lx, slice_field(lx, tp, 1), emit_binary(lx, NC_NB_SUB, b, a, usize, e->span), e->span);
+    return op_local(lx, t, e->span);
+}
+
 static nc_place lower_place(lowerer *lx, nc_expr *e)
 {
     switch (e->kind) {
@@ -706,6 +766,15 @@ static nc_place lower_place(lowerer *lx, nc_expr *e)
         return project(lx, base, pr);
     }
     case NC_E_INDEX: {
+        if (nc_ty_is_slice(e->u.index.base->type)) { /* s[i]: *(s.ptr + i) after checking i < s.len */
+            nc_place sp = place_of(lx, e->u.index.base);
+            nc_operand i = pin_usize(lx, lower_expr(lx, e->u.index.index), e->span);
+            nc_operand ok = emit_binary(lx, NC_NB_LT, i, op_place(slice_field(lx, sp, 1), e->span), nc_ty_prim(NC_PRIM_BOOL),
+                                        e->span);
+            emit_assert(lx, ok, true, "index out of bounds", e->u.index.index->span);
+            nc_operand q = ptr_add(lx, op_place(slice_field(lx, sp, 0), e->span), i, e->span);
+            return deref_place(lx, q.place, e->type);
+        }
         if (nc_ty_is_ptr(e->u.index.base->type)) { /* p[i] is *(p + i): unchecked */
             nc_operand p = lower_expr(lx, e->u.index.base);
             nc_operand i = lower_expr(lx, e->u.index.index);
@@ -961,6 +1030,15 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
             return o;
         }
         return op_place(lower_place(lx, e), e->span);
+    case NC_E_STRING: { /* { the bytes' address, their count }; the bytes are NUL-terminated as for c"" */
+        nc_operand o = {0};
+        o.kind = NC_OP_CSTRING;
+        o.str = e->u.str;
+        o.type = e->type->slice_ptr;
+        o.span = e->span;
+        size_t n = strlen(nc_sym_str(&lx->s->strtab, e->u.str));
+        return make_slice(lx, e->type, o, op_int((int64_t)n, nc_ty_prim(NC_PRIM_USIZE), e->span), e->span);
+    }
     case NC_E_CSTRING: {
         nc_operand o = {0};
         o.kind = NC_OP_CSTRING;
@@ -972,6 +1050,9 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_BUILTIN: {
         if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
             return lower_volatile(lx, e);
+        if (e->u.builtin.kind == NC_BUILTIN_SLICE_SUB) return lower_slice_sub(lx, e);
+        if (e->u.builtin.kind == NC_BUILTIN_SLICE_PTR)
+            return op_place(slice_field(lx, place_of(lx, e->u.builtin.operand), 0), e->span);
         nc_operand x = lower_expr(lx, e->u.builtin.operand);
         nc_builtin bk = e->u.builtin.kind;
         nc_cast_kind k = bk == NC_BUILTIN_ADDR            ? NC_CAST_PTR_TO_INT
@@ -1011,8 +1092,11 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_CONVERT: return lower_convert(lx, lower_expr(lx, e->u.convert.operand), e->type, e->span);
     case NC_E_IMPLICIT: {
         nc_operand x = lower_expr(lx, e->u.convert.operand);
+        if (nc_ty_is_slice(e->type) && nc_ty_is_ref(x.type)) /* T[N]& -> slice<T>: the reference itself, carrying its loan */
+            return make_slice(lx, e->type, x, op_int((int64_t)x.type->elem->len, nc_ty_prim(NC_PRIM_USIZE), e->span), e->span);
         nc_cast_kind k = nc_ty_is_float(e->type) ? NC_CAST_FLOAT_RESIZE
-                         : nc_ty_is_addr(e->type) ? NC_CAST_NOP /* T* -> const T*, T& -> const T& or T* */
+                         : nc_ty_is_addr(e->type) || nc_ty_is_slice(e->type) ? NC_CAST_NOP /* T* -> const T*, T& -> const T& or T*,
+                                                                                         * slice<T> -> slice<const T> */
                                                  : NC_CAST_INT_RESIZE;
         return emit_cast(lx, k, x, e->type, e->span); /* lossless by construction */
     }

@@ -39,6 +39,7 @@ typedef struct loan {
     bool excl;
     bool two_phase;
     bool origin;      /* D-055: what parameter `place` brought in from the caller; never conflicts */
+    bool reborrow;    /* D-057: a copy of the mutable slice `place` borrows what it views, not `place` itself */
     nc_local_id holder;
     nc_span span;
 } loan;
@@ -66,6 +67,8 @@ typedef struct bck {
     word *tp_mask;        /* per reference: the two-phase loans it first holds (nrefs * lw) */
     bool ok;
     bool *reported_loan;  /* E5020 / E5021, once per loan */
+    uint32_t last_loan;   /* the last conflict reported, so one expression reports it once */
+    nc_span last_span;
 } bck;
 
 static bool is_ref_local(const bck *c, const nc_operand *o, nc_local_id *out)
@@ -104,6 +107,7 @@ static uint32_t new_loan(bck *c, nc_place place, bool excl, bool two_phase, nc_l
     l->excl = excl;
     l->two_phase = two_phase;
     l->origin = false;
+    l->reborrow = false;
     l->holder = holder;
     l->span = span;
     return c->nloans++;
@@ -124,6 +128,21 @@ static nc_place deref_of(bck *c, nc_local_id r, nc_span span)
     p.nprojs = 1;
     p.type = pr->type;
     return p;
+}
+
+/* A copy of a mutable slice in a local (D-057): the copy reborrows it, so
+ * the original cannot be used while the copy is (as `T& r2 = r`). */
+static bool mut_slice_src(const bck *c, const nc_operand *o)
+{
+    return o->kind == NC_OP_COPY && o->place.base == NC_PLACE_LOCAL && c->ref_ix[o->place.id] != NONE &&
+           nc_ty_is_slice(o->type) && !o->type->pointee_const;
+}
+
+static uint32_t slice_reborrow(bck *c, const nc_operand *o, nc_local_id holder, nc_span span)
+{
+    uint32_t l = new_loan(c, o->place, true, false, holder, span);
+    c->loans[l].reborrow = true;
+    return l;
 }
 
 /* Does a call's result borrow from argument i (D-055)? */
@@ -156,6 +175,10 @@ static void find_loans(bck *c)
             const nc_nir_stmt *st = &blk->stmts[k];
             if (st->kind != NC_ST_ASSIGN || st->dest.base != NC_PLACE_LOCAL || st->dest.nprojs) continue;
             const nc_type *dt = f->locals[st->dest.id].type;
+            if (nc_ty_is_slice(dt) && (st->rv.kind == NC_RV_USE || st->rv.kind == NC_RV_CAST) && mut_slice_src(c, &st->rv.a)) {
+                c->loan_at[b][k] = slice_reborrow(c, &st->rv.a, st->dest.id, st->span);
+                continue;
+            }
             if (!nc_ty_is_ref(dt)) continue;
             nc_local_id src;
             if (st->rv.kind == NC_RV_ADDR)
@@ -170,6 +193,10 @@ static void find_loans(bck *c)
              * borrows from; the others' loans pass on through holds. */
             for (uint32_t p = 0; p < t->nargs; p++) {
                 nc_local_id src;
+                if (ret_borrows(t->callee, p) && mut_slice_src(c, &t->args[p])) {
+                    c->loan_at[b][blk->nstmts] = slice_reborrow(c, &t->args[p], t->dest, t->span);
+                    break;
+                }
                 if (!ret_borrows(t->callee, p) || !is_ref_local(c, &t->args[p], &src) || f->locals[src].type->pointee_const)
                     continue;
                 const nc_type *dt = f->locals[t->dest].type;
@@ -416,6 +443,9 @@ static bool check_access(bck *c, const nc_place *p, access acc, const word *act,
         case ACC_MOVE: code = "E5010", what = "cannot move out of %s"; break;
         }
         if (!code) continue;
+        if (c->last_loan == i && c->last_span.file == span.file && c->last_span.lo == span.lo) return true;
+        c->last_loan = i;
+        c->last_span = span;
         char nm[200];
         place_name(c, p, nm, sizeof nm);
         char msg[300];
@@ -464,7 +494,7 @@ static bool returns_local(bck *c, const nc_terminator *t, const word *h, uint32_
             if (only_loan == NONE) wrong_origin(c, t, i);
             continue;
         }
-        if (l->place.base != NC_PLACE_LOCAL || has_deref(&l->place)) continue;
+        if (l->reborrow || l->place.base != NC_PLACE_LOCAL || has_deref(&l->place)) continue;
         any = true;
         if (c->reported_loan[i]) continue;
         c->reported_loan[i] = true;
@@ -485,7 +515,8 @@ static void check_storage_end(bck *c, const nc_nir_block *blk, const nc_nir_stmt
     for (uint32_t i = 0; i < c->nloans; i++) {
         if (!get(act, i) || c->reported_loan[i]) continue;
         const loan *l = &c->loans[i];
-        if (l->origin || l->place.base != NC_PLACE_LOCAL || l->place.id != st->dest.id || has_deref(&l->place)) continue;
+        if (l->origin || l->reborrow || l->place.base != NC_PLACE_LOCAL || l->place.id != st->dest.id || has_deref(&l->place))
+            continue;
         if (returns_local(c, &blk->term, h, i)) continue; /* reported as E5021 */
         c->reported_loan[i] = true;
         char nm[200];
@@ -507,7 +538,9 @@ static void check_store_through(bck *c, const nc_nir_stmt *st, const word *h, ui
     value_holds(c, h, st, loan_id, tmp);
     for (uint32_t i = 0; i < c->nloans; i++) {
         const loan *l = &c->loans[i];
-        if (!get(tmp, i) || l->origin || l->place.base != NC_PLACE_LOCAL || has_deref(&l->place) || c->reported_loan[i]) continue;
+        if (!get(tmp, i) || l->origin || l->reborrow || l->place.base != NC_PLACE_LOCAL || has_deref(&l->place) ||
+            c->reported_loan[i])
+            continue;
         c->reported_loan[i] = true;
         char nm[200];
         place_name(c, &l->place, nm, sizeof nm);
@@ -594,6 +627,7 @@ static void check_fn(bck *c)
         if (c->ref_ix[l] != NONE) c->refs[c->nrefs++] = l;
     }
     c->nloans = 0;
+    c->last_loan = NONE;
     find_loans(c);
     if (c->nloans == 0 || c->nrefs == 0) goto done; /* nothing is borrowed beyond one call */
 

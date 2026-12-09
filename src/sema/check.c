@@ -559,8 +559,11 @@ static void result_lifetimes(nc_sema *sm, nc_fn_info *fn, uint64_t ret_lts, bool
     nc_diag_error(NC_DIAG(sm), d->u.fn.ret->span, "E5022",
                   "the lifetime of the returned reference cannot be inferred: '%s' has %u reference parameters",
                   nc_sema_sym(sm, d->u.fn.name), nref);
-    nc_diag_help(NC_DIAG(sm), nref ? "name the lifetime it borrows from: `const T&'a f<'a>(const T&'a x, const T& y)`"
-                                   : "return the value itself; a reference needs something to borrow from");
+    if (!nref && nc_ty_is_slice(fn->ret) && fn->ret->pointee_const)
+        nc_diag_help(NC_DIAG(sm), "a string literal lives for the whole program: `str<'static>` (or `slice<const T, 'static>`)");
+    else
+        nc_diag_help(NC_DIAG(sm), nref ? "name the lifetime it borrows from: `const T&'a f<'a>(const T&'a x, const T& y)`"
+                                       : "return the value itself; a reference needs something to borrow from");
 }
 
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)

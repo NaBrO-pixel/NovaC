@@ -53,6 +53,7 @@ static bool check_place(const nc_nir_module *m, const nc_nir_fn *f, const nc_pla
         const nc_type *next = NULL;
         if (pr->kind == NC_PROJ_FIELD) {
             if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && pr->field < t->agg->nfields) next = t->agg->fields[pr->field].type;
+            else if (nc_ty_is_slice(t)) next = nc_ty_slice_field(t, pr->field);
         } else if (pr->kind == NC_PROJ_DEREF) {
             if (nc_ty_is_addr(t) && !nc_ty_is_void(t->elem)) next = t->elem;
         } else if (nc_ty_is_array(t)) {
@@ -141,8 +142,9 @@ static bool check_rvalue(const nc_nir_module *m, const nc_nir_fn *f, const nc_ni
     case NC_RV_UNARY:
     case NC_RV_CAST: return check_operand(m, f, &rv->a, why, n);
     case NC_RV_AGGREGATE: {
-        uint32_t expect = nc_ty_is_array(dt) ? (uint32_t)dt->len : nc_ty_is_struct(dt) ? dt->agg->nfields : 1;
-        if (!nc_ty_is_aggregate(dt) || rv->nelems != expect ||
+        bool slice = nc_ty_is_slice(dt);
+        uint32_t expect = nc_ty_is_array(dt) ? (uint32_t)dt->len : nc_ty_is_struct(dt) ? dt->agg->nfields : slice ? 2 : 1;
+        if ((!nc_ty_is_aggregate(dt) && !slice) || rv->nelems != expect ||
             (nc_ty_is_union(dt) && rv->union_field >= dt->agg->nfields)) {
             snprintf(why, n, "malformed aggregate of type %s", nc_type_name(dt));
             return false;
@@ -150,8 +152,13 @@ static bool check_rvalue(const nc_nir_module *m, const nc_nir_fn *f, const nc_ni
         for (uint32_t i = 0; i < rv->nelems; i++) {
             if (!check_operand(m, f, &rv->elems[i], why, n)) return false;
             const nc_type *mt = nc_ty_is_array(dt)   ? dt->elem
+                                : slice              ? nc_ty_slice_field(dt, i)
                                 : nc_ty_is_union(dt) ? dt->agg->fields[rv->union_field].type
                                                      : dt->agg->fields[i].type;
+            /* slice<T> { T[N]& or T*, len }: the reference keeps its loan (D-057) */
+            if (slice && i == 0 && nc_ty_is_ref(rv->elems[i].type) && nc_ty_is_array(rv->elems[i].type->elem) &&
+                rv->elems[i].type->elem->elem == dt->elem && (dt->pointee_const || !rv->elems[i].type->pointee_const))
+                continue;
             if (rv->elems[i].type != mt) {
                 snprintf(why, n, "aggregate member %u of %s has type %s", i, nc_type_name(dt), nc_type_name(rv->elems[i].type));
                 return false;
@@ -290,7 +297,9 @@ static void place(nc_session *s, FILE *out, const nc_place *p)
     for (uint32_t i = 0; i < p->nprojs; i++) {
         const nc_proj *pr = &p->projs[i];
         const nc_type *parent = i ? p->projs[i - 1].type : nc_nir_place_base_type(dump_module, dump_fn, p);
-        if (pr->kind == NC_PROJ_FIELD) {
+        if (pr->kind == NC_PROJ_FIELD && nc_ty_is_slice(parent)) {
+            fputs(pr->field ? ".len" : ".ptr", out);
+        } else if (pr->kind == NC_PROJ_FIELD) {
             fprintf(out, ".%s", nc_sym_str(&s->strtab, parent->agg->fields[pr->field].name));
         } else if (pr->kind == NC_PROJ_DEREF) {
             fputs(".*", out);

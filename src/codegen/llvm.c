@@ -125,6 +125,10 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
     case NC_TY_PTR:
     case NC_TY_REF:
     case NC_TY_FN: return g->ptr_ty;
+    case NC_TY_SLICE: { /* { ptr, len } (NOVAC_ABI.md §4) */
+        LLVMTypeRef f[2] = {g->ptr_ty, g->i64_ty};
+        return LLVMStructTypeInContext(g->ctx, f, 2, 0);
+    }
     case NC_TY_PRIM: break;
     default: nc_ice("codegen", "unexpected type");
     }
@@ -382,7 +386,7 @@ static LLVMValueRef place_addr(cg *g, const nc_place *p, bool *misaligned)
             *misaligned = false;
         } else if (pr->kind == NC_PROJ_FIELD) {
             if (nc_ty_is_struct(t) && t->agg->packed) *misaligned = true;
-            if (nc_ty_is_struct(t)) addr = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, pr->field, "");
+            if (nc_ty_is_struct(t) || nc_ty_is_slice(t)) addr = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, pr->field, "");
             /* a union's fields all start at its address */
         } else {
             LLVMValueRef idx[2] = {LLVMConstInt(g->i64_ty, 0, 0),
@@ -486,6 +490,8 @@ static void store_aggregate(cg *g, const nc_rvalue *rv, LLVMValueRef addr, bool 
         } else if (nc_ty_is_struct(t)) {
             ma = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, i, "");
             mm = mm || t->agg->packed;
+        } else if (nc_ty_is_slice(t)) {
+            ma = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, i, "");
         }
         store_operand(g, m, ma, mm, m->type);
     }

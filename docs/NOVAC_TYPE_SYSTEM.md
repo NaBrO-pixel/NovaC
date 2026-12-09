@@ -260,6 +260,24 @@ type `str` and point to static, immutable storage. A `str` is expected to
 hold UTF-8 but this is not enforced by the type (validation is a library
 function).
 
+**Implemented (Phase 6, D-057).** A slice has `len` (read only: assigning
+it is E4004), `sub(a, b)` and `as_ptr()` (`const T*` or `T*`; any other
+member is E4084). Indexing and `sub` panic with "index out of bounds",
+"slice range end is out of bounds" or "slice range start is after its
+end". A slice's lifetime is written as its last argument,
+`slice<const T, 'a>` or `str<'a>`; like a reference's it may be elided
+(D-055). A string literal outlives everything: a function with no
+reference parameters returns one as `str<'static>`. The bytes of a
+literal are followed by a NUL that is not counted in `len`.
+
+Borrowing follows §3.7: the slice made from `&a` or `&mut a` holds that
+loan, and a copy of a `slice<T>` reborrows it, so the original cannot be
+used while the copy is (E5012). Writes through a slice are not tracked
+per element; a shared reborrow of a `slice<T>` is treated as exclusive,
+which can reject a read the rules would allow. Slices cannot cross a C
+boundary (E7030): pass `s.as_ptr()` and `s.len`. A `static` cannot have a
+slice type (E4082, as references).
+
 ## 4. Built-in generic types
 
 These types are provided by the compiler with fixed layouts (D-008).

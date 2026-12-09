@@ -18,6 +18,7 @@ typedef enum nc_type_kind {
     NC_TY_PRIM,
     NC_TY_PTR,
     NC_TY_REF,           /* `T&`, `const T&` (elem, pointee_const), interned like pointers */
+    NC_TY_SLICE,         /* `slice<T>`, `slice<const T>` (elem, pointee_const): a pointer and a usize length */
     NC_TY_FN,            /* `R fn(P...)`: elem = R, params, c_conv; a non-null code address (D-049) */
     NC_TY_ARRAY,
     NC_TY_STRUCT,
@@ -45,6 +46,7 @@ struct nc_type {
     const nc_type *const *params; /* FN */
     uint32_t nparams;             /* FN */
     bool c_conv;                  /* FN: `@callconv(c)` */
+    const nc_type *slice_ptr;     /* SLICE: the type of field 0, `T*` or `const T*` */
 };
 
 typedef struct nc_field {
@@ -107,6 +109,11 @@ const nc_type *nc_ty_null(void);
 const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_const);
 const nc_type *nc_ty_ref(nc_session *s, const nc_type *referent, bool shared);
 const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len);
+/* `slice<T>` / `slice<const T>`; `str` is slice<const u8>. */
+const nc_type *nc_ty_slice(nc_session *s, const nc_type *elem, bool shared);
+bool nc_ty_is_slice(const nc_type *t);
+/* A slice's fields in NIR places: 0 the pointer (`slice_ptr`), 1 the length (usize). */
+const nc_type *nc_ty_slice_field(const nc_type *t, uint32_t i);
 /* A new nominal type for a struct, union or enum declaration. */
 nc_type *nc_ty_new_aggregate(nc_session *s, nc_aggregate *agg);
 nc_type *nc_ty_new_enum(nc_session *s, nc_enum_type *en);

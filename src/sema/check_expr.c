@@ -64,6 +64,16 @@ static void round_to(nc_expr *e, const nc_type *ft)
 /* Implicit address conversions (NOVAC_TYPE_SYSTEM.md §5.1): T* -> const T*,
  * T& -> const T&, and a reference to a raw pointer of the same constness
  * or more. A pointer never becomes a reference; `const` is never removed. */
+/* `T[N]&` -> `slice<T>`, `const T[N]&` / `T[N]&` -> `slice<const T>`,
+ * `slice<T>` -> `slice<const T>` (NOVAC_TYPE_SYSTEM.md §5.1). */
+static bool slice_widens(const nc_type *from, const nc_type *to)
+{
+    if (!nc_ty_is_slice(to)) return false;
+    if (nc_ty_is_ref(from) && nc_ty_is_array(from->elem))
+        return from->elem->elem == to->elem && (to->pointee_const || !from->pointee_const);
+    return nc_ty_is_slice(from) && from->elem == to->elem && to->pointee_const && !from->pointee_const;
+}
+
 static bool addr_widens(const nc_type *from, const nc_type *to)
 {
     if (!nc_ty_is_addr(from) || !nc_ty_is_addr(to) || from->elem != to->elem || from == to) return false;
@@ -130,7 +140,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
         fail(e);
         return false;
     }
-    if (addr_widens(from, to) || nc_ty_widens(from, to)) {
+    if (addr_widens(from, to) || slice_widens(from, to) || nc_ty_widens(from, to)) {
         nc_expr *conv = nc_arena_alloc(&sm->s->arena, sizeof *conv);
         conv->kind = NC_E_IMPLICIT;
         conv->span = e->span;
@@ -666,6 +676,16 @@ static const nc_type *field_access(nc_sema *sm, nc_expr *e, const nc_type *bt, b
 {
     const char *fname = nc_sema_sym(sm, e->u.member.name);
     if (nc_ty_is_error(bt)) return fail(e);
+    if (nc_ty_is_slice(bt)) {
+        if (strcmp(fname, "len") != 0) {
+            nc_diag_error(NC_DIAG(sm), e->u.member.name_span, "E4084", "a slice has no member '%s'; it has `len`, "
+                          "`sub(a, b)` and `as_ptr()`", fname);
+            return fail(e);
+        }
+        e->binding_kind = NC_BIND_FIELD;
+        e->binding = (void *)(uintptr_t)1; /* { ptr, len } */
+        return set_type(e, nc_ty_prim(NC_PRIM_USIZE));
+    }
     if (!nc_ty_is_struct(bt) && !nc_ty_is_union(bt)) {
         nc_diag_error(NC_DIAG(sm), e->u.member.name_span, "E4075", "type '%s' has no fields, so it has no field '%s'",
                       nc_type_name(bt), fname);
@@ -782,6 +802,7 @@ static const nc_type *index_access(nc_sema *sm, nc_expr *e, const nc_type *bt)
     nc_check_value(sm, &e->u.index.index, usize);
     bool ok = nc_coerce(sm, &e->u.index.index, usize, "an array index") && !nc_ty_is_error(e->u.index.index->type);
     if (nc_ty_is_error(bt)) return fail(e);
+    if (nc_ty_is_slice(bt)) return ok ? set_type(e, bt->elem) : fail(e); /* checked at run time */
     if (!nc_ty_is_array(bt)) {
         nc_diag_error(NC_DIAG(sm), e->u.index.base->span, "E4074", "cannot index a value of type '%s'", nc_type_name(bt));
         if (nc_ty_is_ref(bt) && nc_ty_is_array(bt->elem)) nc_diag_help(NC_DIAG(sm), "write `(*r)[i]`");
@@ -830,7 +851,8 @@ typedef enum place_use { USE_WRITE, USE_READ_WRITE, USE_ADDR, USE_ADDR_MUT } pla
 typedef struct lvalue {
     bool is_place;
     bool immutable;
-    int why;           /* immutable because of: 0 a const variable, 1 a const static, 2 a pointer to const */
+    int why;           /* immutable because of: 0 a const variable, 1 a const static, 2 a pointer to const,
+                        * 3 a slice's length */
     nc_sym name;
     nc_span decl_span;
 } lvalue;
@@ -872,6 +894,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
             nc_diag_help(NC_DIAG(sm), "use '->' (D-006)");
             return fail(e);
         }
+        if (nc_ty_is_slice(bt)) *lv = (lvalue){true, true, 3, 0, NC_NO_SPAN};
         return field_access(sm, e, bt, reading);
     }
     case NC_E_ARROW: {
@@ -884,7 +907,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
         /* The base is a place for an array, a value for a pointer. */
         lvalue base_lv = {0};
         const nc_type *bt = check_lvalue(sm, &e->u.index.base, use, &base_lv);
-        if (nc_ty_is_ptr(bt)) *lv = (lvalue){true, bt->pointee_const, 2, 0, NC_NO_SPAN};
+        if (nc_ty_is_ptr(bt) || nc_ty_is_slice(bt)) *lv = (lvalue){true, bt->pointee_const, 2, 0, NC_NO_SPAN};
         else *lv = base_lv;
         return index_access(sm, e, bt);
     }
@@ -917,7 +940,12 @@ static const nc_type *check_place(nc_sema *sm, nc_expr **slot, const char *actio
     }
     if (use == USE_ADDR || !lv.immutable) return t;
     if (lv.why == 2) {
-        nc_diag_error(NC_DIAG(sm), e->span, "E4004", "cannot %s a place reached through a pointer to const", action);
+        nc_diag_error(NC_DIAG(sm), e->span, "E4004", "cannot %s a place reached through a pointer, reference or slice to const",
+                      action);
+        return fail(e);
+    }
+    if (lv.why == 3) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4004", "cannot %s the length of a slice; make a shorter one with `sub`", action);
         return fail(e);
     }
     const char *name = nc_sema_sym(sm, lv.name);
@@ -1761,6 +1789,48 @@ static void destructor_call(nc_sema *sm, nc_span span, const nc_type *t)
     nc_diag_help(NC_DIAG(sm), "it runs when the value goes out of scope; `core.mem.drop(x)` will end it early (Phase 6)");
 }
 
+/* `s.sub(a, b)`: the elements a to b-1, checked `a <= b <= s.len` at run
+ * time; `s.as_ptr()`: the address of the first element (D-057). */
+static void slice_method(nc_sema *sm, nc_expr *e, const nc_type *st)
+{
+    nc_expr *callee = e->u.call.callee;
+    const char *mname = nc_sema_sym(sm, callee->u.member.name);
+    nc_expr *base = callee->u.member.base;
+    nc_expr **args = e->u.call.args;
+    uint32_t nargs = e->u.call.nargs;
+    const nc_type *usize = nc_ty_prim(NC_PRIM_USIZE);
+    bool sub = strcmp(mname, "sub") == 0;
+    if (!sub && strcmp(mname, "as_ptr") != 0) {
+        nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "a slice has no method '%s'; it has `sub(a, b)` and "
+                      "`as_ptr()`", mname);
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        fail(e);
+        return;
+    }
+    if (nargs != (sub ? 2u : 0u)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes %s", mname, sub ? "two indexes, `sub(start, end)`" : "no arguments");
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        fail(e);
+        return;
+    }
+    bool ok = true;
+    for (uint32_t i = 0; i < nargs; i++) {
+        nc_check_value(sm, &args[i], usize);
+        if (!nc_coerce(sm, &args[i], usize, "a slice index")) ok = false;
+    }
+    e->kind = NC_E_BUILTIN;
+    e->u.builtin.kind = sub ? NC_BUILTIN_SLICE_SUB : NC_BUILTIN_SLICE_PTR;
+    e->u.builtin.operand = base;
+    e->u.builtin.value = sub ? args[0] : NULL;
+    e->u.builtin.value2 = sub ? args[1] : NULL;
+    e->u.builtin.type = NULL;
+    if (!ok) {
+        fail(e);
+        return;
+    }
+    set_type(e, sub ? st : nc_ty_ptr(sm->s, st->elem, st->pointee_const));
+}
+
 static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
 {
     nc_expr *callee = e->u.call.callee;
@@ -1801,6 +1871,11 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         return true;
     }
     const nc_type *owner = bt;
+    if (!arrow && nc_ty_is_slice(bt)) {
+        slice_method(sm, e, bt);
+        *first = UINT32_MAX;
+        return true;
+    }
     if (arrow) {
         if (!nc_ty_is_addr(bt)) {
             nc_diag_error(NC_DIAG(sm), base->span, "E4011", "'->' needs a reference or pointer, found '%s'", nc_type_name(bt));
@@ -2396,7 +2471,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_CHAR:
         e->cval = nc_cv_int(false, e->u.char_lit);
         return set_type(e, nc_ty_prim(NC_PRIM_U8));
-    case NC_E_STRING: return unsupported(sm, e, "string literals are", 6);
+    case NC_E_STRING: return set_type(e, nc_ty_slice(sm->s, nc_ty_prim(NC_PRIM_U8), true)); /* str, static storage */
     case NC_E_CSTRING: /* c"...": a NUL-terminated constant array, as `const c_char*` */
         return set_type(e, nc_ty_ptr(sm->s, nc_sema_ffi_type(sm, "c_char"), true));
     case NC_E_NULL: return set_type(e, nc_ty_null());

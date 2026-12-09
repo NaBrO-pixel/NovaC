@@ -1232,6 +1232,36 @@ overridden independently of `-O0`.
 
 ---
 
+## D-057 — Slices are a built-in `{ptr, len}` pair with methods, not a struct
+
+**Status:** Accepted (Phase 6).
+
+**Context.** NOVAC_TYPE_SYSTEM.md §3.8 specifies `slice<T>`,
+`slice<const T>` and `str` with bounds-checked indexing, `s.len` and
+`s.sub(a, b)`, but generics do not exist yet, and a slice borrows like a
+reference.
+
+**Options.** (1) A library struct once generics exist. (2) A built-in
+type kind whose members the compiler knows: `len`, `sub`, `as_ptr`.
+(3) Reuse the reference type with a length field.
+
+**Decision.** Option 2. Slices are needed before generics (strings,
+buffers), and the borrow checker must see them as holding loans, which a
+plain struct with a raw pointer would hide. A slice is a type kind with
+two NIR fields (0: the pointer, 1: the length; LLVM `{ptr, i64}`).
+`&a` coerces to a slice that keeps the reference, and its loan; a copy of
+a mutable slice is a reborrow loan on the original (a `reborrow` loan,
+which, like a reborrow through `*r`, never makes returning the copy an
+escape). String literals become `{c"..." , len}`. `sub` copies the slice
+and narrows the copy, so the result carries the same loans.
+
+**Consequences.** Slices work without generics. Element writes through a
+slice are not borrow-checked individually, and a shared reborrow of a
+mutable slice is exclusive (conservative). Iteration (`for x in s`) waits
+for iterators; `==` on `str` waits for the library.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.
