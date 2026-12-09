@@ -65,7 +65,8 @@ released versions yet.
   DHCP, RTL8139), IDT, paging, ELF and PE loader, framebuffer, socket,
   pipe, process-table, window-device, Win32, PS/2 input, SMP, user
   address-space, root-filesystem, scheduler, signal, socket and
-  system-call modules (32 in all) ported
+  system-call modules, and `kmain64` with its 378 bring-up checks (33 in
+  all, the whole amd64 kernel's C) ported
   to NovaC passes its own amd64 boot test (all 31 checks).
   `tests/novarisos/support/nova_mem64.nc` provides the `memcpy`/`memset`
   LLVM emits, which the kernel does not define.
