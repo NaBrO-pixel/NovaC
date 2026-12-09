@@ -467,14 +467,31 @@ static void check_panic_handler(nc_sema *sm, nc_fn_info *fn)
     sm->panic_handler = fn;
 }
 
+/* The @overflow just read (D-016): wrapping needs a controlled or kernel
+ * module; `trap`, the default, is allowed anywhere. */
+static bool overflow_policy(nc_sema *sm, nc_span span, bool inherited)
+{
+    int a = sm->attr_overflow;
+    sm->attr_overflow = 0;
+    if (a == 0) return inherited;
+    if (a == 1 && sm->mode == NC_MODE_SAFE) {
+        nc_diag_error(NC_DIAG(sm), span, "E6001", "`@overflow(wrap)` is not allowed in a safe module");
+        nc_diag_help(NC_DIAG(sm), "use `+%%`, `-%%` and `*%%` for wrapping arithmetic, or a `@mode(controlled)` module");
+        return false;
+    }
+    return a == 1;
+}
+
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 {
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
-    unsigned allowed = NC_ATTR_NORETURN |
+    unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW) |
                        (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
+    sm->attr_overflow = 0;
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, allowed);
+    bool wrap = overflow_policy(sm, d->u.fn.name_span, sm->module_wrap);
     if (is_c && d->u.fn.extern_abi && strcmp(nc_sema_sym(sm, d->u.fn.extern_abi), "C") != 0) {
         nc_diag_error(NC_DIAG(sm), d->span, "E7034", "unsupported ABI \"%s\": only `extern \"C\"` exists",
                       nc_sema_sym(sm, d->u.fn.extern_abi));
@@ -500,6 +517,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->owner = d->u.fn.impl ? sm->self_type : NULL;
     fn->is_c = is_c;
     fn->is_import = is_c && is_import;
+    fn->overflow_wrap = wrap;
     fn->variadic = d->u.fn.variadic && fn->is_import;
     if (is_c) {
         nc_sym sym = attrs & NC_ATTR_LINK_NAME ? nc_sema_attr_string(sm, d->attrs, d->nattrs, "link_name")
@@ -755,7 +773,9 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     sm.m = m;
     unsigned errors_before = s->diag.errors;
 
-    nc_sema_attrs(&sm, m->attrs, m->nattrs, NC_ATTR_MODE);
+    sm.attr_overflow = 0;
+    nc_sema_attrs(&sm, m->attrs, m->nattrs, NC_ATTR_MODE | NC_ATTR_OVERFLOW);
+    sm.module_wrap = overflow_policy(&sm, m->name.span, false);
     if ((unsigned)sm.mode > s->max_mode) {
         static const char *const names[] = {"safe", "controlled", "kernel"};
         nc_diag_error(&s->diag, m->name.span, "E6004", "module mode '%s' exceeds the limit --max-mode=%s", names[sm.mode],

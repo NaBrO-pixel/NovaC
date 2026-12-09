@@ -41,6 +41,8 @@ typedef struct nc_sema {
     bool fallthrough_ok;           /* checking the last statement of a non-final case */
     uint64_t list_elems;           /* array elements expanded by initialiser lists so far */
     nc_mode mode;                  /* the module's @mode (NOVAC_MEMORY_MODEL.md §2) */
+    int attr_overflow;             /* the last @overflow read by nc_sema_attrs: 0 none, 1 wrap, 2 trap */
+    bool module_wrap;              /* the module declaration's @overflow(wrap) (D-016) */
     const nc_type *self_type;      /* inside an impl block: `Self` */
     bool allow_ref;                /* resolving a parameter type: a top-level reference is allowed */
     NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
@@ -87,6 +89,7 @@ enum {
     NC_ATTR_NORETURN = 1u << 7,
     NC_ATTR_CONFIG = 1u << 8,
     NC_ATTR_NOCOPY = 1u << 9,
+    NC_ATTR_OVERFLOW = 1u << 10,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

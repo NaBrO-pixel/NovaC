@@ -6,6 +6,15 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@overflow` and bounds-check elimination (Phase 5a-4)
+
+- `@overflow(wrap)` on a function or module (controlled and kernel
+  modules; E6001 in a safe one) makes `+ - *`, compound assignment,
+  `++ --` and unary `-` wrap, also in constant folding; `@overflow(trap)`
+  restores the default for one function. Division and shift checks stay.
+- A codegen test shows a constant index and a loop bounded by the array
+  length have no run-time bounds check at -O2.
+
 ### Added — the borrow checker (D-054)
 
 - References can be local variables and results, and can be rebound

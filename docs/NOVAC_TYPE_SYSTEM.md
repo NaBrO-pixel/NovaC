@@ -71,8 +71,12 @@ apply to `bool` (without short-circuiting). The right operand of a shift
 must have an unsigned integer type or be a non-negative constant (E4013).
 
 In `controlled` and `kernel` modules, `@overflow(wrap)` on a function or
-the module declaration changes `+ - * ++ -- unary-` to wrap (D-016).
-Division-by-zero and shift-amount checks are never disabled by it.
+the module declaration changes `+ - * ++ -- unary-` (and the compound
+assignments) to wrap (D-016), including when a typed constant expression
+is folded. A function's `@overflow(trap)` restores the default inside a
+wrapping module; `@overflow(wrap)` in a safe module is E6001. Division-by-zero,
+`MIN / -1` and shift-amount checks are never disabled by it, nor are
+conversions. **Implemented in Phase 5a-4.**
 
 ### 2.3 Floating point
 

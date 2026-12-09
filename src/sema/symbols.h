@@ -40,6 +40,7 @@ typedef struct nc_fn_info {
     nc_self_kind self_kind;
     bool panic_handler; /* @panic_handler: __nova_panic calls it (NOVAC_ABI.md §9.1) */
     bool noreturn;      /* @noreturn: never returns to its caller (checked, E4061, unless imported) */
+    bool overflow_wrap; /* @overflow(wrap), its own or the module's: `+ - *`, `++ --` and `-x` wrap (D-016) */
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant

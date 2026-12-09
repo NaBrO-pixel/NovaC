@@ -63,6 +63,8 @@ Last updated: Phase 5 (step 5a-1).
 | F-403 | Lifetime elision: a returned reference borrows from the one reference parameter (E5022 otherwise) | Implemented | 5 | `tests/diag/borrow_elision.nc` |
 | F-401 | Ownership, moves (E5001, E5002), destructors (E4094, E5030), drop flags, temporaries, `@nocopy`, Copy-only union fields (E4095); D-053. `core.mem.drop` / `replace` / `swap`: Phase 6 | Implemented | 5 | `tests/run/drops.nc`, `tests/diag/drops.nc`, `tests/diag/moves.nc` |
 | F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
+| F-405 | Bounds checks on array indexing, with elimination: a constant index is checked at compile time (E5040), a loop bounded by the length loses its run-time check at -O2. Slices: Phase 6 | Implemented | 5 | `tests/run/panic_index.nc`, `tests/run/panic_index_write.nc`, `tests/codegen/bounds_elim.nc` |
+| F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
 calls to and from C (F-303 to F-305), and static NovarisOS executables
@@ -86,7 +88,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | --- | --- | --- | --- | --- |
 | F-312 | Nullable function pointers `optional<R fn(P...)>` (D-046, D-049); pointers to unsafe functions and methods, variadic function types | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
 | F-404 | Explicit lifetimes, references in structs | Planned | 5 | Q-07 |
-| F-405 | Bounds checks and check elimination | Planned | 5 | NOVAC_MEMORY_MODEL.md §7 |
 | F-500 | Modules, imports, `.nci` interfaces, separate compilation | Planned | 6 | D-019 |
 | F-501 | Generics and interfaces (monomorphised) | Planned | 6 | D-033 |
 | F-502 | `optional`, `result`, `try`, `is` | Planned | 6 | NOVAC_TYPE_SYSTEM.md §4 |

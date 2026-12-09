@@ -1,5 +1,8 @@
 #include "unit.h"
 
+#include <string.h>
+
+#include "session/session.h"
 #include "support/arena.h"
 #include "support/source.h"
 #include "support/strtab.h"
@@ -92,8 +95,24 @@ static void test_vec(void)
     CHECK(v.data == NULL && v.len == 0);
 }
 
+/* Every field starts defined: the libFuzzer harness, unlike the driver,
+ * sets no -D (found by the Phase 5 fuzz run: an unset `defines`). */
+static void test_session(void)
+{
+    nc_session s;
+    memset(&s, 0xA5, sizeof s); /* stack garbage, as in the fuzz harness */
+    nc_session_init(&s, NULL);
+    CHECK(s.defines == NULL);
+    CHECK(s.ndefines == 0);
+    CHECK(s.target == NULL);
+    CHECK(s.types == NULL);
+    CHECK(s.c_void == NULL);
+    nc_session_free(&s);
+}
+
 void test_support(void)
 {
+    test_session();
     test_arena();
     test_strtab();
     test_source();

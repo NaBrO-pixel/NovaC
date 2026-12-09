@@ -38,6 +38,7 @@ typedef struct lowerer {
     NC_VEC(var_map) vars;
     NC_VEC(loop_targets) loops;  /* loops and switches; a switch's `cont` is the enclosing loop's */
     nc_block_id fallthrough;     /* the next case's block, inside a switch */
+    bool wrap;                   /* @overflow(wrap): `+ - *`, `++ --` and `-x` wrap (D-016) */
 } lowerer;
 
 /* ---- construction helpers ---------------------------------------------------------- */
@@ -410,7 +411,7 @@ static nc_operand lower_binop(lowerer *lx, nc_binop op, nc_operand a, nc_operand
     switch (op) {
     case NC_BIN_ADD: case NC_BIN_SUB: case NC_BIN_MUL:
         nb = op == NC_BIN_ADD ? NC_NB_ADD : op == NC_BIN_SUB ? NC_NB_SUB : NC_NB_MUL;
-        if (is_int) {
+        if (is_int && !lx->wrap) {
             const char *msg = op == NC_BIN_ADD ? "integer overflow in '+'" : op == NC_BIN_SUB ? "integer overflow in '-'"
                                                                                              : "integer overflow in '*'";
             return emit_checked(lx, nb, a, b, t, dest, msg, span);
@@ -755,6 +756,7 @@ static nc_operand lower_unary(lowerer *lx, nc_expr *e)
     case NC_UN_NEG: {
         nc_operand x = lower_expr(lx, e->u.unary.operand);
         if (nc_ty_is_float(t)) return emit_unary(lx, NC_NU_NEG_FLOAT, x, t, e->span);
+        if (lx->wrap) return emit_binary(lx, NC_NB_SUB, op_int(0, t, e->span), x, t, e->span);
         return emit_checked(lx, NC_NB_SUB, op_int(0, t, e->span), x, t, NULL, "integer overflow in negation", e->span);
     }
     case NC_UN_NOT: return emit_unary(lx, NC_NU_NOT, lower_expr(lx, e->u.unary.operand), t, e->span);
@@ -777,6 +779,13 @@ static nc_operand lower_unary(lowerer *lx, nc_expr *e)
             rv.binop = inc ? NC_NB_ADD : NC_NB_SUB;
             rv.a = cur;
             rv.b = op_int(1, nc_ty_prim(NC_PRIM_ISIZE), e->span);
+            assign_place(lx, v, rv, e->span);
+        } else if (nc_ty_is_integer(t) && lx->wrap) {
+            nc_rvalue rv = {0};
+            rv.kind = NC_RV_BINARY;
+            rv.binop = inc ? NC_NB_ADD : NC_NB_SUB;
+            rv.a = cur;
+            rv.b = op_int(1, t, e->span);
             assign_place(lx, v, rv, e->span);
         } else if (nc_ty_is_integer(t)) {
             emit_checked(lx, inc ? NC_NB_ADD : NC_NB_SUB, cur, op_int(1, t, e->span), t, &v,
@@ -1308,6 +1317,7 @@ static void lower_function(lowerer *lx, nc_nir_fn *f)
 {
     nc_decl *d = f->info->decl;
     lx->fn = f;
+    lx->wrap = f->info->overflow_wrap;
     lx->vars.len = 0;
     for (uint32_t i = 0; i < d->u.fn.nparams; i++) {
         bind_var(lx, d->u.fn.params[i].var);

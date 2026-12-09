@@ -376,7 +376,7 @@ No language-level async in version 1 (D-029).
 | E5031 | use of possibly-uninitialised variable |
 | E5040 | constant index out of bounds |
 | E5050 | borrow of a misaligned field of a `@packed` struct |
-| E6001 | `unsafe` in a safe module |
+| E6001 | `unsafe`, or `@overflow(wrap)`, in a safe module |
 | E6002 | kernel-only operation in a non-kernel module |
 | E6003 | unsafe operation outside an `unsafe` context |
 | E6004 | module `@mode` above the `--max-mode=` limit of the build |

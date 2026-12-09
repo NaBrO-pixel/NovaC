@@ -238,6 +238,12 @@ static const nc_type *const_overflow(nc_sema *sm, nc_expr *e, const nc_type *t)
     return fail(e);
 }
 
+/* Whether `+ - *` wrap here: @overflow(wrap) on the function or module (D-016). */
+static bool wraps(const nc_sema *sm)
+{
+    return sm->cur_fn ? sm->cur_fn->overflow_wrap : sm->module_wrap;
+}
+
 /* Fold `a op b` for integer constants of type t (typed or untyped). */
 static const nc_type *fold_int_arith(nc_sema *sm, nc_expr *e, nc_binop op, nc_cval a, nc_cval b, const nc_type *t)
 {
@@ -260,6 +266,11 @@ static const nc_type *fold_int_arith(nc_sema *sm, nc_expr *e, nc_binop op, nc_cv
         if (op == NC_BIN_MOD && !untyped && b.neg && b.mag == 1 && !nc_cv_fits(nc_cv_neg(a), t)) ok = false;
         break;
     default: break;
+    }
+    if (!untyped && wraps(sm) && (op == NC_BIN_ADD || op == NC_BIN_SUB || op == NC_BIN_MUL) && (!ok || !nc_cv_fits(r, t))) {
+        uint64_t x = nc_cv_bits(a, t), y = nc_cv_bits(b, t);
+        e->cval = nc_cv_from_bits(op == NC_BIN_ADD ? x + y : op == NC_BIN_SUB ? x - y : x * y, t);
+        return set_type(e, t);
     }
     if (!ok) {
         if (untyped) {
@@ -1350,7 +1361,10 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
                     e->cval = nc_cv_float(-operand->cval.f);
                 } else {
                     nc_cval v = nc_cv_neg(operand->cval);
-                    if (!nc_ty_is_untyped(t) && !nc_cv_fits(v, t)) return const_overflow(sm, e, t);
+                    if (!nc_ty_is_untyped(t) && !nc_cv_fits(v, t)) {
+                        if (!wraps(sm)) return const_overflow(sm, e, t);
+                        v = nc_cv_from_bits(0 - nc_cv_bits(operand->cval, t), t);
+                    }
                     e->cval = v;
                 }
             }

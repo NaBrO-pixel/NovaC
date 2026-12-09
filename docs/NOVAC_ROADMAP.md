@@ -11,8 +11,8 @@ repository. Feature-level status is in [FEATURE_STATUS.md](FEATURE_STATUS.md).
 | 1 | Formal specification | ✅ Complete (this commit series) |
 | 2 | Compiler foundation | ✅ Complete |
 | 3 | Native compilation | ✅ Complete |
-| 4 | C interoperability (plus aggregates, raw pointers, unsafe) | Next |
-| 5 | Memory safety | Planned |
+| 4 | C interoperability (plus aggregates, raw pointers, unsafe) | ✅ Complete |
+| 5 | Memory safety | 5a ✅ complete; 5b (explicit lifetimes) planned |
 | 6 | Advanced language features | Planned |
 | 7 | Systems programming | Planned |
 | 8 | Concurrency and optimisation | Planned |
@@ -203,6 +203,16 @@ NovarisOS awaits an image). Phase 4 is complete.
 - 5b: explicit lifetime syntax (Q-07), references in structs.
 - Tests: `tests/borrow/` with a negative test for every E5xxx code and a
   corpus of programs that must be accepted.
+
+**5a is complete**, in four steps: 5a-1 references as parameters, `impl`
+blocks and methods (D-047); 5a-2 moves, destructors and drop elaboration
+(D-053); 5a-3 reference locals and results with the NLL borrow checker and
+elided lifetimes (D-054); 5a-4 `@overflow` (D-016) and bounds-check
+elimination. Every E5xxx code has a negative test in `tests/diag/` (the
+suite the runner already has, rather than a separate `tests/borrow/`), and
+`tests/run/{methods,drops,borrows}.nc` are programs that must be
+accepted and run. Definite initialisation was brought forward to Phase 3
+(D-041).
 
 ## Phase 6 — Advanced language features
 

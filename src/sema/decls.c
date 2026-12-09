@@ -44,6 +44,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "noreturn") == 0 ? NC_ATTR_NORETURN
                         : strcmp(name, "config") == 0 ? NC_ATTR_CONFIG
                         : strcmp(name, "nocopy") == 0 ? NC_ATTR_NOCOPY
+                        : strcmp(name, "overflow") == 0 ? NC_ATTR_OVERFLOW
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -75,6 +76,16 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             else if (strcmp(m, "kernel") == 0) sm->mode = NC_MODE_KERNEL;
             else {
                 nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@mode' takes one argument: `safe`, `controlled` or `kernel`");
+                continue;
+            }
+        }
+        if (flag == NC_ATTR_OVERFLOW) {
+            const nc_expr *arg = a[i].nargs == 1 ? a[i].args[0].value : NULL;
+            const char *m = arg && arg->kind == NC_E_NAME ? nc_sema_sym(sm, arg->u.name) : "";
+            if (strcmp(m, "wrap") == 0) sm->attr_overflow = 1;
+            else if (strcmp(m, "trap") == 0) sm->attr_overflow = 2;
+            else {
+                nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@overflow' takes one argument: `wrap` or `trap`");
                 continue;
             }
         }

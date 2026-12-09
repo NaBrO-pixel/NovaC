@@ -8,6 +8,8 @@ void nc_session_init(nc_session *s, FILE *diag_out)
     nc_diag_init(&s->diag, &s->sources, diag_out);
     s->types = NULL;
     s->max_mode = 2; /* no limit */
+    s->defines = NULL;   /* no -D */
+    s->ndefines = 0;
     s->target = NULL;
     s->c_void = NULL;
 }
