@@ -59,6 +59,8 @@ Last updated: Phase 5 (step 5a-1).
 | F-611 | NovarisOS migration harness: kernel modules ported to NovaC are built into NovarisOS, which must pass its own amd64 boot test (`make novarisos-test`) | Implemented | 5 (D-048) | `tests/novarisos/`, docs/NOVARISOS_MIGRATION.md |
 | F-406 | `impl` blocks, methods with `Self` / `const Self&` / `Self&` receivers and auto-referencing, associated functions, `Self` (destructors: F-401) | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/methods.nc`, `tests/parse/impl.nc`, `tests/nir/methods.nc`, `tests/codegen/methods.nc` |
 | F-409 | References `T&` / `const T&` as parameters, `&x` / `&mut x` arguments, `*r`, `r->f`, reference-to-pointer conversion, and the call-site borrow check (E5011, E5012) of D-047; general references follow with F-400 | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/borrow_call.nc` |
+| F-400 | References as locals and results, rebinding, and the non-lexical borrow checker on NIR: loans, reborrows, two-phase receiver borrows, moves and writes while borrowed (E5010, E5011, E5012), locals and temporaries outliving their storage (E5020), returned references to locals (E5021); D-054. Slices: Phase 6 | Implemented | 5 | `tests/run/borrows.nc`, `tests/diag/borrows.nc`, `tests/diag/borrows_flow.nc` |
+| F-403 | Lifetime elision: a returned reference borrows from the one reference parameter (E5022 otherwise) | Implemented | 5 | `tests/diag/borrow_elision.nc` |
 | F-401 | Ownership, moves (E5001, E5002), destructors (E4094, E5030), drop flags, temporaries, `@nocopy`, Copy-only union fields (E4095); D-053. `core.mem.drop` / `replace` / `swap`: Phase 6 | Implemented | 5 | `tests/run/drops.nc`, `tests/diag/drops.nc`, `tests/diag/moves.nc` |
 | F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
@@ -70,8 +72,8 @@ and RISC-V 64 Linux.
 Known limitations (each is a later phase's feature, not a defect):
 
 - Single-file programs only; `import` is rejected (F-500).
-- Pointers made with `&x` carry no lifetime (D-044). References exist
-  only as parameters until the borrow checker (D-047).
+- Pointers made with `&x` carry no lifetime (D-044). References cannot be
+  stored in fields, arrays or pointers until explicit lifetimes (Phase 5b).
 - Generic structs, `static` locals, constexprs of aggregate type, and
   every construct of a later phase are rejected with E9001 naming the
   phase.
@@ -83,8 +85,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | ID | Feature | Status | Phase | Reference |
 | --- | --- | --- | --- | --- |
 | F-312 | Nullable function pointers `optional<R fn(P...)>` (D-046, D-049); pointers to unsafe functions and methods, variadic function types | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
-| F-400 | References, borrow checking (non-lexical), two-phase borrows | Planned | 5 | NOVAC_MEMORY_MODEL.md §4 |
-| F-403 | Lifetime elision | Planned | 5 | NOVAC_MEMORY_MODEL.md §5.1 |
 | F-404 | Explicit lifetimes, references in structs | Planned | 5 | Q-07 |
 | F-405 | Bounds checks and check elimination | Planned | 5 | NOVAC_MEMORY_MODEL.md §7 |
 | F-500 | Modules, imports, `.nci` interfaces, separate compilation | Planned | 6 | D-019 |

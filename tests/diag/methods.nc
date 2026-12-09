@@ -26,8 +26,8 @@ void f(S s, const S& r, S& m) {
     i32 d = s->get();                                   // ERROR E4011
     i32 e = r.v;                                        // ERROR E4011
     i32 g = self;                                       // ERROR E3001
-    m = r;                                              // ERROR E9001
+    m = r;                                              // ERROR E4001
     i32 h = S.get(&s) + m->get() + s.get();
     S w = S.zero();
 }
-const i32& give(const i32& x) { return x; }             // ERROR E9001
+const i32& give(const i32& x) { return x; }             // allowed: elision (D-054)

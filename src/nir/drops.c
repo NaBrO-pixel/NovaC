@@ -515,6 +515,22 @@ static void elaborate_fn(elab *e)
     free(must_in);
 }
 
+/* A DROP of a value with nothing to drop only marks, for the borrow
+ * checker, where a borrowed local's storage ends (D-054). */
+static void strip_markers(nc_nir_fn *f)
+{
+    for (uint32_t b = 0; b < f->nblocks; b++) {
+        nc_nir_block *blk = &f->blocks[b];
+        uint32_t n = 0;
+        for (uint32_t k = 0; k < blk->nstmts; k++) {
+            nc_nir_stmt *st = &blk->stmts[k];
+            if (st->kind == NC_ST_DROP && !nc_ty_needs_drop(st->dest.type)) continue;
+            blk->stmts[n++] = *st;
+        }
+        blk->nstmts = n;
+    }
+}
+
 void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m)
 {
     elab e;
@@ -524,6 +540,7 @@ void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m)
     for (uint32_t i = 0; i < m->nfns; i++) {
         if (m->fns[i]->is_import) continue;
         e.f = m->fns[i];
+        strip_markers(e.f);
         elaborate_fn(&e);
     }
 }

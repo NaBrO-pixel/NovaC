@@ -42,7 +42,7 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
         nc_nir_free(nm);
         nc_ice("nir verifier", why);
     }
-    bool ok = nc_check_init(s, nm);
+    bool ok = nc_check_init(s, nm) && nc_check_borrows(s, nm);
     if (ok) {
         nc_nir_elaborate_drops(s, nm);
         if (!nc_nir_verify(nm, why, sizeof why)) {

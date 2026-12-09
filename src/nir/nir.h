@@ -30,6 +30,7 @@ typedef struct nc_nir_local {
     nc_span span;
     bool is_param;
     bool is_user;     /* a declared variable or parameter (checked for initialisation) */
+    bool borrowed;    /* a reference to it is taken: its scope end is marked with a DROP (D-054) */
 } nc_nir_local;
 
 typedef enum nc_place_base { NC_PLACE_LOCAL, NC_PLACE_STATIC } nc_place_base;
@@ -158,6 +159,10 @@ typedef struct nc_nir_stmt {
     const nc_nir_asm *asm_; /* ASM (session arena) */
     bool is_volatile;     /* ASSIGN of a scalar USE: the load of rv.a (volatile_load) or the store to
                              dest (volatile_store) is volatile; the other side is a local */
+    bool scope_end;       /* DROP: the place's storage ends here (scope exit, end of a temporary),
+                             rather than its value being replaced by an assignment */
+    bool two_phase;       /* ASSIGN of ADDR: a method receiver's exclusive borrow, reserved until the
+                             call that uses it (NOVAC_MEMORY_MODEL.md §4.2) */
     nc_span span;
 } nc_nir_stmt;
 

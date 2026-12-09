@@ -409,8 +409,8 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         return nc_ty_ptr(sm->s, inner, pointee_const);
     }
     case NC_TE_REF: {
-        /* Until the borrow checker (Phase 5, step 5a-3), references exist only
-         * as parameters: each borrow then lasts exactly one call. */
+        /* A reference is the type of a parameter, a local or a result
+         * (D-054); in a field, array or pointer it needs explicit lifetimes. */
         bool allowed = sm->allow_ref;
         sm->allow_ref = false;
         bool shared;
@@ -418,8 +418,8 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         if (nc_ty_is_error(inner)) return inner;
         if (!allowed) {
             nc_diag_error(NC_DIAG(sm), te->span, "E9001",
-                          "references other than parameters are not implemented in this version (Phase 5)");
-            nc_diag_help(NC_DIAG(sm), "pass the value, or a raw pointer in unsafe code, until the borrow checker exists");
+                          "a reference can only be the type of a parameter, a local variable or a result in this version (Phase 5b: lifetimes)");
+            nc_diag_help(NC_DIAG(sm), "use a raw pointer in unsafe code until references can be stored (Phase 5b)");
             return nc_ty_error();
         }
         if (nc_ty_is_void(inner)) {

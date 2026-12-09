@@ -193,6 +193,10 @@ Two-phase borrows: in `v.push(v.len())`, the exclusive auto-borrow of `v`
 for `push` is reserved first and activated after the arguments are
 evaluated, so the shared borrow in `v.len()` is accepted.
 
+**Implemented in Phase 5a-3** (D-054), for references as parameters,
+locals and results. The loans a reference holds are a may-set: after
+`if (c) r = &b;` it may hold the loans of either value.
+
 ### 4.3 Reborrowing
 
 Passing a `T&` to a function expecting `T&` reborrows it for the duration
@@ -213,6 +217,9 @@ Across functions, version 1 (Phase 5a) uses **elision only**:
   is a reference, references in the return type borrow from it;
 - otherwise returning a reference is an error (E5022) until explicit
   lifetime syntax lands (Phase 5b, Q-07, provisionally `const T&'a`).
+
+**Implemented in Phase 5a-3** (D-054): E5020 for a local or temporary
+whose scope ends while a reference to it is still used, E5021 and E5022.
 
 Structs containing references require lifetime parameters and are
 therefore Phase 5b. `static` items have the `'static` lifetime; string

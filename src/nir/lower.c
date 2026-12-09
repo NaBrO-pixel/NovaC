@@ -199,13 +199,22 @@ static void copy_to(lowerer *lx, nc_place dest, nc_operand v, nc_span span)
  * place whose value has been moved out by then; drop elaboration removes
  * those (D-053). */
 
-static void push_drop(lowerer *lx, nc_place p, nc_span span)
+static void push_drop(lowerer *lx, nc_place p, bool scope_end, nc_span span)
 {
     nc_nir_stmt st = {0};
     st.kind = NC_ST_DROP;
     st.dest = p;
+    st.scope_end = scope_end;
     st.span = span;
     push_stmt(lx, st);
+}
+
+/* Whether a local's scope end gets a DROP: to destroy its value, or for the
+ * borrow checker, when it has been borrowed (E5020). Drop elaboration
+ * removes the second kind. */
+static bool ends_visibly(const nc_nir_local *l)
+{
+    return nc_ty_needs_drop(l->type) || l->borrowed;
 }
 
 static bool terminated(lowerer *lx)
@@ -219,7 +228,7 @@ static void drop_vars(lowerer *lx, size_t mark, nc_span span)
     if (terminated(lx)) return; /* after return, break or continue: dead */
     for (size_t i = lx->vars.len; i-- > mark;) {
         nc_local_id l = lx->vars.data[i].local;
-        if (nc_ty_needs_drop(lx->fn->locals[l].type)) push_drop(lx, place_local(lx, l), span);
+        if (ends_visibly(&lx->fn->locals[l])) push_drop(lx, place_local(lx, l), true, span);
     }
 }
 
@@ -231,8 +240,8 @@ static bool drop_temps_below(lowerer *lx, uint32_t mark, uint32_t end, nc_span s
     if (terminated(lx)) return false;
     for (uint32_t l = end; l-- > mark;) {
         const nc_nir_local *loc = &lx->fn->locals[l];
-        if (loc->is_user || !nc_ty_needs_drop(loc->type)) continue;
-        push_drop(lx, place_local(lx, l), span);
+        if (loc->is_user || !ends_visibly(loc)) continue;
+        push_drop(lx, place_local(lx, l), true, span);
         any = true;
     }
     return any;
@@ -254,6 +263,21 @@ static bool has_drop_temps(lowerer *lx, uint32_t mark)
 {
     for (uint32_t l = mark; l < lx->fn->nlocals; l++)
         if (!lx->fn->locals[l].is_user && nc_ty_needs_drop(lx->fn->locals[l].type)) return true;
+    return false;
+}
+
+/* Whether a returned value must be read before the scope-end DROPs that
+ * precede the return: it names a place, other than a whole temporary that
+ * nothing borrows, and something in scope was borrowed (D-054). */
+static bool reads_after_markers(lowerer *lx, nc_operand v)
+{
+    if (v.kind != NC_OP_COPY || v.place.base != NC_PLACE_LOCAL) return false;
+    const nc_nir_local *l = &lx->fn->locals[v.place.id];
+    if (!v.place.nprojs && !l->is_user && !l->borrowed) return false;
+    for (size_t i = 0; i < lx->vars.len; i++)
+        if (lx->fn->locals[lx->vars.data[i].local].borrowed) return true;
+    for (uint32_t i = 0; i < lx->fn->nlocals; i++)
+        if (!lx->fn->locals[i].is_user && lx->fn->locals[i].borrowed) return true;
     return false;
 }
 
@@ -815,7 +839,15 @@ static nc_operand lower_call(lowerer *lx, nc_expr *e)
     nc_operand fnptr = {0};
     if (!direct) fnptr = lower_expr(lx, ce); /* the pointer first, then the arguments */
     nc_operand *args = e->u.call.nargs ? nc_xcalloc(e->u.call.nargs, sizeof *args) : NULL;
-    for (uint32_t i = 0; i < e->u.call.nargs; i++) args[i] = lower_expr(lx, e->u.call.args[i]); /* left to right */
+    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+        args[i] = lower_expr(lx, e->u.call.args[i]); /* left to right */
+        nc_expr *a = e->u.call.args[i];
+        if (i == 0 && a->kind == NC_E_UNARY && a->u.unary.op == NC_UN_ADDR_MUT && nc_ty_is_ref(a->type)) {
+            /* `v.push(v.len())`: the receiver's borrow is two-phase. */
+            nc_nir_block *blk = &lx->fn->blocks[lx->cur];
+            if (blk->nstmts && blk->stmts[blk->nstmts - 1].rv.kind == NC_RV_ADDR) blk->stmts[blk->nstmts - 1].two_phase = true;
+        }
+    }
     nc_terminator t = {0};
     t.kind = NC_TERM_CALL;
     t.callee = callee;
@@ -838,7 +870,7 @@ static nc_operand lower_assign(lowerer *lx, nc_expr *e)
 {
     nc_operand r = lower_expr(lx, e->u.binary.rhs);
     nc_place v = lower_place(lx, e->u.binary.lhs);
-    if (e->u.binary.op == NC_BIN_NONE && nc_ty_needs_drop(v.type)) push_drop(lx, v, e->span); /* the old value */
+    if (e->u.binary.op == NC_BIN_NONE && nc_ty_needs_drop(v.type)) push_drop(lx, v, false, e->span); /* the old value */
     if (e->u.binary.op == NC_BIN_NONE) copy_to(lx, v, r, e->span);
     else lower_binop(lx, e->u.binary.op, op_place(v, e->span), r, v.type, &v, e->span);
     return op_bool(false, e->span); /* assignments have type void */
@@ -931,6 +963,12 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
             nc_rvalue rv = {0};
             rv.kind = NC_RV_ADDR;
             rv.a = op_place(place_of(lx, e->u.unary.operand), e->span); /* `make().m()`: a temporary */
+            if (nc_ty_is_ref(e->type) && rv.a.place.base == NC_PLACE_LOCAL) {
+                bool through_deref = false;
+                for (uint32_t i = 0; i < rv.a.place.nprojs; i++)
+                    if (rv.a.place.projs[i].kind == NC_PROJ_DEREF) through_deref = true;
+                if (!through_deref) lx->fn->locals[rv.a.place.id].borrowed = true;
+            }
             return emit_rv(lx, e->type, rv, e->span);
         }
         return lower_unary(lx, e);
@@ -1241,7 +1279,7 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
             uint32_t tmark = lx->fn->nlocals;
             t.value = lower_expr(lx, s->u.ret);
             t.has_value = true;
-            if (has_drop_temps(lx, tmark) || any_drop_vars(lx)) {
+            if (has_drop_temps(lx, tmark) || any_drop_vars(lx) || reads_after_markers(lx, t.value)) {
                 /* Into a temporary of its own, so that what it was read or
                  * moved from can be dropped before returning. */
                 uint32_t end = lx->fn->nlocals;

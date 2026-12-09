@@ -226,11 +226,13 @@ comparison; `T*` and `const T*` operands meet at `const T*`.
 ### 3.7 References: `T&`, `const T&`
 
 Non-null, aligned, always pointing to a valid, initialised `T` for as long
-as the reference is usable. Since Phase 5a-1, references are implemented
-as parameter types; locals, results and fields of reference type follow
-with the borrow checker (D-047). `*r` and `r->f` are safe. `const T&` is shared (many may coexist; the
+as the reference is usable. References are the types of parameters
+(Phase 5a-1), locals and results (5a-3, D-054); a reference can be
+rebound (`r = &y;`), and writing through it is `*r = v`. References in
+fields, arrays and pointers need explicit lifetimes (Phase 5b, E9001). `*r` and `r->f` are safe. `const T&` is shared (many may coexist; the
 referent cannot be mutated through it except via interior mutability, §4.4);
-`T&` is exclusive. Creation: `&x` → `const T&`, `&mut x` → `T&`. Rules
+`T&` is exclusive. Creation: `&x` → `const T&`, `&mut x` → `T&`; where a
+raw pointer is expected, `&x` is that pointer instead (D-044). Rules
 for their validity are the borrow rules (NOVAC_MEMORY_MODEL.md §4).
 
 References are *not* automatically dereferenced except:
@@ -374,7 +376,8 @@ and inside the impl block as `Self.origin()`. Through a reference or
 pointer the call is `r->len()`; `.` on one is E4011 (D-006).
 
 **Implemented in Phase 5a-1**; destructors in 5a-2 (D-053). Until the
-borrow checker (5a-3), references may only be parameters (D-047).
+borrow checker (5a-3) references were parameters only (D-047); a method
+may now return a reference borrowed from its receiver (D-054).
 
 **Destructors.** A method `void drop(Self& self)` in an inherent `impl` of
 a struct is the type's destructor; any other shape, or one on a union or

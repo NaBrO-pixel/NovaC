@@ -804,7 +804,7 @@ them.
 
 ## D-047 — References arrive before the borrow checker, as parameters only
 
-**Status:** Accepted (Phase 5, step 5a-1; lifted by the borrow checker in 5a-3)
+**Status:** Accepted (Phase 5, step 5a-1). The restriction was lifted by D-054 in 5a-3; the call-site check remains
 
 **Context.** Methods need references (`const Self&`, `Self&`), but checking
 references in general needs non-lexical liveness on NIR (D-013), which is
@@ -1084,6 +1084,62 @@ every path, with a flag only where the path matters. `core.mem.drop`,
 `replace` and `swap` need generics and arrive in Phase 6. Field-by-field
 moves out of a struct local are not supported (E5002). Borrow checking
 of general references is Phase 5a-3.
+
+---
+
+## D-054 — The borrow checker: loans, liveness and storage ends on NIR
+
+**Status:** Accepted (Phase 5a-3).
+
+**Context.** D-047 limited references to parameters so that every borrow
+lasted one call. Locals and results of reference type need the
+non-lexical rule of NOVAC_MEMORY_MODEL.md §4.2: a borrow lasts until the
+last use of the reference holding it. NIR (D-013) has the control-flow
+graph that rule is defined on.
+
+**Alternatives.**
+1. Lexical borrows: a borrow lasts until the end of the reference's
+   scope. Simple, but rejects `const T& r = &x; use(*r); x = 2;`, which
+   the memory model accepts.
+2. Full region inference with outlives constraints between named regions
+   (Rust's NLL). Needed once structs hold references (Phase 5b), but more
+   than locals and elided results require.
+3. **Loans with a forward "which loans may this reference hold" dataflow
+   and a backward liveness of reference locals (recommended, chosen).**
+
+**Decision.** Option 3, in `src/analysis/borrow.c`, after the
+initialisation check (D-041) and before drop elaboration (D-053):
+- A loan is made by `&x` / `&mut x` (an ADDR with a reference result), by
+  copying an exclusive reference into another reference (a reborrow of
+  `*r`), and by a call whose reference result borrows, under elision,
+  from its one reference argument (`v.at(i)`).
+- Forward, each reference local may hold the loans of what was copied
+  into it; assigning a reference replaces what it holds. Backward, a
+  reference is live where it may still be read. A loan is active where a
+  live reference may hold it.
+- Each access is checked against active loans of overlapping places:
+  `s.a` and `s.b` are disjoint (union fields are not), array elements
+  always overlap. Reads conflict with exclusive loans (E5012); writes and
+  exclusive borrows with any (E5011 shared, E5012 exclusive); moves with
+  any (E5010); shared borrows with exclusive ones (E5012).
+- Lowering marks with a `DROP` the end of every local or temporary that
+  was borrowed; at that point no loan of it may be active (E5020). A
+  returned reference holding a loan of a local is E5021. Drop elaboration
+  removes the markers of values with nothing to drop. A returned value
+  that reads a borrowed place is copied before the markers.
+- A method receiver's exclusive borrow is two-phase: checked when made,
+  not held against the call's other arguments (`v.push(v.len())`).
+- Elision (§5.1): a function returning a reference has exactly one
+  reference parameter, `self` included (E5022). `&x` with no expected
+  type is a reference.
+- Conflicts between the arguments of one call stay in the type checker
+  (D-047), which runs first.
+
+**Consequences.** Reference locals, rebinding and methods returning
+references into their receiver are safe. The loans a reference holds are
+a may-set, so a reference assigned in only one branch keeps both
+candidates. References in structs, arrays and pointers, explicit
+lifetimes and slices remain Phase 5b / Phase 6.
 
 ---
 

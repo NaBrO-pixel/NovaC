@@ -6,6 +6,18 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — the borrow checker (D-054)
+
+- References can be local variables and results, and can be rebound
+  (`r = &y;`). `&x` with no expected type is a `const T&`.
+- A non-lexical borrow checker on NIR: a borrow lasts until the last use
+  of the reference holding it. Moving, writing or borrowing a borrowed
+  place is E5010 / E5011 / E5012; a local or temporary that ends while a
+  reference to it is still used is E5020; returning a reference to a local
+  is E5021. Method receivers' exclusive borrows are two-phase.
+- Lifetime elision: a returned reference borrows from the one reference
+  parameter, `self` included; any other count is E5022.
+
 ### Added — ownership: moves and destructors (D-053)
 
 - `void drop(Self& self)` in a struct's impl is its destructor (E4094 for

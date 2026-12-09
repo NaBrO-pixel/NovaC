@@ -100,7 +100,9 @@ static void check_var_decl(nc_sema *sm, nc_stmt *s)
     const nc_type *declared = NULL;
     bool is_const = v->auto_const;
     if (!v->is_auto) {
+        sm->allow_ref = true; /* a local may be a reference (D-054) */
         declared = nc_sema_resolve_type(sm, v->type, &is_const);
+        sm->allow_ref = false;
         if (!nc_ty_is_error(declared) && !nc_ty_is_void(declared) && !nc_sema_complete(sm, declared, v->type->span))
             declared = nc_ty_error();
     }
@@ -506,7 +508,9 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         fn->symbol = sym ? sym : d->u.fn.name;
     }
     bool c;
+    sm->allow_ref = true; /* so may a result, borrowing from the one reference parameter (D-054) */
     fn->ret = nc_sema_value_type(sm, d->u.fn.ret, &c, true, "a return value");
+    sm->allow_ref = false;
     fn->nparams = d->u.fn.nparams;
     fn->params = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->params);
     fn->param_const = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->param_const);
@@ -550,6 +554,21 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         }
         snprintf(what, sizeof what, "the result of '%s'", name);
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
+    }
+    if (nc_ty_is_ref(fn->ret)) {
+        /* Lifetime elision (NOVAC_MEMORY_MODEL.md §5.1): the result borrows
+         * from the only reference parameter; anything else needs explicit
+         * lifetimes (Phase 5b). */
+        uint32_t nref = 0;
+        for (uint32_t i = 0; i < fn->nparams; i++)
+            if (nc_ty_is_ref(fn->params[i])) nref++;
+        if (nref != 1) {
+            nc_diag_error(NC_DIAG(sm), d->u.fn.ret->span, "E5022",
+                          "the lifetime of the returned reference cannot be inferred: '%s' has %u reference parameters",
+                          name, nref);
+            nc_diag_help(NC_DIAG(sm), nref ? "return a value, or a reference from a method on the one value it borrows"
+                                           : "return the value itself; a reference needs something to borrow from");
+        }
     }
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
     if (attrs & NC_ATTR_NORETURN) {

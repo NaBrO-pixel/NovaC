@@ -1275,25 +1275,21 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
     case NC_UN_DEREF: return deref(sm, e, nc_check_value(sm, &e->u.unary.operand, NULL));
     case NC_UN_ADDR:
     case NC_UN_ADDR_MUT: {
-        /* Until references exist (Phase 5), `&x` is only accepted where a raw
-         * pointer is expected, and gives `const T*` (`&mut x`: `T*`). */
+        /* `&x` is a reference, `const T&` (`&mut x`: `T&`), unless a raw
+         * pointer is expected: then it is that pointer's address (D-044). */
         bool mut = op == NC_UN_ADDR_MUT;
-        if (!expected || !nc_ty_is_addr(expected)) {
-            unsupported(sm, e, "borrowing (`&`, `&mut`) is", 5);
-            nc_diag_help(NC_DIAG(sm), "`&x` already gives a raw pointer where a pointer type is expected, e.g. `%s p = %s;`",
-                         mut ? "T*" : "const T*", mut ? "&mut x" : "&x");
-            return e->type;
-        }
+        if (!expected || !nc_ty_is_addr(expected)) expected = NULL;
         const nc_type *t = check_place(sm, &e->u.unary.operand, mut ? "take a mutable pointer to" : "take the address of",
                                        mut ? USE_ADDR_MUT : USE_ADDR);
         if (nc_ty_is_error(t)) return fail(e);
         check_packed_borrow(sm, e->u.unary.operand);
         /* A reference to a mutable static could alias another (taking its raw address is safe). */
-        if (nc_ty_is_ref(expected) && root_is_mutable_static(e->u.unary.operand) &&
+        bool as_ref = !expected || nc_ty_is_ref(expected);
+        if (as_ref && root_is_mutable_static(e->u.unary.operand) &&
             !nc_sema_require_unsafe(sm, e->span, "borrowing a mutable static"))
             return fail(e);
         /* For a reference parameter `&x` is a borrow; for a raw pointer an address (D-044). */
-        return set_type(e, nc_ty_is_ref(expected) ? nc_ty_ref(sm->s, t, !mut) : nc_ty_ptr(sm->s, t, !mut));
+        return set_type(e, as_ref ? nc_ty_ref(sm->s, t, !mut) : nc_ty_ptr(sm->s, t, !mut));
     }
     case NC_UN_TRY: return unsupported(sm, e, "`try` is", 6);
     case NC_UN_PREINC: case NC_UN_PREDEC: case NC_UN_POSTINC: case NC_UN_POSTDEC: {
@@ -1409,10 +1405,9 @@ static const nc_type *check_assign(nc_sema *sm, nc_expr *e)
     const char *sp = nc_assignop_spelling(op);
     set_type(e, nc_ty_prim(NC_PRIM_VOID));
     const nc_type *lt = check_place(sm, &e->u.binary.lhs, "assign to", op != NC_BIN_NONE ? USE_READ_WRITE : USE_WRITE);
-    if (nc_ty_is_ref(lt)) {
-        /* A reference parameter could be pointed at a shorter-lived place. */
-        nc_diag_error(NC_DIAG(sm), e->span, "E9001",
-                      "assigning a reference is not implemented in this version (Phase 5: the borrow checker)");
+    if (nc_ty_is_ref(lt) && op != NC_BIN_NONE) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to the reference type '%s'", sp,
+                      nc_type_name(lt));
         nc_check_value(sm, &e->u.binary.rhs, NULL);
         return e->type;
     }
