@@ -6,6 +6,18 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `optional`, `result`, `is` and `try` (Phase 6, D-058)
+
+- `optional<T>`, `result<T, E>` (`result<void, E>` too), `none`,
+  `some(v)`, `ok(v)`, `err(e)`; `T` converts to `optional<T>`.
+- `unwrap`, `unwrap_err`, `or`, `is_some`/`is_none`/`is_ok`/`is_err`.
+- `x is some(v)` / `none` / `ok(v)` / `err(e)`, binding in `if` and
+  `while` conditions (also across `&&`).
+- `try x` returns `none` or the error early, running defers and
+  destructors.
+- Niche layout for optional references, slices and function pointers;
+  nullable C callbacks as `optional<@callconv(c) R fn(P...)>`.
+
 ### Added — slices and `str` (Phase 6, D-057)
 
 - `slice<T>`, `slice<const T>` and `str` (`slice<const u8>`); string

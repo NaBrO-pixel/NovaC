@@ -20,6 +20,7 @@ static leaf_kind scalar_kind(const nc_type *t)
 
 static nc_abi_ext scalar_ext(const nc_target *tg, const nc_type *t)
 {
+    if (nc_ty_opt_niche(t)) t = t->elem; /* optional<C fn pointer>: a pointer (D-058) */
     t = nc_ty_repr(t);
     if (tg->c_abi == NC_CABI_AAPCS64 || nc_ty_is_float(t) || nc_ty_is_addr(t) || nc_ty_is_fn(t)) return NC_EXT_NONE;
     if (nc_ty_is_bool(t)) return NC_EXT_ZERO;

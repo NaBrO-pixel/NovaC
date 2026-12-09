@@ -360,15 +360,19 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
         check_var_decl(sm, s);
         return false;
     case NC_S_IF: {
+        nc_scope_push(sm); /* the condition's `is` bindings (D-058) */
         nc_check_condition(sm, &s->u.if_.cond);
         bool t1 = check_sub(sm, s->u.if_.then_s);
+        nc_scope_pop(sm);
         bool t2 = s->u.if_.else_s ? check_sub(sm, s->u.if_.else_s) : false;
         return t1 && t2;
     }
     case NC_S_WHILE: {
+        nc_scope_push(sm);
         nc_check_condition(sm, &s->u.while_.cond);
         bool has_break;
         check_loop_body(sm, s->u.while_.body, &has_break);
+        nc_scope_pop(sm);
         return is_true_const(s->u.while_.cond) && !has_break;
     }
     case NC_S_DO: {

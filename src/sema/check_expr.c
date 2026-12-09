@@ -88,6 +88,17 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
     char buf[64];
     if (nc_ty_is_error(from) || nc_ty_is_error(to) || from == to) return true;
 
+    if (nc_ty_is_optional(to) && !nc_ty_is_optional(from) && from->kind != NC_TY_NULL) {
+        /* T -> optional<T>: some(v) (NOVAC_TYPE_SYSTEM.md §4.1) */
+        if (!nc_coerce(sm, slot, to->elem, what)) return false;
+        nc_expr *conv = nc_arena_alloc(&sm->s->arena, sizeof *conv);
+        conv->kind = NC_E_IMPLICIT;
+        conv->span = (*slot)->span;
+        conv->u.convert.operand = *slot;
+        conv->type = to;
+        *slot = conv;
+        return true;
+    }
     if (from->kind == NC_TY_UNTYPED_INT) {
         if (nc_ty_is_integer(to)) {
             if (nc_cv_fits(e->cval, to)) {
@@ -137,6 +148,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
         }
         nc_diag_error(NC_DIAG(sm), e->span, "E4001", "mismatched types in %s: expected '%s', found `null`", what,
                       nc_type_name(to));
+        if (nc_ty_is_optional(to)) nc_diag_help(NC_DIAG(sm), "an optional without a value is `none`");
         fail(e);
         return false;
     }
@@ -1305,6 +1317,8 @@ bool nc_is_constant_expr(const nc_expr *e)
 
 /* ---- unary ----------------------------------------------------------------------------- */
 
+static const nc_type *check_try(nc_sema *sm, nc_expr *e);
+
 static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expected)
 {
     nc_unop op = e->u.unary.op;
@@ -1330,7 +1344,7 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
         /* For a reference parameter `&x` is a borrow; for a raw pointer an address (D-044). */
         return set_type(e, as_ref ? nc_ty_ref(sm->s, t, !mut) : nc_ty_ptr(sm->s, t, !mut));
     }
-    case NC_UN_TRY: return unsupported(sm, e, "`try` is", 6);
+    case NC_UN_TRY: return check_try(sm, e);
     case NC_UN_PREINC: case NC_UN_PREDEC: case NC_UN_POSTINC: case NC_UN_POSTDEC: {
         bool inc = op == NC_UN_PREINC || op == NC_UN_POSTINC;
         const nc_type *t = check_place(sm, &e->u.unary.operand, inc ? "increment" : "decrement", USE_READ_WRITE);
@@ -1831,6 +1845,202 @@ static void slice_method(nc_sema *sm, nc_expr *e, const nc_type *st)
     set_type(e, sub ? st : nc_ty_ptr(sm->s, st->elem, st->pointee_const));
 }
 
+/* ---- optional and result (D-058) ------------------------------------------------------ */
+
+static bool payload_ok(nc_sema *sm, const nc_type *t, nc_span span)
+{
+    if (nc_ty_needs_drop(t)) {
+        nc_diag_error(NC_DIAG(sm), span, "E9001", "an optional or result of '%s', which has a destructor, is not implemented "
+                      "in this version", nc_type_name(t));
+        return false;
+    }
+    return true;
+}
+
+/* some(v): the optional type comes from the context or from v. */
+static const nc_type *check_some(nc_sema *sm, nc_expr *e, const nc_type *expected)
+{
+    if (expected && nc_ty_is_optional(expected)) {
+        nc_check_value(sm, &e->u.some, expected->elem);
+        if (!nc_coerce(sm, &e->u.some, expected->elem, "the value of `some`")) return fail(e);
+        return set_type(e, expected);
+    }
+    const nc_type *t = nc_check_value(sm, &e->u.some, NULL);
+    if (nc_ty_is_error(t)) return fail(e);
+    nc_default_untyped(sm, &e->u.some);
+    t = e->u.some->type;
+    if (nc_ty_is_void(t)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4005", "the value of an optional cannot have type 'void'");
+        return fail(e);
+    }
+    if (!payload_ok(sm, t, e->span)) return fail(e);
+    return set_type(e, nc_ty_optional(sm->s, t));
+}
+
+/* ok(v), ok(), err(e): the result type comes from the context. */
+static const nc_type *check_result_ctor(nc_sema *sm, nc_expr *e, const nc_type *expected)
+{
+    bool is_ok = nc_sema_sym(sm, e->u.call.callee->u.name)[0] == 'o';
+    nc_expr **args = e->u.call.args;
+    uint32_t nargs = e->u.call.nargs;
+    if (!expected || !nc_ty_is_result(expected)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4097", "the result type of `%s(...)` cannot be inferred here", is_ok ? "ok" : "err");
+        nc_diag_help(NC_DIAG(sm), "use it where a result is expected, as in `return %s(...);` in a function returning one",
+                     is_ok ? "ok" : "err");
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        return fail(e);
+    }
+    const nc_type *pt = is_ok ? expected->elem : expected->err;
+    uint32_t want = nc_ty_is_void(pt) ? 0 : 1;
+    if (nargs != want) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' of '%s' takes %s", is_ok ? "ok" : "err", nc_type_name(expected),
+                      want ? "one value" : "no value: `ok()`");
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        return fail(e);
+    }
+    nc_expr *v = NULL;
+    if (want) {
+        nc_check_value(sm, &args[0], pt);
+        if (!nc_coerce(sm, &args[0], pt, is_ok ? "the value of `ok`" : "the error of `err`")) return fail(e);
+        v = args[0];
+    }
+    e->kind = NC_E_BUILTIN;
+    e->u.builtin.kind = is_ok ? NC_BUILTIN_OK : NC_BUILTIN_ERR;
+    e->u.builtin.operand = v;
+    e->u.builtin.value = NULL;
+    e->u.builtin.value2 = NULL;
+    e->u.builtin.type = NULL;
+    return set_type(e, expected);
+}
+
+/* x.unwrap(), x.or(d), x.is_some(), r.unwrap_err(), r.is_ok() ... */
+static void variant_method(nc_sema *sm, nc_expr *e, const nc_type *t)
+{
+    nc_expr *callee = e->u.call.callee;
+    const char *m = nc_sema_sym(sm, callee->u.member.name);
+    bool res = nc_ty_is_result(t);
+    nc_expr **args = e->u.call.args;
+    uint32_t nargs = e->u.call.nargs;
+    static const struct { const char *name; nc_builtin kind; int which; } tab[] = {
+        {"unwrap", NC_BUILTIN_UNWRAP, 2}, {"or", NC_BUILTIN_OR, 2},          {"is_some", NC_BUILTIN_IS_SOME, 0},
+        {"is_none", NC_BUILTIN_IS_NONE, 0}, {"unwrap_err", NC_BUILTIN_UNWRAP_ERR, 1}, {"is_ok", NC_BUILTIN_IS_OK, 1},
+        {"is_err", NC_BUILTIN_IS_ERR, 1},
+    };
+    int k = -1;
+    for (int i = 0; i < (int)(sizeof tab / sizeof tab[0]); i++)
+        if (strcmp(m, tab[i].name) == 0 && (tab[i].which == 2 || tab[i].which == (int)res)) k = i;
+    if (k < 0) {
+        nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no method '%s'; it has %s", nc_type_name(t), m,
+                      res ? "`unwrap`, `unwrap_err`, `or`, `is_ok` and `is_err`" : "`unwrap`, `or`, `is_some` and `is_none`");
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        fail(e);
+        return;
+    }
+    nc_builtin kind = tab[k].kind;
+    uint32_t want = kind == NC_BUILTIN_OR ? 1 : 0;
+    if (nargs != want) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes %s", m, want ? "one value, the default" : "no arguments");
+        for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
+        fail(e);
+        return;
+    }
+    if (kind == NC_BUILTIN_OR && nc_ty_is_void(t->elem)) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'or' needs a value type; '%s' has none", nc_type_name(t));
+        fail(e);
+        return;
+    }
+    nc_expr *base = callee->u.member.base;
+    if (kind == NC_BUILTIN_OR) {
+        nc_check_value(sm, &args[0], t->elem);
+        if (!nc_coerce(sm, &args[0], t->elem, "the default of `or`")) {
+            fail(e);
+            return;
+        }
+    }
+    e->kind = NC_E_BUILTIN;
+    e->u.builtin.kind = kind;
+    e->u.builtin.operand = base;
+    e->u.builtin.value = want ? args[0] : NULL;
+    e->u.builtin.value2 = NULL;
+    e->u.builtin.type = NULL;
+    const nc_type *rt = kind == NC_BUILTIN_UNWRAP || kind == NC_BUILTIN_OR ? t->elem
+                        : kind == NC_BUILTIN_UNWRAP_ERR                   ? t->err
+                                                                          : nc_ty_prim(NC_PRIM_BOOL);
+    set_type(e, rt);
+}
+
+/* try x: the value of some / ok, or return none / the error (D-026). */
+static const nc_type *check_try(nc_sema *sm, nc_expr *e)
+{
+    const nc_type *t = nc_check_value(sm, &e->u.unary.operand, NULL);
+    if (nc_ty_is_error(t)) return fail(e);
+    if (!nc_ty_is_optional(t) && !nc_ty_is_result(t)) {
+        nc_diag_error(NC_DIAG(sm), e->u.unary.operand->span, "E4068", "`try` needs an optional or a result, found '%s'",
+                      nc_type_name(t));
+        return fail(e);
+    }
+    if (sm->in_defer) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4066", "'try' cannot leave a deferred statement");
+        return fail(e);
+    }
+    const nc_type *rt = sm->cur_fn ? sm->cur_fn->ret : NULL;
+    bool ok = rt && (nc_ty_is_optional(t) ? nc_ty_is_optional(rt) : nc_ty_is_result(rt) && rt->err == t->err);
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4068", "`try` on '%s' returns early, but the function returns '%s'", nc_type_name(t),
+                      rt ? nc_type_name(rt) : "nothing");
+        nc_diag_help(NC_DIAG(sm), nc_ty_is_optional(t) ? "`try` on an optional needs a function returning an optional"
+                                                       : "`try` on a result needs a function returning a result with the same error "
+                                                         "type");
+        return fail(e);
+    }
+    return set_type(e, t->elem);
+}
+
+/* x is some(v) / none / ok(v) / err(e). A binding is allowed only in the
+ * condition of an `if` or `while`, outside `||` and `!`: it is in scope
+ * where the test is known to have succeeded. */
+static const nc_type *check_is(nc_sema *sm, nc_expr *e, bool bind_ok)
+{
+    const nc_type *t = nc_check_value(sm, &e->u.is.operand, NULL);
+    nc_pattern *pat = &e->u.is.pattern;
+    if (nc_ty_is_error(t)) return fail(e);
+    const nc_type *pt = NULL; /* the payload type of the pattern */
+    bool good = false;
+    const char *pname = pat->kind == NC_PAT_SOME ? "some" : pat->kind == NC_PAT_NONE ? "none" : nc_sema_sym(sm, pat->name);
+    if (nc_ty_is_optional(t)) {
+        good = pat->kind == NC_PAT_SOME || pat->kind == NC_PAT_NONE;
+        pt = pat->kind == NC_PAT_SOME ? t->elem : NULL;
+    } else if (nc_ty_is_result(t) && pat->kind == NC_PAT_NAMED) {
+        good = strcmp(pname, "ok") == 0 || strcmp(pname, "err") == 0;
+        pt = strcmp(pname, "ok") == 0 ? t->elem : t->err;
+    }
+    if (!good) {
+        if (!nc_ty_is_optional(t) && !nc_ty_is_result(t)) {
+            nc_diag_error(NC_DIAG(sm), e->u.is.operand->span, "E4098", "`is` needs an optional or a result, found '%s'",
+                          nc_type_name(t));
+            if (nc_ty_is_enum(t)) nc_diag_help(NC_DIAG(sm), "compare enumerators with `==`; enum patterns are planned");
+        } else {
+            nc_diag_error(NC_DIAG(sm), pat->span, "E4098", "'%s' is not a pattern of '%s'; use %s", pname, nc_type_name(t),
+                          nc_ty_is_optional(t) ? "`some(v)` or `none`" : "`ok(v)` or `err(e)`");
+        }
+        return fail(e);
+    }
+    if (pat->binding) {
+        if (!bind_ok) {
+            nc_diag_error(NC_DIAG(sm), pat->span, "E4067", "a pattern can bind a name only in the condition of an `if` or `while`");
+            nc_diag_help(NC_DIAG(sm), "test with `x is %s` here, or use `unwrap()`", pname);
+            return fail(e);
+        }
+        if (!pt || nc_ty_is_void(pt)) {
+            nc_diag_error(NC_DIAG(sm), pat->span, "E4067", "'%s' of '%s' has no value to bind", pname, nc_type_name(t));
+            return fail(e);
+        }
+        if (strcmp(nc_sema_sym(sm, pat->binding), "_") != 0)
+            pat->var = nc_scope_declare(sm, pat->binding, pt, false, pat->span);
+    }
+    return set_type(e, nc_ty_prim(NC_PRIM_BOOL));
+}
+
 static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
 {
     nc_expr *callee = e->u.call.callee;
@@ -1873,6 +2083,11 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
     const nc_type *owner = bt;
     if (!arrow && nc_ty_is_slice(bt)) {
         slice_method(sm, e, bt);
+        *first = UINT32_MAX;
+        return true;
+    }
+    if (!arrow && (nc_ty_is_optional(bt) || nc_ty_is_result(bt))) {
+        variant_method(sm, e, bt);
         *first = UINT32_MAX;
         return true;
     }
@@ -2229,8 +2444,16 @@ static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type
     return set_type(e, ft->elem);
 }
 
-static const nc_type *check_call(nc_sema *sm, nc_expr *e)
+static const nc_type *check_result_ctor(nc_sema *sm, nc_expr *e, const nc_type *expected);
+
+static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expected)
 {
+    if (e->u.call.callee->kind == NC_E_NAME) {
+        nc_sym nm = e->u.call.callee->u.name;
+        const char *s = nc_sema_sym(sm, nm);
+        if ((strcmp(s, "ok") == 0 || strcmp(s, "err") == 0) && !nc_scope_lookup(sm, nm) && !nc_sema_find_module_sym(sm, nm))
+            return check_result_ctor(sm, e, expected);
+    }
     nc_expr *callee = e->u.call.callee;
     nc_fn_info *fn = NULL;
     uint32_t first = 0;
@@ -2464,7 +2687,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_BINARY: return check_binary(sm, e, expected);
     case NC_E_ASSIGN: return check_assign(sm, e);
     case NC_E_COND: return check_cond(sm, e, expected);
-    case NC_E_CALL: return check_call(sm, e);
+    case NC_E_CALL: return check_call(sm, e, expected);
     case NC_E_CONVERT: return check_convert(sm, e);
     case NC_E_IMPLICIT: return e->type;
     case NC_E_ERROR: return fail(e);
@@ -2475,8 +2698,12 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_CSTRING: /* c"...": a NUL-terminated constant array, as `const c_char*` */
         return set_type(e, nc_ty_ptr(sm->s, nc_sema_ffi_type(sm, "c_char"), true));
     case NC_E_NULL: return set_type(e, nc_ty_null());
-    case NC_E_NONE: return unsupported(sm, e, "`none` (optional types) is", 6);
-    case NC_E_SOME: return unsupported(sm, e, "`some` (optional types) is", 6);
+    case NC_E_NONE:
+        if (expected && nc_ty_is_optional(expected)) return set_type(e, expected);
+        nc_diag_error(NC_DIAG(sm), e->span, "E4097", "the type of `none` cannot be inferred here");
+        nc_diag_help(NC_DIAG(sm), "use it where an optional is expected, as in `optional<i32> x = none;`");
+        return fail(e);
+    case NC_E_SOME: return check_some(sm, e, expected);
     case NC_E_SELF: return self_to_name(sm, e) ? check_name(sm, e) : e->type;
     case NC_E_INDEX: return index_access(sm, e, nc_check_value(sm, &e->u.index.base, NULL));
     case NC_E_MEMBER: return check_member(sm, e);
@@ -2488,7 +2715,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_AGGREGATE:
     case NC_E_BUILTIN: return e->type;
     case NC_E_GENERIC: return unsupported(sm, e, "explicit generic arguments are", 6);
-    case NC_E_IS: return unsupported(sm, e, "`is` patterns are", 6);
+    case NC_E_IS: return check_is(sm, e, false);
     }
     return fail(e);
 }
@@ -2523,9 +2750,35 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot)
     nc_default_untyped(sm, slot);
 }
 
+static bool has_is(const nc_expr *e)
+{
+    if (e->kind == NC_E_IS) return true;
+    return e->kind == NC_E_BINARY && e->u.binary.op == NC_BIN_AND && (has_is(e->u.binary.lhs) || has_is(e->u.binary.rhs));
+}
+
+/* The parts of a condition where `is` may bind: the condition itself and
+ * the operands of `&&`, left first, so the right sees the bindings. */
+static void check_binding_cond(nc_sema *sm, nc_expr *e)
+{
+    if (e->kind == NC_E_IS) {
+        check_is(sm, e, true);
+        return;
+    }
+    if (e->kind == NC_E_BINARY && e->u.binary.op == NC_BIN_AND && (has_is(e->u.binary.lhs) || has_is(e->u.binary.rhs))) {
+        check_binding_cond(sm, e->u.binary.lhs);
+        nc_coerce(sm, &e->u.binary.lhs, nc_ty_prim(NC_PRIM_BOOL), "an operand of '&&'");
+        check_binding_cond(sm, e->u.binary.rhs);
+        nc_coerce(sm, &e->u.binary.rhs, nc_ty_prim(NC_PRIM_BOOL), "an operand of '&&'");
+        set_type(e, nc_ty_prim(NC_PRIM_BOOL));
+        return;
+    }
+    nc_check_value(sm, &e, nc_ty_prim(NC_PRIM_BOOL));
+}
+
 void nc_check_condition(nc_sema *sm, nc_expr **slot)
 {
-    const nc_type *t = nc_check_value(sm, slot, nc_ty_prim(NC_PRIM_BOOL));
+    if (has_is(*slot)) check_binding_cond(sm, *slot);
+    const nc_type *t = has_is(*slot) ? (*slot)->type : nc_check_value(sm, slot, nc_ty_prim(NC_PRIM_BOOL));
     if (nc_ty_is_error(t) || nc_ty_is_bool(t)) return;
     nc_diag_error(NC_DIAG(sm), (*slot)->span, "E4020", "condition must have type 'bool', found '%s'", nc_type_name(t));
     if (nc_ty_is_untyped(t) || nc_ty_is_numeric(t))

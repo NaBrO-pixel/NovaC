@@ -170,6 +170,10 @@ static const char *ffi_problem(nc_sema *sm, const nc_type *t, bool top, const nc
     case NC_TY_ENUM:
         return t->en->decl->u.en.underlying ? NULL : "an enum needs an explicit underlying type, such as `: c_int`, to match C";
     case NC_TY_SLICE: return "a slice has no C equivalent; pass `s.as_ptr()` and `s.len`";
+    case NC_TY_OPTIONAL: /* a nullable C callback: the niche makes it a pointer (D-058) */
+        if (t->elem->kind == NC_TY_FN) return ffi_problem(sm, t->elem, top, culprit);
+        return "only an optional C function pointer crosses a C boundary; pass a raw pointer, which may be null";
+    case NC_TY_RESULT: return "a result has no C equivalent; return an error code";
     case NC_TY_ARRAY:
         if (top) return "C passes arrays as pointers; pass a pointer to the first element";
         return ffi_problem(sm, t->elem, false, culprit);
@@ -526,6 +530,38 @@ static const nc_type *slice_type(nc_sema *sm, const nc_type_expr *te, bool is_st
     return nc_ty_slice(sm->s, elem, shared);
 }
 
+/* `optional<T>`, `result<T, E>` (D-058). T of a result may be void. A
+ * payload with a destructor is not supported yet: dropping one needs a
+ * check of which variant is present. */
+static const nc_type *variant_type(nc_sema *sm, const nc_type_expr *te, bool is_result)
+{
+    uint32_t n = te->u.path.nargs;
+    const nc_generic_arg *args = te->u.path.args;
+    uint32_t want = is_result ? 2 : 1;
+    if (n != want) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4096", is_result ? "'result' takes two types: `result<T, E>`"
+                                                                 : "'optional' takes one type: `optional<T>`");
+        return nc_ty_error();
+    }
+    const nc_type *ts[2] = {NULL, NULL};
+    for (uint32_t i = 0; i < n; i++) {
+        if (!args[i].type) {
+            nc_diag_error(NC_DIAG(sm), args[i].span, "E4096", "expected a type argument");
+            return nc_ty_error();
+        }
+        bool c;
+        ts[i] = nc_sema_value_type(sm, args[i].type, &c, is_result && i == 0,
+                                   is_result ? (i ? "the error of a result" : "the value of a result") : "the value of an optional");
+        if (nc_ty_is_error(ts[i])) return ts[i];
+        if (nc_ty_needs_drop(ts[i])) {
+            nc_diag_error(NC_DIAG(sm), args[i].span, "E9001",
+                          "'%s' with a value that has a destructor is not implemented in this version", is_result ? "result" : "optional");
+            return nc_ty_error();
+        }
+    }
+    return is_result ? nc_ty_result(sm->s, ts[0], ts[1]) : nc_ty_optional(sm->s, ts[0]);
+}
+
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     *is_const = te->is_const;
@@ -594,10 +630,8 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         }
         if ((strcmp(first, "slice") == 0 || strcmp(first, "str") == 0) && !nc_sema_find_module_sym(sm, p->parts[0]))
             return slice_type(sm, te, strcmp(first, "str") == 0);
-        if (strcmp(first, "optional") == 0 || strcmp(first, "result") == 0) {
-            nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'%s' is not implemented in this version (Phase 6)", first);
-            return nc_ty_error();
-        }
+        if ((strcmp(first, "optional") == 0 || strcmp(first, "result") == 0) && !nc_sema_find_module_sym(sm, p->parts[0]))
+            return variant_type(sm, te, first[0] == 'r');
         if (strcmp(first, "atomic") == 0) {
             nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'atomic' is not implemented in this version (Phase 8)");
             return nc_ty_error();

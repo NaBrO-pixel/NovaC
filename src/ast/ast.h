@@ -145,6 +145,7 @@ typedef struct nc_pattern {
     nc_sym binding;  /* bound variable, 0 if none; `_` is interned as "_" */
     bool has_parens;
     nc_span span;
+    struct nc_var *var; /* sema: the bound variable, if any */
 } nc_pattern;
 
 /* ---- expressions --------------------------------------------------------------------- */
@@ -187,6 +188,15 @@ typedef enum nc_builtin {
     NC_BUILTIN_BITCAST,       /* bitcast::<T>(x): the same bits as another scalar of the same size, safe */
     NC_BUILTIN_SLICE_SUB,     /* s.sub(a, b): operand s, value a, value2 b (D-057) */
     NC_BUILTIN_SLICE_PTR,     /* s.as_ptr(): the first element's address, const T* or T* */
+    NC_BUILTIN_OK,            /* ok(v) / ok(): operand v or NULL (D-058) */
+    NC_BUILTIN_ERR,           /* err(e) */
+    NC_BUILTIN_UNWRAP,        /* x.unwrap(): the value of some / ok, else a panic */
+    NC_BUILTIN_UNWRAP_ERR,    /* r.unwrap_err() */
+    NC_BUILTIN_OR,            /* x.or(d): operand x, value d */
+    NC_BUILTIN_IS_SOME,       /* x.is_some() / is_none() / is_ok() / is_err() */
+    NC_BUILTIN_IS_NONE,
+    NC_BUILTIN_IS_OK,
+    NC_BUILTIN_IS_ERR,
 } nc_builtin;
 
 typedef enum nc_unop {

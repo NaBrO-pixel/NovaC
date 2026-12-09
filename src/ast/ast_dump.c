@@ -288,14 +288,18 @@ static void expr(dumper *d, const nc_expr *e)
         break;
     case NC_E_BUILTIN: {
         static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr", "volatile_load",
-                                            "volatile_store", "truncate", "bitcast", "slice_sub", "slice_ptr"};
+                                            "volatile_store", "truncate", "bitcast", "slice_sub", "slice_ptr",
+                                            "ok", "err", "unwrap", "unwrap_err", "or", "is_some", "is_none", "is_ok",
+                                            "is_err"};
         fprintf(d->out, "(builtin %s", names[e->u.builtin.kind]);
         if (e->u.builtin.type) {
             fputc(' ', d->out);
             type_expr(d, e->u.builtin.type);
         }
-        fputc(' ', d->out);
-        expr(d, e->u.builtin.operand);
+        if (e->u.builtin.operand) {
+            fputc(' ', d->out);
+            expr(d, e->u.builtin.operand);
+        }
         if (e->u.builtin.value) {
             fputc(' ', d->out);
             expr(d, e->u.builtin.value);

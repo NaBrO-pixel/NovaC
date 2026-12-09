@@ -129,6 +129,20 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
         LLVMTypeRef f[2] = {g->ptr_ty, g->i64_ty};
         return LLVMStructTypeInContext(g->ctx, f, 2, 0);
     }
+    case NC_TY_OPTIONAL: { /* the niche: T; else { T, i1 } (D-058) */
+        if (nc_ty_opt_niche(t)) return llvm_type(g, t->elem);
+        LLVMTypeRef f[2] = {llvm_type(g, t->elem), LLVMInt1TypeInContext(g->ctx)};
+        return LLVMStructTypeInContext(g->ctx, f, 2, 0);
+    }
+    case NC_TY_RESULT: { /* { [n x iA] union of T and E, i1 is_err } */
+        uint64_t a = nc_ty_align(t), off = nc_ty_tag_offset(t);
+        LLVMTypeRef f[2] = {LLVMArrayType2(LLVMIntTypeInContext(g->ctx, (unsigned)(a * 8)), off / a),
+                            LLVMInt1TypeInContext(g->ctx)};
+        LLVMTypeRef ty = LLVMStructTypeInContext(g->ctx, f, 2, 0);
+        if (LLVMABISizeOfType(g->td, ty) != nc_ty_size(t) || LLVMOffsetOfElement(g->td, ty, 1) != off)
+            nc_ice("codegen", "the LLVM layout of a result differs from the computed layout");
+        return ty;
+    }
     case NC_TY_PRIM: break;
     default: nc_ice("codegen", "unexpected type");
     }
@@ -371,6 +385,17 @@ static LLVMValueRef cstring(cg *g, nc_sym str)
 /* The address of a place (NIR projections become GEPs). Sets *misaligned
  * if the place lies inside a @packed struct, where its natural alignment
  * cannot be assumed. */
+/* Field i of a slice, optional or result at addr (nc_ty_builtin_field). */
+static LLVMValueRef builtin_field_addr(cg *g, const nc_type *t, LLVMValueRef addr, uint32_t i)
+{
+    if (nc_ty_opt_niche(t)) return addr;                         /* the value is the whole */
+    if (nc_ty_is_result(t)) {
+        if (i < 2) return addr;                                  /* ok and err share offset 0 */
+        return LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, 1, "");
+    }
+    return LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, i, "");
+}
+
 static LLVMValueRef place_addr(cg *g, const nc_place *p, bool *misaligned)
 {
     *misaligned = false;
@@ -386,7 +411,8 @@ static LLVMValueRef place_addr(cg *g, const nc_place *p, bool *misaligned)
             *misaligned = false;
         } else if (pr->kind == NC_PROJ_FIELD) {
             if (nc_ty_is_struct(t) && t->agg->packed) *misaligned = true;
-            if (nc_ty_is_struct(t) || nc_ty_is_slice(t)) addr = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, pr->field, "");
+            if (nc_ty_is_struct(t)) addr = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, pr->field, "");
+            else if (nc_ty_builtin_nfields(t)) addr = builtin_field_addr(g, t, addr, pr->field);
             /* a union's fields all start at its address */
         } else {
             LLVMValueRef idx[2] = {LLVMConstInt(g->i64_ty, 0, 0),
@@ -490,8 +516,8 @@ static void store_aggregate(cg *g, const nc_rvalue *rv, LLVMValueRef addr, bool 
         } else if (nc_ty_is_struct(t)) {
             ma = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, i, "");
             mm = mm || t->agg->packed;
-        } else if (nc_ty_is_slice(t)) {
-            ma = LLVMBuildStructGEP2(g->b, llvm_type(g, t), addr, i, "");
+        } else if (nc_ty_builtin_nfields(t)) {
+            ma = builtin_field_addr(g, t, addr, i);
         }
         store_operand(g, m, ma, mm, m->type);
     }

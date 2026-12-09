@@ -3,17 +3,17 @@
 #include <string.h>
 
 static const nc_type prims[NC_PRIM_COUNT] = {
-#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL}
+#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
     P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"), P(NC_PRIM_U32, "u32"),
     P(NC_PRIM_U64, "u64"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
-static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL};
-static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL};
-static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL};
-static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL};
+static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL};
+static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL};
+static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL};
+static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL};
 
 const nc_type *nc_ty_prim(nc_prim p) { return &prims[p]; }
 const nc_type *nc_ty_untyped_int(void) { return &untyped_int; }
@@ -157,6 +157,78 @@ const nc_type *nc_ty_slice_field(const nc_type *t, uint32_t i)
 {
     return i == 0 ? t->slice_ptr : i == 1 ? nc_ty_prim(NC_PRIM_USIZE) : NULL;
 }
+
+const nc_type *nc_ty_optional(nc_session *s, const nc_type *elem)
+{
+    for (const nc_type *t = s->types; t; t = t->next)
+        if (t->kind == NC_TY_OPTIONAL && t->elem == elem) return t;
+    nc_type *t = new_type(s, NC_TY_OPTIONAL);
+    t->elem = elem;
+    t->name = format_name(s, "optional<%s>", nc_type_name(elem), 0);
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
+const nc_type *nc_ty_result(nc_session *s, const nc_type *ok, const nc_type *err)
+{
+    for (const nc_type *t = s->types; t; t = t->next)
+        if (t->kind == NC_TY_RESULT && t->elem == ok && t->err == err) return t;
+    nc_type *t = new_type(s, NC_TY_RESULT);
+    t->elem = ok;
+    t->err = err;
+    char buf[512];
+    snprintf(buf, sizeof buf, "result<%s, %s>", nc_type_name(ok), nc_type_name(err));
+    t->name = nc_arena_strndup(&s->arena, buf, strlen(buf));
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
+bool nc_ty_is_optional(const nc_type *t) { return t && t->kind == NC_TY_OPTIONAL; }
+bool nc_ty_is_result(const nc_type *t) { return t && t->kind == NC_TY_RESULT; }
+
+bool nc_ty_opt_niche(const nc_type *t)
+{
+    return nc_ty_is_optional(t) && (t->elem->kind == NC_TY_REF || t->elem->kind == NC_TY_SLICE || t->elem->kind == NC_TY_FN);
+}
+
+uint32_t nc_ty_builtin_nfields(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_SLICE: return 2;
+    case NC_TY_OPTIONAL: return nc_ty_opt_niche(t) ? 1 : 2;
+    case NC_TY_RESULT: return 3;
+    default: return 0;
+    }
+}
+
+const nc_type *nc_ty_builtin_field(const nc_type *t, uint32_t i)
+{
+    if (i >= nc_ty_builtin_nfields(t)) return NULL;
+    switch (t->kind) {
+    case NC_TY_SLICE: return nc_ty_slice_field(t, i);
+    case NC_TY_OPTIONAL: return i == 0 ? t->elem : nc_ty_prim(NC_PRIM_BOOL);
+    case NC_TY_RESULT: return i == 0 ? t->elem : i == 1 ? t->err : nc_ty_prim(NC_PRIM_BOOL);
+    default: return NULL;
+    }
+}
+
+static uint64_t round_up(uint64_t n, uint64_t a) { return a ? (n + a - 1) / a * a : n; }
+
+/* C layout of `struct { union { T ok; E err; } u; bool is_err; }`. */
+static uint64_t result_align(const nc_type *t)
+{
+    uint64_t a = nc_ty_align(t->elem), b = nc_ty_align(t->err);
+    return a > b ? a : b;
+}
+
+uint64_t nc_ty_tag_offset(const nc_type *t)
+{
+    if (nc_ty_is_optional(t)) return nc_ty_size(t->elem);
+    uint64_t a = nc_ty_size(t->elem), b = nc_ty_size(t->err);
+    return round_up(a > b ? a : b, result_align(t));
+}
 bool nc_ty_is_struct(const nc_type *t) { return t && t->kind == NC_TY_STRUCT; }
 bool nc_ty_is_union(const nc_type *t) { return t && t->kind == NC_TY_UNION; }
 bool nc_ty_is_enum(const nc_type *t) { return t && t->kind == NC_TY_ENUM; }
@@ -204,6 +276,10 @@ uint64_t nc_ty_size(const nc_type *t)
     case NC_TY_REF:
     case NC_TY_FN: return 8; /* every version-1 target is 64-bit (D-023) */
     case NC_TY_SLICE: return 16;
+    case NC_TY_OPTIONAL:
+        if (nc_ty_opt_niche(t)) return nc_ty_size(t->elem);
+        return round_up(nc_ty_tag_offset(t) + 1, nc_ty_align(t->elem));
+    case NC_TY_RESULT: return round_up(nc_ty_tag_offset(t) + 1, result_align(t));
     case NC_TY_ARRAY: return t->len * nc_ty_size(t->elem);
     case NC_TY_STRUCT: case NC_TY_UNION: return t->agg->size;
     case NC_TY_ENUM: return nc_ty_size(nc_ty_repr(t));
@@ -216,6 +292,8 @@ uint64_t nc_ty_align(const nc_type *t)
     switch (t->kind) {
     case NC_TY_ARRAY: return nc_ty_align(t->elem);
     case NC_TY_SLICE: return 8;
+    case NC_TY_OPTIONAL: return nc_ty_align(t->elem);
+    case NC_TY_RESULT: return result_align(t);
     case NC_TY_STRUCT: case NC_TY_UNION: return t->agg->align;
     case NC_TY_ENUM: return nc_ty_align(nc_ty_repr(t));
     default: {
@@ -248,7 +326,9 @@ bool nc_ty_is_copy(const nc_type *t)
     switch (t->kind) {
     case NC_TY_REF:
     case NC_TY_SLICE: return t->pointee_const; /* a shared reference or slice is Copy */
-    case NC_TY_ARRAY: return nc_ty_is_copy(t->elem);
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return nc_ty_is_copy(t->elem);
+    case NC_TY_RESULT: return nc_ty_is_copy(t->elem) && nc_ty_is_copy(t->err);
     case NC_TY_STRUCT:
     case NC_TY_UNION:
         if (t->agg->destructor || t->agg->nocopy) return false;
@@ -264,7 +344,9 @@ bool nc_ty_has_ref(const nc_type *t)
     switch (t->kind) {
     case NC_TY_REF:
     case NC_TY_SLICE: return true;
-    case NC_TY_ARRAY: return nc_ty_has_ref(t->elem);
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return nc_ty_has_ref(t->elem);
+    case NC_TY_RESULT: return nc_ty_has_ref(t->elem) || nc_ty_has_ref(t->err);
     case NC_TY_STRUCT:
     case NC_TY_UNION: return t->agg->has_refs;
     default: return false;

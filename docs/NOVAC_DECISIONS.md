@@ -1262,6 +1262,38 @@ for iterators; `==` on `str` waits for the library.
 
 ---
 
+## D-058 — `optional` and `result` are built-in variant types; `is` binds only in conditions
+
+**Status:** Accepted (Phase 6). Completes D-046 for nullable function pointers.
+
+**Context.** NOVAC_TYPE_SYSTEM.md §4.1–4.2 fixes the layouts of
+`optional<T>` and `result<T, E>` and D-026 the meaning of `try`, but
+generics and general sum types (Q-06) do not exist, and drop elaboration
+tracks whole variables.
+
+**Options.** (1) Wait for generics and write them in `core`. (2) Built-in
+type kinds, with `unwrap`, `or`, `is_*` known to the compiler, like
+slices (D-057). For `is` bindings: (a) anywhere, with the binding
+possibly uninitialised; (b) only in `if`/`while` conditions, outside
+`||` and `!`.
+
+**Decision.** (2) and (b). In NIR an optional is `{value, present}`, or
+just the value for a reference, slice or function pointer (the niche,
+null meaning `none`); a result is `{ok, err, is_err}` with `ok` and
+`err` at the same offset. `none` is all-zero in both layouts. A binding
+is assigned in the branch where the test holds and `uninit` in the
+other, so definite initialisation accepts it exactly where it is in
+scope. `try` lowers to a branch that returns, with the drops of a
+`return` plus the temporaries of its statement. Payloads with
+destructors are rejected (E9001) until drop elaboration can drop the
+variant that is present.
+
+**Consequences.** Error handling works without generics, and C APIs with
+nullable callbacks have a sound type. Converting one error type to
+another in `try`, enum patterns and `match` remain planned.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

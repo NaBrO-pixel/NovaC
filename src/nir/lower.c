@@ -42,6 +42,7 @@ typedef struct lowerer {
     NC_VEC(loop_targets) loops;  /* loops and switches; a switch's `cont` is the enclosing loop's */
     nc_block_id fallthrough;     /* the next case's block, inside a switch */
     bool wrap;                   /* @overflow(wrap): `+ - *`, `++ --` and `-x` wrap (D-016) */
+    uint32_t stmt_tmark;         /* the first temporary of the statement being lowered (for `try`) */
 } lowerer;
 
 /* ---- construction helpers ---------------------------------------------------------- */
@@ -674,13 +675,187 @@ static nc_place place_of(lowerer *lx, nc_expr *e)
     return place_local(lx, t);
 }
 
+/* Field i of a slice, optional or result place (nc_ty_builtin_field). */
 static nc_place slice_field(lowerer *lx, nc_place sp, uint32_t i)
 {
     nc_proj pr = {0};
     pr.kind = NC_PROJ_FIELD;
     pr.field = i;
-    pr.type = nc_ty_slice_field(sp.type, i);
+    pr.type = nc_ty_builtin_field(sp.type, i);
     return project(lx, sp, pr);
+}
+
+/* ---- optional and result (D-058) ---- */
+
+/* some(v) / ok(v) (which 0) or err(v) (which 1); v NULL for `ok()`. */
+static nc_operand make_variant(lowerer *lx, const nc_type *t, int which, const nc_operand *v, nc_span span)
+{
+    nc_rvalue rv = {0};
+    rv.kind = NC_RV_AGGREGATE;
+    rv.nelems = nc_ty_builtin_nfields(t);
+    rv.elems = nc_arena_alloc(&lx->s->arena, rv.nelems * sizeof *rv.elems);
+    if (nc_ty_is_optional(t)) {
+        rv.elems[0] = *v;
+        if (rv.nelems == 2) rv.elems[1] = op_bool(true, span);
+    } else {
+        rv.elems[0] = which == 0 && v ? *v : op_zero(t->elem, span);
+        rv.elems[1] = which == 1 ? *v : op_zero(t->err, span);
+        rv.elems[2] = op_bool(which == 1, span);
+    }
+    return emit_rv(lx, t, rv, span);
+}
+
+/* The place of an optional or result operand: moved into a temporary
+ * when its type moves, so that taking the value out moves it whole. */
+static nc_place variant_place(lowerer *lx, nc_expr *e)
+{
+    nc_place p = place_of(lx, e);
+    if (!nc_ty_moves(p.type) || (p.base == NC_PLACE_LOCAL && !p.nprojs && !lx->fn->locals[p.id].is_user)) return p;
+    nc_local_id t = new_local(lx, p.type, 0, e->span, false);
+    copy_to(lx, place_local(lx, t), op_place(p, e->span), e->span);
+    return place_local(lx, t);
+}
+
+/* Whether an optional is some, or a result is ok. */
+static nc_operand variant_test(lowerer *lx, nc_place p, nc_span span)
+{
+    const nc_type *b = nc_ty_prim(NC_PRIM_BOOL);
+    if (nc_ty_is_result(p.type)) return emit_unary(lx, NC_NU_NOT, op_place(slice_field(lx, p, 2), span), b, span);
+    if (!nc_ty_opt_niche(p.type)) return op_place(slice_field(lx, p, 1), span);
+    nc_place v = slice_field(lx, p, 0);
+    if (nc_ty_is_slice(v.type)) v = slice_field(lx, v, 0);
+    const nc_type *usize = nc_ty_prim(NC_PRIM_USIZE);
+    nc_operand a = emit_cast(lx, NC_CAST_PTR_TO_INT, op_place(v, span), usize, span);
+    return emit_binary(lx, NC_NB_NE, a, op_int(0, usize, span), b, span);
+}
+
+/* The value of some / ok (which 0) or the error (which 1); void: nothing. */
+static nc_operand variant_payload(lowerer *lx, nc_place p, int which, nc_span span)
+{
+    const nc_type *t = which ? p.type->err : p.type->elem;
+    if (nc_ty_is_void(t)) return op_bool(false, span); /* never used as a value */
+    return op_place(slice_field(lx, p, (uint32_t)which), span);
+}
+
+static nc_operand lower_variant_builtin(lowerer *lx, nc_expr *e)
+{
+    nc_builtin k = e->u.builtin.kind;
+    if (k == NC_BUILTIN_OK || k == NC_BUILTIN_ERR) {
+        nc_operand v;
+        if (e->u.builtin.operand) v = lower_expr(lx, e->u.builtin.operand);
+        return make_variant(lx, e->type, k == NC_BUILTIN_ERR, e->u.builtin.operand ? &v : NULL, e->span);
+    }
+    nc_place p = variant_place(lx, e->u.builtin.operand);
+    nc_operand ok = variant_test(lx, p, e->span);
+    const nc_type *b = nc_ty_prim(NC_PRIM_BOOL);
+    bool opt = nc_ty_is_optional(p.type);
+    switch (k) {
+    case NC_BUILTIN_IS_SOME:
+    case NC_BUILTIN_IS_OK: return ok;
+    case NC_BUILTIN_IS_NONE:
+    case NC_BUILTIN_IS_ERR: return emit_unary(lx, NC_NU_NOT, ok, b, e->span);
+    case NC_BUILTIN_UNWRAP:
+        emit_assert(lx, ok, true, opt ? "unwrapped `none`" : "unwrapped an `err`", e->span);
+        return variant_payload(lx, p, 0, e->span);
+    case NC_BUILTIN_UNWRAP_ERR:
+        emit_assert(lx, ok, false, "unwrap_err() on an `ok`", e->span);
+        return variant_payload(lx, p, 1, e->span);
+    case NC_BUILTIN_OR: {
+        nc_operand d = lower_expr(lx, e->u.builtin.value);
+        nc_local_id res = new_local(lx, e->type, 0, e->span, false);
+        nc_block_id yes = new_block(lx), no = new_block(lx), join = new_block(lx);
+        nc_terminator t = {0};
+        t.kind = NC_TERM_BRANCH;
+        t.cond = ok;
+        t.target = yes;
+        t.other = no;
+        t.span = e->span;
+        terminate(lx, t);
+        switch_to(lx, yes);
+        copy_to(lx, place_local(lx, res), variant_payload(lx, p, 0, e->span), e->span);
+        goto_block(lx, join, e->span);
+        switch_to(lx, no);
+        copy_to(lx, place_local(lx, res), d, e->span);
+        goto_block(lx, join, e->span);
+        switch_to(lx, join);
+        return op_local(lx, res, e->span);
+    }
+    default: nc_ice("nir lowering", "invalid optional or result builtin");
+    }
+}
+
+static void bind_var(lowerer *lx, const nc_var *v);
+static nc_local_id local_of(lowerer *lx, const nc_var *v);
+
+/* x is pattern: the test; a binding is assigned the value where the test
+ * holds and left unchanged (`uninit`) where it does not, so that it counts
+ * as initialised wherever the test is known to hold. */
+static nc_operand lower_is(lowerer *lx, nc_expr *e)
+{
+    nc_pattern *pat = &e->u.is.pattern;
+    nc_place p = variant_place(lx, e->u.is.operand);
+    nc_operand ok = variant_test(lx, p, e->span);
+    bool negate = pat->kind == NC_PAT_NONE ||
+                  (pat->kind == NC_PAT_NAMED && strcmp(nc_sym_str(&lx->s->strtab, pat->name), "err") == 0);
+    nc_operand tst = negate ? emit_unary(lx, NC_NU_NOT, ok, nc_ty_prim(NC_PRIM_BOOL), e->span) : ok;
+    if (!pat->var) return tst;
+    bind_var(lx, pat->var);
+    nc_place v = place_local(lx, local_of(lx, pat->var));
+    nc_block_id yes = new_block(lx), no = new_block(lx), join = new_block(lx);
+    nc_terminator t = {0};
+    t.kind = NC_TERM_BRANCH;
+    t.cond = tst;
+    t.target = yes;
+    t.other = no;
+    t.span = e->span;
+    terminate(lx, t);
+    switch_to(lx, yes);
+    copy_to(lx, v, variant_payload(lx, p, negate, e->span), e->span);
+    goto_block(lx, join, e->span);
+    switch_to(lx, no);
+    nc_operand undef = {0};
+    undef.kind = NC_OP_UNDEF;
+    undef.type = v.type;
+    undef.span = e->span;
+    copy_to(lx, v, undef, e->span);
+    goto_block(lx, join, e->span);
+    switch_to(lx, join);
+    return tst;
+}
+
+/* try x: on none / err, drop what is live and return none / the error. */
+static nc_operand lower_try(lowerer *lx, nc_expr *e)
+{
+    nc_place p = variant_place(lx, e->u.unary.operand);
+    nc_operand ok = variant_test(lx, p, e->span);
+    nc_block_id yes = new_block(lx), no = new_block(lx);
+    nc_terminator t = {0};
+    t.kind = NC_TERM_BRANCH;
+    t.cond = ok;
+    t.target = yes;
+    t.other = no;
+    t.span = e->span;
+    terminate(lx, t);
+    switch_to(lx, no);
+    const nc_type *rt = lx->fn->info->ret;
+    nc_operand rv;
+    if (nc_ty_is_optional(rt)) {
+        rv = op_zero(rt, e->span);
+    } else {
+        nc_operand err = variant_payload(lx, p, 1, e->span);
+        rv = make_variant(lx, rt, 1, &err, e->span);
+    }
+    uint32_t end = lx->fn->nlocals;
+    drop_temps_below(lx, lx->stmt_tmark, end, e->span);
+    drop_vars(lx, 0, e->span);
+    nc_terminator r = {0};
+    r.kind = NC_TERM_RETURN;
+    r.span = e->span;
+    r.value = rv;
+    r.has_value = true;
+    terminate(lx, r);
+    switch_to(lx, yes);
+    return variant_payload(lx, p, 0, e->span);
 }
 
 /* A usize value in a fresh local, so later code sees the value checked. */
@@ -1019,7 +1194,13 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_MEMBER:
     case NC_E_ARROW:
     case NC_E_INDEX: return op_place(lower_place(lx, e), e->span);
-    case NC_E_NULL: return op_zero(e->type, e->span);
+    case NC_E_NULL:
+    case NC_E_NONE: return op_zero(e->type, e->span); /* none is all-zero in both layouts */
+    case NC_E_SOME: {
+        nc_operand v = lower_expr(lx, e->u.some);
+        return make_variant(lx, e->type, 0, &v, e->span);
+    }
+    case NC_E_IS: return lower_is(lx, e);
     case NC_E_NAME:
         if (e->binding_kind == NC_BIND_FN) { /* a function as a value */
             nc_operand o = {0};
@@ -1051,6 +1232,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
             return lower_volatile(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_SUB) return lower_slice_sub(lx, e);
+        if (e->u.builtin.kind >= NC_BUILTIN_OK && e->u.builtin.kind <= NC_BUILTIN_IS_ERR) return lower_variant_builtin(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_PTR)
             return op_place(slice_field(lx, place_of(lx, e->u.builtin.operand), 0), e->span);
         nc_operand x = lower_expr(lx, e->u.builtin.operand);
@@ -1066,6 +1248,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_AGGREGATE: return lower_aggregate(lx, e);
     case NC_E_UNARY:
         if (e->u.unary.op == NC_UN_DEREF) return op_place(lower_place(lx, e), e->span);
+        if (e->u.unary.op == NC_UN_TRY) return lower_try(lx, e);
         if (e->u.unary.op == NC_UN_ADDR || e->u.unary.op == NC_UN_ADDR_MUT) {
             nc_rvalue rv = {0};
             rv.kind = NC_RV_ADDR;
@@ -1092,6 +1275,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_CONVERT: return lower_convert(lx, lower_expr(lx, e->u.convert.operand), e->type, e->span);
     case NC_E_IMPLICIT: {
         nc_operand x = lower_expr(lx, e->u.convert.operand);
+        if (nc_ty_is_optional(e->type) && !nc_ty_is_optional(x.type)) return make_variant(lx, e->type, 0, &x, e->span);
         if (nc_ty_is_slice(e->type) && nc_ty_is_ref(x.type)) /* T[N]& -> slice<T>: the reference itself, carrying its loan */
             return make_slice(lx, e->type, x, op_int((int64_t)x.type->elem->len, nc_ty_prim(NC_PRIM_USIZE), e->span), e->span);
         nc_cast_kind k = nc_ty_is_float(e->type) ? NC_CAST_FLOAT_RESIZE
@@ -1286,7 +1470,17 @@ static void lower_switch(lowerer *lx, nc_stmt *s)
     switch_to(lx, exit);
 }
 
+static void lower_stmt_inner(lowerer *lx, nc_stmt *s);
+
 static void lower_stmt(lowerer *lx, nc_stmt *s)
+{
+    uint32_t saved = lx->stmt_tmark;
+    lx->stmt_tmark = lx->fn->nlocals;
+    lower_stmt_inner(lx, s);
+    lx->stmt_tmark = saved;
+}
+
+static void lower_stmt_inner(lowerer *lx, nc_stmt *s)
 {
     switch (s->kind) {
     case NC_S_BLOCK: {

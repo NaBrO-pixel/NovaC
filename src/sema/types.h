@@ -19,6 +19,8 @@ typedef enum nc_type_kind {
     NC_TY_PTR,
     NC_TY_REF,           /* `T&`, `const T&` (elem, pointee_const), interned like pointers */
     NC_TY_SLICE,         /* `slice<T>`, `slice<const T>` (elem, pointee_const): a pointer and a usize length */
+    NC_TY_OPTIONAL,      /* `optional<T>` (elem): `none` or `some(v)` (D-058) */
+    NC_TY_RESULT,        /* `result<T, E>` (elem = T, err = E): `ok(v)` or `err(e)` (D-058) */
     NC_TY_FN,            /* `R fn(P...)`: elem = R, params, c_conv; a non-null code address (D-049) */
     NC_TY_ARRAY,
     NC_TY_STRUCT,
@@ -47,6 +49,7 @@ struct nc_type {
     uint32_t nparams;             /* FN */
     bool c_conv;                  /* FN: `@callconv(c)` */
     const nc_type *slice_ptr;     /* SLICE: the type of field 0, `T*` or `const T*` */
+    const nc_type *err;           /* RESULT: E */
 };
 
 typedef struct nc_field {
@@ -114,6 +117,22 @@ const nc_type *nc_ty_slice(nc_session *s, const nc_type *elem, bool shared);
 bool nc_ty_is_slice(const nc_type *t);
 /* A slice's fields in NIR places: 0 the pointer (`slice_ptr`), 1 the length (usize). */
 const nc_type *nc_ty_slice_field(const nc_type *t, uint32_t i);
+
+/* optional<T> and result<T, E> (D-058). In NIR places an optional has
+ * field 0, the value, and unless it uses the niche, field 1, `present`; a
+ * result has field 0 the ok value, 1 the error (both at offset 0) and 2
+ * `is_err`. The niche: an optional reference, slice or function pointer
+ * is the value alone, and `none` is null. */
+const nc_type *nc_ty_optional(nc_session *s, const nc_type *elem);
+const nc_type *nc_ty_result(nc_session *s, const nc_type *ok, const nc_type *err);
+bool nc_ty_is_optional(const nc_type *t);
+bool nc_ty_is_result(const nc_type *t);
+bool nc_ty_opt_niche(const nc_type *t);
+uint32_t nc_ty_builtin_nfields(const nc_type *t);
+/* Field i of a slice, optional or result in NIR places, or NULL. */
+const nc_type *nc_ty_builtin_field(const nc_type *t, uint32_t i);
+/* Byte offset of a result's `is_err`, or an optional's `present`. */
+uint64_t nc_ty_tag_offset(const nc_type *t);
 /* A new nominal type for a struct, union or enum declaration. */
 nc_type *nc_ty_new_aggregate(nc_session *s, nc_aggregate *agg);
 nc_type *nc_ty_new_enum(nc_session *s, nc_enum_type *en);

@@ -305,6 +305,31 @@ nullable, so `optional<T*>` uses the general layout.
 Either `ok(v)` or `err(e)`. Layout: `struct { union { T ok; E err; } u;
 bool is_err; }` with C layout. `try` (D-026) propagates `err`.
 
+### 4.2.1 Implemented (Phase 6, D-058)
+
+- `optional<T>` and `result<T, E>`; `T` of a result may be `void`
+  (`ok()`). A value or error type with a destructor is not supported yet
+  (E9001).
+- `none`, `ok(v)` and `err(e)` take their type from the context (E4097);
+  `some(v)` from the context or from `v`. `T` converts to `optional<T>`;
+  `null` does not.
+- Methods: `unwrap()` (panics "unwrapped `none`" / "unwrapped an `err`"),
+  `or(d)` (`d` is always evaluated), `is_some()`, `is_none()`;
+  `unwrap_err()`, `is_ok()`, `is_err()` for results. Other names: E4084.
+- `x is some(v)`, `x is none`, `x is ok(v)`, `x is err(e)` (E4098). A
+  binding is allowed in the condition of an `if` or `while`, also as an
+  operand of `&&` (later operands see it), and is in scope in the then
+  branch or loop body (E4067). Testing or unwrapping a value whose type
+  moves moves it.
+- `try x` in a function returning an optional (for an optional `x`) or a
+  result with the same error type (for a result): on failure it returns
+  `none` or the error, running deferred statements and destructors, and
+  dropping the statement's temporaries (E4068). Error conversion is
+  planned.
+- The niche layout applies to references, slices and function pointers;
+  `optional<@callconv(c) R fn(P...)>` crosses a C boundary as a pointer
+  that may be NULL. Other optionals and results cannot (E7030).
+
 ### 4.3 `atomic<T>`
 
 `T` must be an integer type, `bool`, or a raw pointer type whose size is
@@ -491,7 +516,11 @@ type where a type is expected is E3006.
 | E4050 | invalid memory ordering for the operation |
 | E4062 | `break` or `continue` outside a loop |
 | E4064 | `auto` variable without an initialiser |
-| E4066 | deferred statement that declares a variable, or `return`, `break` or `continue` leaving one |
+| E4066 | deferred statement that declares a variable, or `return`, `break`, `continue` or `try` leaving one |
+| E4067 | pattern binding outside the condition of an `if` or `while` (or under `\|\|` or `!`), or binding a value that does not exist |
+| E4068 | `try` on a value that is not an optional or result, or in a function whose result cannot carry its failure |
+| E4097 | `none`, `ok(...)` or `err(...)` where no optional or result type is expected |
+| E4098 | `is` on a value that is not an optional or result, or a pattern of the other kind |
 | E4065 | immutable variable without an initialiser |
 | E4071 | `switch` over an enum without `default` does not handle every enumerator |
 | E4073 | `switch` operand that is not an integer, enum or `bool` |

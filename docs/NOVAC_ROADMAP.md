@@ -230,7 +230,7 @@ interfaces (D-033); `optional`, `result`, `try`, `is` patterns; slices and
 compile-time-checked formatting.
 
 **Progress.** Done: `defer` (D-034), `@cfg` (D-056), slices and `str`
-(D-057). Remaining: the rest of the list above.
+(D-057), `optional`, `result`, `is` and `try` (D-058). Remaining: the rest of the list above.
 
 ## Phase 7 — Systems programming
 
