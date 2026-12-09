@@ -1532,7 +1532,7 @@ unsafe void stage_bringup(u32 magic, c_void* mbi) {
         const u64 USTACK_VA = 0x0000700000010000;
         u64 code_frame, stack_frame, code_len;
         c_int rc_code, rc_stack;
-        code_len = u64((user_test_code_end - user_test_code));
+        code_len = u64(addr(&user_test_code_end)) - u64(addr(&user_test_code));
         check(c"the ring-3 program fits in a page",
               code_len > 0 && code_len < PAGE64_SIZE);
         gdt64_set_kernel_stack(u64(addr(&ring3_int_stack[0])) + u64(sizeof(ring3_int_stack)));
@@ -1629,7 +1629,7 @@ unsafe void stage_bringup(u32 magic, c_void* mbi) {
         u64 code_frame, stack_frame, code_len, got = 0;
         u64 calls_before = syscall64_count();
         vmspace64_kernel_space(&mut kspace);
-        code_len = u64((user_test_code_end - user_test_code));
+        code_len = u64(addr(&user_test_code_end)) - u64(addr(&user_test_code));
         check(c"a space for the program", vmspace64_create(&mut proc) != 0);
         code_frame  = pmm64_alloc_frame();
         stack_frame = pmm64_alloc_frame();
@@ -1668,8 +1668,8 @@ unsafe void stage_bringup(u32 magic, c_void* mbi) {
         u64[2] counters = {};
         c_int i, ok = 1;
         vmspace64_kernel_space(&mut kspace);
-        code_len = u64((task_count_code_end - task_count_code));
-        exit_off = u64((task_count_exit - task_count_code));
+        code_len = u64(addr(&task_count_code_end)) - u64(addr(&task_count_code));
+        exit_off = u64(addr(&task_count_exit)) - u64(addr(&task_count_code));
         check(c"the counting program fits in a page", code_len < PAGE64_SIZE);
         sched64_init();
         for (i = 0; i < 2; i++) {
@@ -3986,7 +3986,6 @@ extern "C" void kernel_main(u32 magic, c_void* mbi) {
     }
 }
 extern "C" {
-    @noreturn void sched64_tick(registers64_t* frame);
     c_char* kstrlcpy(c_char* dst, const c_char* src, usize size);
     c_int elf64_interp(const c_void* image, u64 size, c_char* buf, u64 n);
     c_int elf64_load(const c_void* image, u64 size, vmspace64_t* space, elf64_info_t* out);
@@ -4169,6 +4168,7 @@ extern "C" {
     void sched64_init();
     void sched64_set_current(c_int index);
     void sched64_stop_after(u64 switches, u64 exit_rip);
+    void sched64_tick(registers64_t* frame);
     void serial64_init();
     void serial64_putc(c_char c);
     void serial64_putdec(u64 v);
