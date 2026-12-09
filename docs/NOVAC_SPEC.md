@@ -244,7 +244,7 @@ they apply to. Unknown attributes are E3040.
 | `@thread_local` | static | safe | per-thread storage (hosted) | 8 |
 | `@overflow(wrap\|trap)` | module, function | controlled | overflow policy (D-016) | 5 |
 | `@panic_handler` | function | controlled | defines `__nova_panic` (NOVAC_ABI.md §9.1) | 7 |
-| `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050) | 5 |
+| `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050, D-052) | 5 |
 | `@asm_syntax(att\|intel)` | function, module | kernel | x86 assembly dialect | 7 |
 | `@unsafe_impl(Send\|Sync)` | struct | controlled | assert thread safety | 8 |
 
@@ -274,6 +274,15 @@ means 1. A value that does not fit `T` is E3043. `-D` names that no
 compiled module declares are ignored, so one set of flags can be passed
 to every object of a build. Code that C guards with `#if NAME` becomes an
 ordinary `if (NAME != 0)`, folded away when the condition is constant.
+
+A `constexpr const c_char* NAME = c"...";` (D-052) is a C string
+constant: its value must be a `c"..."` literal or another such constexpr,
+and each use of `NAME` is that literal. With `@config`, `-DNAME="text"` -
+the quotes are part of the value, as a C build passes `-DNAME=\"text\"` -
+replaces it; C's simple, octal and `\x` escapes are decoded, and a value
+that is not a quoted string, or contains a NUL, is E3043. C's
+`#ifdef NAME` on a string macro becomes an empty default, `c""`, tested
+with `NAME[0] != 0`.
 
 ## 11. Errors and panics
 
@@ -439,7 +448,7 @@ here:
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
-| E3043 | `@config` on a constexpr that is not an integer or `bool`, or a `-D` value that is not valid for its type |
+| E3043 | `@config` on a constexpr that is not an integer, `bool` or `const c_char*`, or a `-D` value that is not valid for its type |
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |

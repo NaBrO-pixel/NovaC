@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — C string constexprs (D-052)
+
+- `constexpr const c_char* NAME = c"...";`, and with `@config` its value
+  set by `-DNAME=\"text\"` as a C build passes a string macro (C escapes
+  decoded; E3043 for a value that is not a quoted string or holds a NUL).
+
 ### Added — statics imported from C (D-051)
 
 - `extern "C" { static T name; static const T name; }` declares data C

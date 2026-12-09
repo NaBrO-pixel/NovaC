@@ -64,6 +64,8 @@ typedef struct nc_const_info {
     nc_decl *decl;
     const nc_type *type;
     nc_cval value;
+    bool is_cstr; /* `constexpr const c_char* N = c"...";` (D-052): value is `str` */
+    nc_sym str;
     nc_layout_state state;
 } nc_const_info;
 

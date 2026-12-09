@@ -10,6 +10,8 @@
 #include "sema/sema_internal.h"
 #include "target/target.h"
 
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- attributes (NOVAC_SPEC.md §9) -------------------------------------------------- */
@@ -683,12 +685,72 @@ static bool parse_define(const char *v, nc_cval *out)
     return true;
 }
 
+/* A -D value for a C string @config: a C string literal, quotes included,
+ * with C's simple, octal and \x escapes. A NUL is refused as in c"...". */
+static bool parse_define_string(nc_sema *sm, const char *v, nc_sym *out)
+{
+    size_t n = strlen(v);
+    if (n < 2 || v[0] != '"' || v[n - 1] != '"') return false;
+    char *buf = malloc(n);
+    if (!buf) return false;
+    size_t len = 0;
+    bool ok = true;
+    for (size_t i = 1; i + 1 < n && ok; i++) {
+        char ch = v[i];
+        if (ch == '"') {
+            ok = false;
+        } else if (ch != '\\') {
+            buf[len++] = ch;
+        } else if (i + 2 >= n) {
+            ok = false;
+        } else {
+            char e = v[++i];
+            unsigned val = 0;
+            switch (e) {
+            case 'n': val = '\n'; break;
+            case 't': val = '\t'; break;
+            case 'r': val = '\r'; break;
+            case 'a': val = 7; break;
+            case 'b': val = 8; break;
+            case 'f': val = 12; break;
+            case 'v': val = 11; break;
+            case '\\': case '"': case '\'': case '?': val = (unsigned char)e; break;
+            case 'x': {
+                int nd = 0;
+                while (i + 2 < n && isxdigit((unsigned char)v[i + 1]) && nd < 2) {
+                    char h = v[++i];
+                    val = val * 16 + (unsigned)(isdigit((unsigned char)h) ? h - '0' : (tolower((unsigned char)h) - 'a' + 10));
+                    nd++;
+                }
+                ok = nd > 0;
+                break;
+            }
+            default:
+                if (e >= '0' && e <= '7') {
+                    val = (unsigned)(e - '0');
+                    for (int nd = 1; nd < 3 && i + 2 < n && v[i + 1] >= '0' && v[i + 1] <= '7'; nd++)
+                        val = val * 8 + (unsigned)(v[++i] - '0');
+                    ok = val <= 0xFF;
+                } else {
+                    ok = false;
+                }
+            }
+            if (ok && val == 0) ok = false;
+            buf[len++] = (char)val;
+        }
+    }
+    if (ok) *out = nc_intern(&sm->s->strtab, buf, len);
+    free(buf);
+    return ok;
+}
+
 /* `@config constexpr T NAME = default;`: -DNAME=VALUE replaces the
  * default (D-050). The last -D of a name wins, as in C compilers. */
 static void config_value(nc_sema *sm, nc_const_info *c, const nc_decl *d, const nc_type *t)
 {
-    if (!nc_ty_is_integer(t) && !nc_ty_is_bool(t)) {
-        nc_diag_error(NC_DIAG(sm), d->u.var.type->span, "E3043", "a '@config' constexpr must have an integer or bool type");
+    if (!nc_ty_is_integer(t) && !nc_ty_is_bool(t) && !c->is_cstr) {
+        nc_diag_error(NC_DIAG(sm), d->u.var.type->span, "E3043",
+                      "a '@config' constexpr must have an integer, bool or `const c_char*` type");
         return;
     }
     const char *name = nc_sema_sym(sm, d->u.var.name);
@@ -699,6 +761,13 @@ static void config_value(nc_sema *sm, nc_const_info *c, const nc_decl *d, const 
         if (strncmp(def, name, len) == 0 && (def[len] == '=' || def[len] == '\0')) value = def[len] ? def + len + 1 : "1";
     }
     if (!value) return;
+    if (c->is_cstr) { /* -DNAME=\"text\", as a C build passes a string macro (D-052) */
+        if (!parse_define_string(sm, value, &c->str))
+            nc_diag_error(NC_DIAG(sm), d->u.var.name_span, "E3043",
+                          "-D%s=%s is not a C string literal without NUL bytes (write -D%s=\\\"text\\\")", name, value,
+                          name);
+        return;
+    }
     nc_cval v;
     bool ok = parse_define(value, &v);
     if (ok && nc_ty_is_bool(t) && v.kind == NC_CV_INT) { /* -DFLAG, -DFLAG=0 */
@@ -729,7 +798,9 @@ nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
     bool config = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_CONFIG) & NC_ATTR_CONFIG;
     bool k;
     const nc_type *t = nc_sema_resolve_type(sm, d->u.var.type, &k);
-    if (!nc_ty_is_error(t) && !nc_ty_is_integer(t) && !nc_ty_is_float(t) && !nc_ty_is_bool(t) && !nc_ty_is_enum(t)) {
+    bool cstr = !nc_ty_is_error(t) && t == nc_ty_ptr(sm->s, nc_sema_ffi_type(sm, "c_char"), true);
+    if (!nc_ty_is_error(t) && !cstr && !nc_ty_is_integer(t) && !nc_ty_is_float(t) && !nc_ty_is_bool(t) &&
+        !nc_ty_is_enum(t)) {
         nc_diag_error(NC_DIAG(sm), d->u.var.type->span, "E9001",
                       "constexpr values of type '%s' are not implemented in this version (Phase 6)", nc_type_name(t));
         t = nc_ty_error();
@@ -745,6 +816,20 @@ nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms)
     if (c->state == NC_LAYOUT_FAILED) return c; /* a cycle was reported while checking */
     if (!nc_coerce(sm, slot, t, what) || nc_ty_is_error((*slot)->type)) {
         c->state = NC_LAYOUT_FAILED;
+        return c;
+    }
+    if (cstr) { /* D-052: a C string literal, or another such constexpr */
+        if ((*slot)->kind != NC_E_CSTRING) {
+            nc_diag_error(NC_DIAG(sm), (*slot)->span, "E4082",
+                          "the value of a `const c_char*` constexpr must be a C string literal `c\"...\"`");
+            c->state = NC_LAYOUT_FAILED;
+            return c;
+        }
+        c->is_cstr = true;
+        c->str = (*slot)->u.str;
+        c->type = t;
+        c->state = NC_LAYOUT_DONE;
+        if (config) config_value(sm, c, d, t);
         return c;
     }
     if ((*slot)->cval.kind == NC_CV_NONE) {

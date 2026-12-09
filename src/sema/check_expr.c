@@ -596,6 +596,11 @@ static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
     case NC_MSYM_CONST: {
         nc_const_info *c = nc_sema_const(sm, ms);
         if (c->state != NC_LAYOUT_DONE) return fail(e);
+        if (c->is_cstr) { /* D-052: the name stands for its literal */
+            e->kind = NC_E_CSTRING;
+            e->u.str = c->str;
+            return set_type(e, c->type);
+        }
         e->cval = c->value;
         return set_type(e, c->type);
     }

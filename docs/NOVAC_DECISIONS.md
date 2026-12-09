@@ -996,6 +996,44 @@ needs the C definition at link time.
 
 ---
 
+## D-052 — C string constexprs and `@config` strings
+
+**Status:** Accepted (Phase 5, NovarisOS migration)
+
+**Context.** `kmain64.c`, one of the two NovarisOS files still in C,
+takes strings from the build: `#ifndef CHROME64_URL / #define
+CHROME64_URL "https://..."`, set by the Makefile's Chromium targets with
+`-DCHROME64_URL=\"$(CHROME_NET_URL)\"`, and `#ifdef CHROME64_PROXY` on a
+string that is passed only sometimes. D-050 covers integers and `bool`
+only, and constexprs of pointer type were Phase 6 (E9001). The
+alternatives:
+
+1. Hard-code the strings in the port. The Makefile targets that set them
+   would silently build a kernel that ignores them.
+2. A `static const c_char*` the build can override. Statics have
+   storage and an address; a build value would need a link-time or
+   section trick, and `-D` would mean different things for statics and
+   constexprs.
+3. Allow `const c_char*` constexprs whose value is a `c"..."` literal, and
+   let `@config` replace the literal with a `-D` value in C's spelling.
+   (Recommended.)
+
+**Decision.** Option 3. `constexpr const c_char* NAME = c"...";` is a
+constant whose uses are the literal (each use is a `c"..."` expression,
+so it may initialise a static, E4082 otherwise). Under `@config`, a `-D`
+value must be a double-quoted C string: the quotes are part of the value,
+as the shell passes them from `-DNAME=\"text\"`. Escapes are decoded as
+C does (`\n`, `\t`, `\\`, `\"`, octal, `\x`); a NUL is refused (E3043), as
+in `c"..."` (E1033). C's `#ifdef` on a string macro maps to an empty
+default tested with `NAME[0] != 0`.
+
+**Consequences.** The NovarisOS Makefile's string flags reach a NovaC
+`kmain64` unchanged. Other pointer, array and aggregate constexprs stay
+planned for Phase 6 (E9001). A `-D` string longer than a literal could be
+is not limited beyond the command line's own limit.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.
