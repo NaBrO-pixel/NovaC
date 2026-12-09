@@ -38,6 +38,7 @@ typedef struct loan {
     nc_place place;
     bool excl;
     bool two_phase;
+    bool origin;      /* D-055: what parameter `place` brought in from the caller; never conflicts */
     nc_local_id holder;
     nc_span span;
 } loan;
@@ -70,6 +71,16 @@ typedef struct bck {
 static bool is_ref_local(const bck *c, const nc_operand *o, nc_local_id *out)
 {
     if (o->kind != NC_OP_COPY || o->place.base != NC_PLACE_LOCAL || o->place.nprojs) return false;
+    if (c->ref_ix[o->place.id] == NONE || !nc_ty_is_ref(c->f->locals[o->place.id].type)) return false;
+    *out = o->place.id;
+    return true;
+}
+
+/* A value that may carry loans: a copy of a reference-holding local or of
+ * part of one (`v.p`, `(*r).f`). */
+static bool src_of(const bck *c, const nc_operand *o, nc_local_id *out)
+{
+    if (o->kind != NC_OP_COPY || o->place.base != NC_PLACE_LOCAL || !nc_ty_has_ref(o->type)) return false;
     if (c->ref_ix[o->place.id] == NONE) return false;
     *out = o->place.id;
     return true;
@@ -92,6 +103,7 @@ static uint32_t new_loan(bck *c, nc_place place, bool excl, bool two_phase, nc_l
     l->place = place;
     l->excl = excl;
     l->two_phase = two_phase;
+    l->origin = false;
     l->holder = holder;
     l->span = span;
     return c->nloans++;
@@ -114,18 +126,10 @@ static nc_place deref_of(bck *c, nc_local_id r, nc_span span)
     return p;
 }
 
-/* The index of the one reference parameter a reference result borrows from
- * (NOVAC_MEMORY_MODEL.md §5.1), or NONE. */
-static uint32_t elided_param(const nc_nir_fn *callee)
+/* Does a call's result borrow from argument i (D-055)? */
+static bool ret_borrows(const nc_nir_fn *callee, uint32_t i)
 {
-    if (!callee) return NONE;
-    uint32_t found = NONE;
-    for (uint32_t i = 0; i < callee->nparams; i++)
-        if (nc_ty_is_ref(callee->locals[i].type)) {
-            if (found != NONE) return NONE;
-            found = i;
-        }
-    return found;
+    return callee && callee->info && callee->info->ret_borrows && i < callee->info->nparams && callee->info->ret_borrows[i];
 }
 
 /* ---- finding the loans --------------------------------------------------------------- */
@@ -133,6 +137,16 @@ static uint32_t elided_param(const nc_nir_fn *callee)
 static void find_loans(bck *c)
 {
     const nc_nir_fn *f = c->f;
+    /* D-055: one origin per parameter holding references, held by it on entry. */
+    for (uint32_t i = 0; i < f->nparams; i++)
+        if (c->ref_ix[i] != NONE) {
+            nc_place pl = {0};
+            pl.base = NC_PLACE_LOCAL;
+            pl.id = i;
+            pl.type = f->locals[i].type;
+            uint32_t l = new_loan(c, pl, false, false, i, f->locals[i].span);
+            c->loans[l].origin = true;
+        }
     c->loan_at = nc_xcalloc(f->nblocks, sizeof *c->loan_at);
     for (uint32_t b = 0; b < f->nblocks; b++) {
         const nc_nir_block *blk = &f->blocks[b];
@@ -151,12 +165,18 @@ static void find_loans(bck *c)
                 c->loan_at[b][k] = new_loan(c, deref_of(c, src, st->span), !dt->pointee_const, false, st->dest.id, st->span);
         }
         const nc_terminator *t = &blk->term;
-        if (t->kind == NC_TERM_CALL && t->dest != NONE && nc_ty_is_ref(f->locals[t->dest].type)) {
-            uint32_t p = elided_param(t->callee);
-            nc_local_id src;
-            if (p != NONE && p < t->nargs && is_ref_local(c, &t->args[p], &src) && !f->locals[src].type->pointee_const)
-                c->loan_at[b][blk->nstmts] = new_loan(c, deref_of(c, src, t->span), !f->locals[t->dest].type->pointee_const,
-                                                      false, t->dest, t->span);
+        if (t->kind == NC_TERM_CALL && t->dest != NONE && nc_ty_has_ref(f->locals[t->dest].type)) {
+            /* The result reborrows `*r` for the first exclusive reference r it
+             * borrows from; the others' loans pass on through holds. */
+            for (uint32_t p = 0; p < t->nargs; p++) {
+                nc_local_id src;
+                if (!ret_borrows(t->callee, p) || !is_ref_local(c, &t->args[p], &src) || f->locals[src].type->pointee_const)
+                    continue;
+                const nc_type *dt = f->locals[t->dest].type;
+                bool excl = !nc_ty_is_ref(dt) || !dt->pointee_const;
+                c->loan_at[b][blk->nstmts] = new_loan(c, deref_of(c, src, t->span), excl, false, t->dest, t->span);
+                break;
+            }
         }
     }
 }
@@ -165,18 +185,46 @@ static void find_loans(bck *c)
 
 static word *holds_of(const bck *c, word *h, uint32_t ref) { return &h[(size_t)ref * c->lw]; }
 
+static void add_holds(const bck *c, word *dst, const word *h, nc_local_id src)
+{
+    const word *sh = holds_of(c, (word *)h, c->ref_ix[src]);
+    for (uint32_t i = 0; i < c->lw; i++) dst[i] |= sh[i];
+}
+
+/* The loans the value an assignment stores may carry. */
+static void value_holds(const bck *c, const word *h, const nc_nir_stmt *st, uint32_t loan_id, word *tmp)
+{
+    nc_local_id src;
+    switch (st->rv.kind) {
+    case NC_RV_USE:
+    case NC_RV_CAST:
+        if (src_of(c, &st->rv.a, &src)) add_holds(c, tmp, h, src);
+        break;
+    case NC_RV_ADDR:
+        /* `&(*r).f` lives no longer than what r borrows */
+        if (st->rv.a.place.base == NC_PLACE_LOCAL && has_deref(&st->rv.a.place) && c->ref_ix[st->rv.a.place.id] != NONE)
+            add_holds(c, tmp, h, st->rv.a.place.id);
+        break;
+    case NC_RV_AGGREGATE:
+        for (uint32_t i = 0; i < st->rv.nelems; i++)
+            if (src_of(c, &st->rv.elems[i], &src)) add_holds(c, tmp, h, src);
+        break;
+    default: break;
+    }
+    if (loan_id != NONE) set(tmp, loan_id);
+}
+
 static void holds_stmt(const bck *c, word *h, const nc_nir_stmt *st, uint32_t loan_id)
 {
-    if (st->kind != NC_ST_ASSIGN || st->dest.base != NC_PLACE_LOCAL || st->dest.nprojs) return;
+    if (st->kind != NC_ST_ASSIGN || st->dest.base != NC_PLACE_LOCAL) return;
     uint32_t d = c->ref_ix[st->dest.id];
     if (d == NONE) return;
     word *dh = holds_of(c, h, d);
     word *tmp = nc_xcalloc(c->lw, sizeof *tmp);
-    nc_local_id src;
-    if ((st->rv.kind == NC_RV_USE || st->rv.kind == NC_RV_CAST) && is_ref_local(c, &st->rv.a, &src))
-        memcpy(tmp, holds_of(c, h, c->ref_ix[src]), c->lw * sizeof(word));
-    if (loan_id != NONE) set(tmp, loan_id);
-    memcpy(dh, tmp, c->lw * sizeof(word));
+    value_holds(c, h, st, loan_id, tmp);
+    if (st->dest.nprojs) /* `v.p = ...`: v may now hold either */
+        for (uint32_t i = 0; i < c->lw; i++) dh[i] |= tmp[i];
+    else memcpy(dh, tmp, c->lw * sizeof(word));
     free(tmp);
 }
 
@@ -186,10 +234,9 @@ static void holds_term(const bck *c, word *h, const nc_terminator *t, uint32_t l
     uint32_t d = c->ref_ix[t->dest];
     if (d == NONE) return;
     word *tmp = nc_xcalloc(c->lw, sizeof *tmp);
-    uint32_t p = elided_param(t->callee);
     nc_local_id src;
-    if (p != NONE && p < t->nargs && is_ref_local(c, &t->args[p], &src))
-        memcpy(tmp, holds_of(c, h, c->ref_ix[src]), c->lw * sizeof(word));
+    for (uint32_t p = 0; p < t->nargs; p++)
+        if (ret_borrows(t->callee, p) && src_of(c, &t->args[p], &src)) add_holds(c, tmp, h, src);
     if (loan_id != NONE) set(tmp, loan_id);
     memcpy(holds_of(c, h, d), tmp, c->lw * sizeof(word));
     free(tmp);
@@ -350,7 +397,7 @@ static bool check_access(bck *c, const nc_place *p, access acc, const word *act,
     for (uint32_t i = 0; i < c->nloans; i++) {
         if (!get(act, i)) continue;
         const loan *l = &c->loans[i];
-        if (!overlaps(c, p, &l->place)) continue;
+        if (l->origin || !overlaps(c, p, &l->place)) continue;
         const char *code = NULL;
         const char *what = NULL;
         switch (acc) {
@@ -388,16 +435,35 @@ static bool check_op(bck *c, const nc_operand *o, const word *act)
     return check_access(c, &o->place, mv ? ACC_MOVE : ACC_READ, act, o->span);
 }
 
+/* E5024: a result may only borrow from the parameters its lifetimes name (D-055). */
+static void wrong_origin(bck *c, const nc_terminator *t, uint32_t i)
+{
+    const loan *l = &c->loans[i];
+    uint32_t p = l->place.id;
+    const nc_fn_info *fi = c->f->info;
+    if (c->reported_loan[i] || !fi || !fi->ret_borrows || p >= fi->nparams || fi->ret_borrows[p]) return;
+    c->reported_loan[i] = true;
+    const char *nm = c->f->locals[p].name ? nc_sym_str(&c->s->strtab, c->f->locals[p].name) : "self";
+    nc_diag_error(&c->s->diag, t->span, "E5024", "the result may borrow from '%s', but its lifetime does not allow that", nm);
+    nc_diag_note(&c->s->diag, l->span, "'%s' is declared here, with a lifetime the result does not name", nm);
+    nc_diag_help(&c->s->diag, "give the parameter and the result the same lifetime, as in `const T&'a f<'a>(const T&'a %s)`", nm);
+    c->ok = false;
+}
+
 /* E5021: the loans a returned reference holds must not be of locals. */
 static bool returns_local(bck *c, const nc_terminator *t, const word *h, uint32_t only_loan)
 {
     nc_local_id v;
-    if (t->kind != NC_TERM_RETURN || !t->has_value || !is_ref_local(c, &t->value, &v)) return false;
+    if (t->kind != NC_TERM_RETURN || !t->has_value || !src_of(c, &t->value, &v)) return false;
     const word *vh = &h[(size_t)c->ref_ix[v] * c->lw];
     bool any = false;
     for (uint32_t i = 0; i < c->nloans; i++) {
         if (!get(vh, i) || (only_loan != NONE && i != only_loan)) continue;
         const loan *l = &c->loans[i];
+        if (l->origin) {
+            if (only_loan == NONE) wrong_origin(c, t, i);
+            continue;
+        }
         if (l->place.base != NC_PLACE_LOCAL || has_deref(&l->place)) continue;
         any = true;
         if (c->reported_loan[i]) continue;
@@ -419,7 +485,7 @@ static void check_storage_end(bck *c, const nc_nir_block *blk, const nc_nir_stmt
     for (uint32_t i = 0; i < c->nloans; i++) {
         if (!get(act, i) || c->reported_loan[i]) continue;
         const loan *l = &c->loans[i];
-        if (l->place.base != NC_PLACE_LOCAL || l->place.id != st->dest.id || has_deref(&l->place)) continue;
+        if (l->origin || l->place.base != NC_PLACE_LOCAL || l->place.id != st->dest.id || has_deref(&l->place)) continue;
         if (returns_local(c, &blk->term, h, i)) continue; /* reported as E5021 */
         c->reported_loan[i] = true;
         char nm[200];
@@ -430,6 +496,28 @@ static void check_storage_end(bck *c, const nc_nir_block *blk, const nc_nir_stmt
         nc_diag_help(&c->s->diag, "declare it in an enclosing scope, so that it outlives the reference");
         c->ok = false;
     }
+}
+
+/* E5025: what is stored through a reference outlives this function's
+ * locals, so it must not borrow one (D-055). */
+static void check_store_through(bck *c, const nc_nir_stmt *st, const word *h, uint32_t loan_id)
+{
+    if (st->kind != NC_ST_ASSIGN || !has_deref(&st->dest) || !nc_ty_has_ref(st->dest.type)) return;
+    word *tmp = nc_xcalloc(c->lw, sizeof *tmp);
+    value_holds(c, h, st, loan_id, tmp);
+    for (uint32_t i = 0; i < c->nloans; i++) {
+        const loan *l = &c->loans[i];
+        if (!get(tmp, i) || l->origin || l->place.base != NC_PLACE_LOCAL || has_deref(&l->place) || c->reported_loan[i]) continue;
+        c->reported_loan[i] = true;
+        char nm[200];
+        place_name(c, &l->place, nm, sizeof nm);
+        nc_diag_error(&c->s->diag, st->span, "E5025", "cannot store a reference to %s through a reference", nm);
+        nc_diag_note(&c->s->diag, l->span, "%s is borrowed here", nm);
+        nc_diag_help(&c->s->diag, "the stored reference could outlive %s; store it in a local, or borrow from a parameter", nm);
+        c->ok = false;
+        break;
+    }
+    free(tmp);
 }
 
 static void check_block(bck *c, uint32_t b, word *h, const word *live_out)
@@ -474,6 +562,7 @@ static void check_block(bck *c, uint32_t b, word *h, const word *live_out)
                     for (uint32_t i = 0; i < st->rv.nelems && !rep; i++) rep = check_op(c, &st->rv.elems[i], act_in);
             }
             if (!rep) check_access(c, &st->dest, ACC_WRITE, act_out, st->span);
+            check_store_through(c, st, h, c->loan_at[b][k]);
         }
         holds_stmt(c, h, st, c->loan_at[b][k]);
     }
@@ -501,7 +590,7 @@ static void check_fn(bck *c)
     c->refs = nc_xmalloc((f->nlocals ? f->nlocals : 1) * sizeof *c->refs);
     c->nrefs = 0;
     for (uint32_t l = 0; l < f->nlocals; l++) {
-        c->ref_ix[l] = nc_ty_is_ref(f->locals[l].type) ? c->nrefs : NONE;
+        c->ref_ix[l] = nc_ty_has_ref(f->locals[l].type) ? c->nrefs : NONE;
         if (c->ref_ix[l] != NONE) c->refs[c->nrefs++] = l;
     }
     c->nloans = 0;
@@ -520,6 +609,8 @@ static void check_fn(bck *c)
     word *live_in = nc_xcalloc((size_t)f->nblocks * c->rw, sizeof *live_in);
     word *h = nc_xcalloc(hsz, sizeof *h);
     word *lv = nc_xcalloc(c->rw, sizeof *lv);
+    for (uint32_t i = 0; i < c->nloans; i++) /* each parameter holds its origin on entry */
+        if (c->loans[i].origin) set(&h_in[(size_t)c->ref_ix[c->loans[i].holder] * c->lw], i);
 
     /* Forward: holds (a may-analysis: union, from nothing at the entry). */
     for (bool changed = true; changed;) {

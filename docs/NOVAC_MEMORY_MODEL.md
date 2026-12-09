@@ -215,15 +215,36 @@ Across functions, version 1 (Phase 5a) uses **elision only**:
 - each reference parameter gets a distinct lifetime;
 - if there is exactly one reference parameter, or a `self` receiver that
   is a reference, references in the return type borrow from it;
-- otherwise returning a reference is an error (E5022) until explicit
-  lifetime syntax lands (Phase 5b, Q-07, provisionally `const T&'a`).
+- otherwise an elided lifetime in the result is an error (E5022); name
+  the lifetimes instead (D-055):
+
+```c
+const i32&'a larger<'a>(const i32&'a a, const i32&'a b);   // borrows from both
+const i32&'a first<'a>(const i32&'a a, const i32& b);      // only from a
+```
+
+A result may borrow only from the parameters whose types name one of its
+lifetimes (E5024). Undeclared lifetimes are E3044.
 
 **Implemented in Phase 5a-3** (D-054): E5020 for a local or temporary
 whose scope ends while a reference to it is still used, E5021 and E5022.
 
-Structs containing references require lifetime parameters and are
-therefore Phase 5b. `static` items have the `'static` lifetime; string
-literals are `str` with `'static` lifetime.
+Structs containing references declare lifetime parameters, and every
+reference field names one (E5023); a struct holding references keeps what
+they borrow borrowed for as long as it is used (Phase 5b, D-055):
+
+```c
+struct View<'a> { const i32&'a p; }
+View v = View{ .p = &x };
+x = 2;          // E5011: v still borrows x
+use(*v.p);
+```
+
+A reference stored through another reference must not borrow a local
+(E5025). `static` items have the `'static` lifetime; string literals are
+`str` with `'static` lifetime.
+
+**Implemented in Phase 5b** (D-055).
 
 ### 5.2 Definite initialisation
 
@@ -372,6 +393,9 @@ No language-level async in version 1 (D-029).
 | E5020 | borrowed value does not live long enough |
 | E5021 | returning a reference to a local |
 | E5022 | lifetime of returned reference cannot be elided |
+| E5023 | reference in a field, array, pointer or static without a lifetime, or a field missing its type's lifetime arguments |
+| E5024 | result may borrow from a parameter its lifetimes do not name |
+| E5025 | reference to a local stored through a reference |
 | E5030 | explicit call to a destructor |
 | E5031 | use of possibly-uninitialised variable |
 | E5040 | constant index out of bounds |

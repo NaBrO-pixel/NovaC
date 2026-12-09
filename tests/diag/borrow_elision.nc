@@ -10,9 +10,9 @@ impl S {
     const i32& get(const Self& self) { return &self->v; }
     i32& get_mut(Self& self) { return &mut self->v; }
 }
-struct Holder { const i32& r; }                              // ERROR E9001
+struct Holder { const i32& r; }                              // ERROR E5023
 void f(i32 a) {
-    const i32&* p = null;                                    // ERROR E9001
+    const i32&* p = null;                                    // ERROR E5023
     i32& r = &mut a;
     r += 1;                                                  // ERROR E4011
     i32& m = &a;                                             // ERROR E4001

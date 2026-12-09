@@ -233,7 +233,7 @@ Non-null, aligned, always pointing to a valid, initialised `T` for as long
 as the reference is usable. References are the types of parameters
 (Phase 5a-1), locals and results (5a-3, D-054); a reference can be
 rebound (`r = &y;`), and writing through it is `*r = v`. References in
-fields, arrays and pointers need explicit lifetimes (Phase 5b, E9001). `*r` and `r->f` are safe. `const T&` is shared (many may coexist; the
+fields, arrays and pointers name their lifetime, `const T&'a` (Phase 5b, D-055, E5023). `*r` and `r->f` are safe. `const T&` is shared (many may coexist; the
 referent cannot be mutated through it except via interior mutability, §4.4);
 `T&` is exclusive. Creation: `&x` → `const T&`, `&mut x` → `T&`; where a
 raw pointer is expected, `&x` is that pointer instead (D-044). Rules
@@ -495,6 +495,7 @@ type where a type is expected is E3006.
 | E4093 | `impl` for a type that is not a struct, union or enum of this module |
 | E4094 | destructor that is not `void drop(Self& self)`, or a destructor on a union or enum |
 | E4095 | union field whose type is not Copy |
+| E4096 | wrong number of lifetime arguments for a type |
 | W4001 | expression statement whose result is unused |
 | W4002 | division by a constant zero (always panics at run time) |
 

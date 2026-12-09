@@ -114,8 +114,12 @@ float with a type suffix applied to a hex integer (`0x1f32`) lexes as the
 integer `0x1f32` — hex literals never take float suffixes; an unknown
 suffix is E1022; an unterminated string is E1030.
 
-Lifetime tokens (`'a` not followed by a closing `'`) are reserved for
-Phase 5b (Q-07).
+A **lifetime** token is a quote followed by an identifier and no closing
+quote: `'a`, `'static` (D-055). `'a'` is a character literal.
+
+```ebnf
+LIFETIME     = "'" IDENT ;                     (* not followed by "'" *)
+```
 
 ### 2.5 Punctuators
 
@@ -166,7 +170,8 @@ param_list    = [ "void" | param { "," param } [ "," "..." ] ] ;             (* 
 param         = type ( IDENT | "self" ) ;                                     (* [P2]: type IDENT *)
 generic_params = "<" generic_param { "," generic_param } ">" ;
 generic_param  = IDENT [ ":" path { "+" path } ]
-               | "constexpr" type IDENT ;
+               | "constexpr" type IDENT
+               | LIFETIME ;
 ```
 
 A function without a body (`;`) is permitted only inside an
@@ -220,11 +225,11 @@ primitive     = "i8" | "i16" | "i32" | "i64" | "isize"
               | "u8" | "u16" | "u32" | "u64" | "usize"
               | "f32" | "f64" | "bool" | "void" | "int" ;                     (* [P2] *)
 type_suffix   = "*" [ "const" ]
-              | "&" [ "const" ]
+              | "&" [ LIFETIME ] [ "const" ]
               | "[" expr "]"
               | "fn" "(" [ type { "," type } [ "," "..." ] ] ")" ;
 generic_args  = "<" generic_arg { "," generic_arg } ">" ;
-generic_arg   = type | INT_LIT | "(" expr ")" ;
+generic_arg   = type | INT_LIT | "(" expr ")" | LIFETIME ;
 ```
 
 Reading rules (D-005, D-006):

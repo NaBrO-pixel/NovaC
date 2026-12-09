@@ -45,6 +45,16 @@ typedef struct nc_sema {
     bool module_wrap;              /* the module declaration's @overflow(wrap) (D-016) */
     const nc_type *self_type;      /* inside an impl block: `Self` */
     bool allow_ref;                /* resolving a parameter type: a top-level reference is allowed */
+    /* Lifetimes (D-055): the generic parameters whose lifetimes are in scope
+     * (a function's or a struct's), and what the types resolved since the
+     * last reset named: bit i for the scope's parameter i, or an elided one. */
+    const nc_generics *lt_scope;
+    uint64_t lt_used;
+    bool lt_elided;
+    bool lt_in_field;              /* resolving a field type: no elision */
+    const nc_generics *impl_gen;   /* the enclosing `impl<'a> T<'a>`'s parameters */
+    uint64_t self_lts;             /* the lifetimes `Self` names (bits of impl_gen) */
+    bool self_elided;              /* `impl T` for a T with lifetimes: Self's are elided */
     NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
     unsigned unsafe_depth;         /* nesting of `unsafe { }` blocks */
     nc_fn_info *panic_handler;     /* the module's @panic_handler function, or NULL */
@@ -118,6 +128,14 @@ const nc_type *nc_sema_typedef(nc_sema *sm, nc_module_sym *ms);
 const nc_type *nc_sema_msym_type(nc_sema *sm, nc_module_sym *ms);
 
 /* ---- types ---- */
+/* D-055: a lifetime use; 'static, or one of sm->lt_scope's (recorded in
+ * sm->lt_used). E3044 otherwise. */
+bool nc_sema_lifetime(nc_sema *sm, nc_sym name, nc_span span);
+/* The number of lifetime parameters of a struct or union. */
+uint32_t nc_sema_agg_lifetimes(const nc_aggregate *agg);
+/* Generic parameters: lifetimes are accepted (unique names, E3002); other
+ * kinds are E9001 "<what> are not implemented". */
+bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what);
 /* Resolves a written type; reports unsupported kinds (E9001) and unknown
  * names (E3001). Sets *is_const for a top-level `const`. */
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const);

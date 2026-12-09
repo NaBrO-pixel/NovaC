@@ -482,6 +482,57 @@ static bool overflow_policy(nc_sema *sm, nc_span span, bool inherited)
     return a == 1;
 }
 
+/* An impl block's lifetime parameters followed by its method's (D-055). */
+static const nc_generics *merge_generics(nc_sema *sm, const nc_generics *outer, const nc_generics *own)
+{
+    if (!outer || !outer->n) return own;
+    if (!own->n) return outer;
+    nc_generics *g = nc_arena_alloc(&sm->s->arena, sizeof *g);
+    g->n = outer->n + own->n;
+    g->params = nc_arena_alloc(&sm->s->arena, g->n * sizeof *g->params);
+    memcpy(g->params, outer->params, outer->n * sizeof *g->params);
+    memcpy(g->params + outer->n, own->params, own->n * sizeof *g->params);
+    g->span = own->span;
+    for (uint32_t i = 0; i < own->n; i++)
+        for (uint32_t k = 0; k < outer->n; k++)
+            if (own->params[i].kind == NC_GP_LIFETIME && own->params[i].name == outer->params[k].name)
+                nc_diag_error(NC_DIAG(sm), own->params[i].span, "E3002", "lifetime '%s is already declared by the impl block",
+                              nc_sema_sym(sm, own->params[i].name));
+    return g;
+}
+
+/* Which parameters a result holding references may borrow from (NOVAC_MEMORY_MODEL.md
+ * §5.1, D-055): those naming one of its lifetimes; for an elided one, the
+ * `self` reference, or else the one parameter holding references (E5022). */
+static void result_lifetimes(nc_sema *sm, nc_fn_info *fn, uint64_t ret_lts, bool ret_elided, const uint64_t *param_lts)
+{
+    nc_decl *d = fn->decl;
+    fn->ret_borrows = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->ret_borrows);
+    memset(fn->ret_borrows, 0, (fn->nparams ? fn->nparams : 1) * sizeof *fn->ret_borrows);
+    for (uint32_t i = 0; i < fn->nparams; i++)
+        if (param_lts[i] & ret_lts) fn->ret_borrows[i] = true;
+    if (!ret_elided) return;
+    if (fn->self_kind == NC_SELF_SHARED || fn->self_kind == NC_SELF_EXCLUSIVE) {
+        fn->ret_borrows[0] = true;
+        return;
+    }
+    uint32_t nref = 0, which = 0;
+    for (uint32_t i = 0; i < fn->nparams; i++)
+        if (!nc_ty_is_error(fn->params[i]) && nc_ty_has_ref(fn->params[i])) {
+            nref++;
+            which = i;
+        }
+    if (nref == 1) {
+        fn->ret_borrows[which] = true;
+        return;
+    }
+    nc_diag_error(NC_DIAG(sm), d->u.fn.ret->span, "E5022",
+                  "the lifetime of the returned reference cannot be inferred: '%s' has %u reference parameters",
+                  nc_sema_sym(sm, d->u.fn.name), nref);
+    nc_diag_help(NC_DIAG(sm), nref ? "name the lifetime it borrows from: `const T&'a f<'a>(const T&'a x, const T& y)`"
+                                   : "return the value itself; a reference needs something to borrow from");
+}
+
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 {
     const char *name = nc_sema_sym(sm, d->u.fn.name);
@@ -501,8 +552,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E6001", "`unsafe` functions are not allowed in a safe module");
         nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
     }
-    if (d->u.fn.ngeneric)
-        nc_diag_error(NC_DIAG(sm), d->u.fn.generic_span, "E9001", "generic functions are not implemented in this version (Phase 6)");
+    nc_sema_check_generics(sm, &d->u.fn.gen, "generic functions");
     if (d->u.fn.variadic && !is_import) {
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E7035",
                       "only C functions declared with `extern \"C\"` can be variadic; NovaC cannot define one");
@@ -525,17 +575,27 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
                                                : 0;
         fn->symbol = sym ? sym : d->u.fn.name;
     }
+    fn->lifetimes = merge_generics(sm, sm->self_type ? sm->impl_gen : NULL, &d->u.fn.gen);
+    const nc_generics *outer_lts = sm->lt_scope;
+    sm->lt_scope = fn->lifetimes;
     bool c;
     sm->allow_ref = true; /* so may a result, borrowing from the one reference parameter (D-054) */
+    sm->lt_used = 0;
+    sm->lt_elided = false;
     fn->ret = nc_sema_value_type(sm, d->u.fn.ret, &c, true, "a return value");
+    uint64_t ret_lts = sm->lt_used;
+    bool ret_elided = sm->lt_elided;
     sm->allow_ref = false;
+    uint64_t *param_lts = nc_xcalloc(d->u.fn.nparams ? d->u.fn.nparams : 1, sizeof *param_lts);
     fn->nparams = d->u.fn.nparams;
     fn->params = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->params);
     fn->param_const = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->param_const);
     for (uint32_t i = 0; i < fn->nparams; i++) {
         nc_param *p = &d->u.fn.params[i];
         sm->allow_ref = true; /* a parameter may be a reference */
+        sm->lt_used = 0;
         const nc_type *t = nc_sema_resolve_type(sm, p->type, &fn->param_const[i]);
+        param_lts[i] = sm->lt_used;
         sm->allow_ref = false;
         if (p->is_self) {
             /* The receiver: first, of type Self, const Self& or Self& (NOVAC_TYPE_SYSTEM.md §6). */
@@ -573,21 +633,9 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         snprintf(what, sizeof what, "the result of '%s'", name);
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
     }
-    if (nc_ty_is_ref(fn->ret)) {
-        /* Lifetime elision (NOVAC_MEMORY_MODEL.md §5.1): the result borrows
-         * from the only reference parameter; anything else needs explicit
-         * lifetimes (Phase 5b). */
-        uint32_t nref = 0;
-        for (uint32_t i = 0; i < fn->nparams; i++)
-            if (nc_ty_is_ref(fn->params[i])) nref++;
-        if (nref != 1) {
-            nc_diag_error(NC_DIAG(sm), d->u.fn.ret->span, "E5022",
-                          "the lifetime of the returned reference cannot be inferred: '%s' has %u reference parameters",
-                          name, nref);
-            nc_diag_help(NC_DIAG(sm), nref ? "return a value, or a reference from a method on the one value it borrows"
-                                           : "return the value itself; a reference needs something to borrow from");
-        }
-    }
+    sm->lt_scope = outer_lts;
+    if (!nc_ty_is_error(fn->ret) && nc_ty_has_ref(fn->ret)) result_lifetimes(sm, fn, ret_lts, ret_elided, param_lts);
+    free(param_lts);
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
     if (attrs & NC_ATTR_NORETURN) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
@@ -606,6 +654,7 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     nc_decl *d = fn->decl;
     sm->cur_fn = fn;
     sm->self_type = fn->owner;
+    sm->lt_scope = fn->lifetimes;
     nc_scope_push(sm);
     for (uint32_t i = 0; i < d->u.fn.nparams; i++) {
         nc_param *p = &d->u.fn.params[i];
@@ -629,6 +678,7 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     nc_scope_pop(sm);
     sm->cur_fn = NULL;
     sm->self_type = NULL;
+    sm->lt_scope = NULL;
 }
 
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
@@ -661,13 +711,19 @@ typedef NC_VEC(nc_fn_info *) fn_vec;
 static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
 {
     nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
-    if (d->u.impl.ngeneric || d->u.impl.iface) {
-        nc_diag_error(NC_DIAG(sm), d->span, "E9001", "%s are not implemented in this version (Phase 6)",
-                      d->u.impl.iface ? "interface implementations" : "generic impl blocks");
+    if (d->u.impl.iface) {
+        nc_diag_error(NC_DIAG(sm), d->span, "E9001", "interface implementations are not implemented in this version (Phase 6)");
         return;
     }
+    if (!nc_sema_check_generics(sm, &d->u.impl.gen, "generic impl blocks")) return;
     bool c;
+    sm->lt_scope = &d->u.impl.gen;
+    sm->lt_used = 0;
+    sm->lt_elided = false;
     const nc_type *t = nc_sema_resolve_type(sm, d->u.impl.target, &c);
+    sm->lt_scope = NULL;
+    uint64_t self_lts = sm->lt_used;
+    bool self_elided = sm->lt_elided;
     if (nc_ty_is_error(t)) return;
     if (!nc_ty_is_struct(t) && !nc_ty_is_union(t) && !nc_ty_is_enum(t)) {
         nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
@@ -680,6 +736,9 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         return;
     }
     sm->self_type = t;
+    sm->impl_gen = &d->u.impl.gen;
+    sm->self_lts = self_lts;
+    sm->self_elided = self_elided;
     for (uint32_t i = 0; i < d->u.impl.nitems; i++) {
         nc_decl *m = d->u.impl.items[i];
         if (m->u.fn.has_extern) {
@@ -699,6 +758,9 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         if (m->u.fn.body) nc_vec_push(to_check, fn);
     }
     sm->self_type = NULL;
+    sm->impl_gen = NULL;
+    sm->self_lts = 0;
+    sm->self_elided = false;
 }
 
 /* Unmangled symbols (extern "C" functions, @export statics) must be unique

@@ -42,9 +42,33 @@ typedef struct nc_path {
 } nc_path;
 
 typedef struct nc_generic_arg {
-    nc_type_expr *type; /* exactly one of type / expr is set */
+    nc_type_expr *type; /* exactly one of type / expr / lifetime is set */
     nc_expr *expr;
+    nc_sym lifetime;    /* `'a` (without the quote) */
+    nc_span span;
 } nc_generic_arg;
+
+typedef enum nc_generic_param_kind {
+    NC_GP_TYPE,     /* `T: Bound + Other` */
+    NC_GP_CONST,    /* `constexpr usize N` */
+    NC_GP_LIFETIME, /* `'a` (Q-07, D-055) */
+} nc_generic_param_kind;
+
+typedef struct nc_generic_param {
+    nc_generic_param_kind kind;
+    nc_sym name;
+    nc_span span;
+    nc_path *bounds;      /* TYPE */
+    uint32_t nbounds;
+    nc_type_expr *type;   /* CONST */
+} nc_generic_param;
+
+/* `<...>` after a function, struct, union, interface or `impl`. */
+typedef struct nc_generics {
+    nc_generic_param *params;
+    uint32_t n;
+    nc_span span;
+} nc_generics;
 
 /* ---- type expressions --------------------------------------------------------- */
 
@@ -65,6 +89,8 @@ struct nc_type_expr {
     /* PRIM/PATH/SELF: leading `const` on the base type.
      * PTR/REF/ARRAY/FN: `const` written after this level's suffix. */
     bool is_const;
+    nc_sym lifetime;   /* REF: `T&'a` (D-055), or 0 when elided */
+    nc_span lt_span;
     union {
         nc_prim prim;
         struct {
@@ -446,8 +472,7 @@ struct nc_decl {
             bool in_extern_block; /* declared inside `extern "C" { ... }` */
             bool is_unsafe;
             nc_type_expr *ret;
-            uint32_t ngeneric;  /* generic parameters (Phase 6) */
-            nc_span generic_span;
+            nc_generics gen;    /* generic parameters */
             nc_param *params;
             uint32_t nparams;
             bool variadic;
@@ -458,8 +483,7 @@ struct nc_decl {
         struct {
             nc_sym name;
             nc_span name_span;
-            uint32_t ngeneric;
-            nc_span generic_span;
+            nc_generics gen;
             bool opaque;           /* `struct Name;` */
             nc_field_decl *fields;
             uint32_t nfields;
@@ -482,8 +506,7 @@ struct nc_decl {
         struct {
             nc_type_expr *target;  /* the type the methods belong to */
             nc_type_expr *iface;   /* `impl I for T`: the interface (Phase 6), or NULL */
-            uint32_t ngeneric;
-            nc_span generic_span;
+            nc_generics gen;
             nc_decl **items;       /* FUNCTION declarations */
             uint32_t nitems;
         } impl;

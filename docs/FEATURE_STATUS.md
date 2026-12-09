@@ -61,6 +61,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-409 | References `T&` / `const T&` as parameters, `&x` / `&mut x` arguments, `*r`, `r->f`, reference-to-pointer conversion, and the call-site borrow check (E5011, E5012) of D-047; general references follow with F-400 | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/borrow_call.nc` |
 | F-400 | References as locals and results, rebinding, and the non-lexical borrow checker on NIR: loans, reborrows, two-phase receiver borrows, moves and writes while borrowed (E5010, E5011, E5012), locals and temporaries outliving their storage (E5020), returned references to locals (E5021); D-054. Slices: Phase 6 | Implemented | 5 | `tests/run/borrows.nc`, `tests/diag/borrows.nc`, `tests/diag/borrows_flow.nc` |
 | F-403 | Lifetime elision: a returned reference borrows from the one reference parameter (E5022 otherwise) | Implemented | 5 | `tests/diag/borrow_elision.nc` |
+| F-404 | Explicit lifetimes `T&'a` on functions, structs and `impl` blocks; references in structs and arrays; results borrowing from the parameters their lifetimes name (D-055; E3044, E4096, E5023, E5024, E5025). Reference statics are not supported | Implemented | 5 | `tests/run/lifetimes.nc`, `tests/diag/lifetimes.nc`, `tests/diag/lifetimes_flow.nc` |
 | F-401 | Ownership, moves (E5001, E5002), destructors (E4094, E5030), drop flags, temporaries, `@nocopy`, Copy-only union fields (E4095); D-053. `core.mem.drop` / `replace` / `swap`: Phase 6 | Implemented | 5 | `tests/run/drops.nc`, `tests/diag/drops.nc`, `tests/diag/moves.nc` |
 | F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
 | F-405 | Bounds checks on array indexing, with elimination: a constant index is checked at compile time (E5040), a loop bounded by the length loses its run-time check at -O2. Slices: Phase 6 | Implemented | 5 | `tests/run/panic_index.nc`, `tests/run/panic_index_write.nc`, `tests/codegen/bounds_elim.nc` |
@@ -87,7 +88,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | ID | Feature | Status | Phase | Reference |
 | --- | --- | --- | --- | --- |
 | F-312 | Nullable function pointers `optional<R fn(P...)>` (D-046, D-049); pointers to unsafe functions and methods, variadic function types | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
-| F-404 | Explicit lifetimes, references in structs | Planned | 5 | Q-07 |
 | F-500 | Modules, imports, `.nci` interfaces, separate compilation | Planned | 6 | D-019 |
 | F-501 | Generics and interfaces (monomorphised) | Planned | 6 | D-033 |
 | F-502 | `optional`, `result`, `try`, `is` | Planned | 6 | NOVAC_TYPE_SYSTEM.md §4 |

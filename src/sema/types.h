@@ -68,6 +68,8 @@ struct nc_aggregate {
     bool opaque;     /* `struct Name;`: no fields, no size */
     bool packed;     /* @packed */
     bool nocopy;     /* @nocopy: moves even if every field is Copy (D-014) */
+    uint32_t nlifetimes; /* lifetime parameters (D-055) */
+    bool has_refs;   /* a field holds a reference (D-055) */
     struct nc_fn_info *destructor; /* `void drop(Self& self)` in an impl block, or NULL */
     nc_field *fields;
     uint32_t nfields;
@@ -118,6 +120,8 @@ bool nc_ty_is_numeric(const nc_type *t); /* typed integer or float */
 bool nc_ty_is_bool(const nc_type *t);
 bool nc_ty_is_void(const nc_type *t);
 bool nc_ty_is_ptr(const nc_type *t);
+/* A reference, or an aggregate or array that holds one (D-055). */
+bool nc_ty_has_ref(const nc_type *t);
 bool nc_ty_is_null(const nc_type *t);
 bool nc_ty_is_ref(const nc_type *t);
 /* A raw pointer or a reference: an address with a pointee (`elem`). */

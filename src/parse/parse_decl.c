@@ -71,34 +71,58 @@ static bool parse_path(nc_parser *p, nc_path *path)
     return ok;
 }
 
-static void parse_generic_params(nc_parser *p, nc_decl *d)
+/* at '<': `<'a, T: Bound + Other, constexpr usize N>`. */
+static void parse_generic_params(nc_parser *p, nc_generics *g)
 {
-    /* at '<': `<T: Bound + Other, constexpr usize N>` (Phase 6). Parsed for
-     * syntax, counted, and rejected by semantic analysis. */
     const nc_token *open = nc_p_advance(p);
-    uint32_t n = 0;
+    NC_VEC(nc_generic_param) ps = {0};
     if (!nc_p_at(p, NC_T_GT)) {
         do {
+            nc_generic_param gp = {0};
+            gp.span = nc_p_cur(p)->span;
             if (nc_p_accept(p, NC_T_KW_CONSTEXPR)) {
-                nc_parse_type(p);
-                if (!nc_p_accept(p, NC_T_IDENT)) nc_p_expected(p, "a constant parameter name");
-            } else if (nc_p_accept(p, NC_T_IDENT)) {
+                gp.kind = NC_GP_CONST;
+                gp.type = nc_parse_type(p);
+                if (nc_p_at(p, NC_T_IDENT)) gp.name = nc_p_advance(p)->v.sym;
+                else nc_p_expected(p, "a constant parameter name");
+            } else if (nc_p_at(p, NC_T_LIFETIME)) {
+                gp.kind = NC_GP_LIFETIME;
+                gp.name = nc_p_advance(p)->v.sym;
+            } else if (nc_p_at(p, NC_T_IDENT)) {
+                gp.kind = NC_GP_TYPE;
+                gp.name = nc_p_advance(p)->v.sym;
                 if (nc_p_accept(p, NC_T_COLON)) {
+                    NC_VEC(nc_path) bs = {0};
                     do {
-                        nc_path bound;
+                        nc_path bound = {0};
                         parse_path(p, &bound);
+                        nc_vec_push(&bs, bound);
                     } while (nc_p_accept(p, NC_T_PLUS) && !p->panic);
+                    gp.nbounds = (uint32_t)bs.len;
+                    gp.bounds = nc_arena_memdup(&p->s->arena, bs.data, bs.len * sizeof *bs.data);
+                    nc_vec_free(&bs);
                 }
             } else {
                 nc_p_expected(p, "a generic parameter");
                 break;
             }
-            n++;
+            gp.span = nc_span_join(gp.span, nc_p_prev(p)->span);
+            nc_vec_push(&ps, gp);
         } while (nc_p_accept(p, NC_T_COMMA) && !p->panic);
     }
     nc_p_expect(p, NC_T_GT, "'>' to close the generic parameter list");
-    d->u.fn.ngeneric = n ? n : 1;
-    d->u.fn.generic_span = nc_span_join(open->span, nc_p_prev(p)->span);
+    g->n = (uint32_t)ps.len;
+    g->params = ps.len ? nc_arena_memdup(&p->s->arena, ps.data, ps.len * sizeof *ps.data) : NULL;
+    g->span = nc_span_join(open->span, nc_p_prev(p)->span);
+    if (!g->n) {
+        /* `<>`: keep the span so that sema can reject it */
+        g->params = nc_arena_alloc(&p->s->arena, sizeof *g->params);
+        memset(g->params, 0, sizeof *g->params);
+        g->params[0].kind = NC_GP_TYPE;
+        g->params[0].span = g->span;
+        g->n = 1;
+    }
+    nc_vec_free(&ps);
 }
 
 static void parse_params(nc_parser *p, nc_decl *d)
@@ -157,7 +181,7 @@ static nc_decl *parse_function(nc_parser *p, nc_decl *d)
             nc_diag_help(&p->s->diag, "module-level variables are declared with `static` (Phase 4)");
         return d;
     }
-    if (nc_p_at(p, NC_T_LT)) parse_generic_params(p, d);
+    if (nc_p_at(p, NC_T_LT)) parse_generic_params(p, &d->u.fn.gen);
     if (!nc_p_expect(p, NC_T_LPAREN, "'(' after the function name")) return d;
     parse_params(p, d);
     if (p->panic) return d;
@@ -182,10 +206,7 @@ static void parse_aggregate(nc_parser *p, nc_decl *d, bool is_union)
     d->u.agg.name = name->v.sym;
     d->u.agg.name_span = name->span;
     if (nc_p_at(p, NC_T_LT)) {
-        nc_decl tmp = {0};
-        parse_generic_params(p, &tmp);
-        d->u.agg.ngeneric = tmp.u.fn.ngeneric;
-        d->u.agg.generic_span = tmp.u.fn.generic_span;
+        parse_generic_params(p, &d->u.agg.gen);
     }
     if (!is_union && nc_p_accept(p, NC_T_SEMI)) {
         d->u.agg.opaque = true;
@@ -299,10 +320,7 @@ static void parse_impl(nc_parser *p, nc_decl *d)
     d->kind = NC_D_IMPL;
     nc_p_advance(p); /* impl */
     if (nc_p_at(p, NC_T_LT)) {
-        nc_decl tmp = {0};
-        parse_generic_params(p, &tmp);
-        d->u.impl.ngeneric = tmp.u.fn.ngeneric;
-        d->u.impl.generic_span = tmp.u.fn.generic_span;
+        parse_generic_params(p, &d->u.impl.gen);
     }
     nc_type_expr *first = nc_parse_type(p);
     if (nc_p_accept(p, NC_T_KW_FOR)) {

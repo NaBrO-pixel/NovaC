@@ -8,7 +8,7 @@ enum code : c_int { ok, bad }
 extern "C" {
     static color plain_enum;                    // ERROR E7030
     static code typed_enum;
-    static i32& a_ref;                          // ERROR E9001
+    static i32& a_ref;                          // ERROR E5023
     static @callconv(c) void fn() handler;      // ERROR E7030
     static i32 fn() nova_fn;                    // ERROR E7030
     @export("x") static c_int exported;         // ERROR E3041

@@ -213,6 +213,10 @@ suite the runner already has, rather than a separate `tests/borrow/`), and
 `tests/run/{methods,drops,borrows}.nc` are programs that must be
 accepted and run. Definite initialisation was brought forward to Phase 3
 (D-041).
+**5b is complete** (D-055): lifetime syntax `T&'a`, lifetime parameters
+on functions, structs and `impl` blocks, references in structs, and the
+borrow checker following them across calls (`tests/run/lifetimes.nc`,
+`tests/diag/lifetimes*.nc`).
 A 30-minute libFuzzer run of the front end, including the NIR analyses,
 completed with no findings (7.2 million inputs), after a fix for the one
 bug an earlier run found.

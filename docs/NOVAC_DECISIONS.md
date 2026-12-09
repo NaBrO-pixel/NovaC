@@ -1143,6 +1143,59 @@ lifetimes and slices remain Phase 5b / Phase 6.
 
 ---
 
+## D-055 — Explicit lifetimes and references in structs (Phase 5b)
+
+**Status:** Accepted (resolves Q-07).
+
+**Context.** Elision (D-054) cannot express a function returning one of
+two references, and a struct cannot hold a reference at all.
+
+**Options.**
+1. Lifetimes as part of the type: `const i32&'a` and `const i32&'b` are
+   different types, unified by inference everywhere.
+2. Lifetimes as annotations on signatures and struct declarations only:
+   types stay lifetime-free (a reference type is the same whatever its
+   lifetime), and the borrow checker reads, per function, which
+   parameters its result may borrow from.
+3. No syntax; infer relations across function bodies.
+
+**Decision.** Option 2. Option 1 needs region inference and variance in
+every type comparison; option 3 makes a signature depend on its body.
+- Syntax (Q-07): a lifetime token `'a` (a quote and an identifier with
+  no closing quote); `T&'a` / `const T&'a`; lifetime parameters among the
+  generic parameters of functions, structs, unions and `impl` blocks
+  (`const T&'a f<'a>(...)`, `struct View<'a>`, `impl<'a> View<'a>`);
+  lifetime arguments `View<'a>`. `'static` is always in scope.
+- Undeclared lifetimes are E3044; the wrong number of lifetime arguments
+  is E4096; duplicates are E3002.
+- A reference with an elided lifetime may be the type of a parameter, a
+  local or a result, as before. In a field, array, pointer or static it
+  must name a lifetime, and a field of a type with lifetime parameters
+  must give them (E5023). A local may omit a type's lifetime arguments.
+- A function's result may borrow from the parameters whose types name one
+  of the result's lifetimes. If the result has an elided lifetime, it
+  borrows from the `self` reference, or else from the one parameter that
+  holds references (E5022 when there is not exactly one).
+- Borrow checking (D-054) treats every local whose type holds a reference
+  (a reference, or a struct or array containing one) like a reference
+  local: an aggregate holds the loans of its elements, a field read
+  passes on the struct's loans, `&(*r).f` the loans of r, and a call
+  result the loans of the arguments it may borrow from.
+- Each parameter holding references gets an *origin* on entry. A result
+  that may hold the origin of a parameter it is not allowed to borrow
+  from is E5024. Origins never conflict with accesses.
+- A value stored through a reference (`out->p = &x`) must not borrow a
+  local (E5025): the place it is stored in may outlive the function.
+
+**Consequences.** `View<'a>`-style borrowing structs, functions choosing
+between references, and methods returning references with the struct's
+lifetime are checked. Lifetimes are not compared with each other (no
+`'a: 'b` bounds); a result that names several lifetimes borrows from all
+their parameters. Statics holding references, and lifetimes in function
+pointer types, remain unsupported (E4082 / E3044).
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.
@@ -1155,7 +1208,7 @@ These are **Open** and need an owner decision. They do not block Phase 2.
 | Q-04 | Should LibNovaC/NovarisOS rename their `NOVAC_*` build variables (e.g. to `LIBNOVAC_*`) to remove ambiguity? Outside this repository; recommended. | Nothing in NovaC |
 | Q-05 | Closures / lambdas: capture semantics and whether they allocate. | Phase 6 (`std.thread` ergonomics) |
 | Q-06 | General tagged unions (sum types) beyond `optional`/`result`: syntax and pattern matching. | Phase 6 |
-| Q-07 | Explicit lifetime annotation syntax (provisionally `T&'a`). | Phase 5b |
+| Q-07 | Explicit lifetime annotation syntax: resolved by D-055 (`T&'a`). | — |
 | Q-08 | Package manifest and dependency fetching (a `nova.toml`?) vs. plain search paths. | Phase 6 |
 | Q-09 | Interface objects / dynamic dispatch (D-033). | Phase 6 |
 | Q-10 | Async design (D-029). | Phase 8 |

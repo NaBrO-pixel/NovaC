@@ -37,7 +37,7 @@ static nc_span span(lexer *lx, uint32_t lo, uint32_t hi)
     return (nc_span){lx->file, lo, hi};
 }
 
-static int peek(lexer *lx, uint32_t ahead)
+static int peek(const lexer *lx, uint32_t ahead)
 {
     uint32_t p = lx->pos + ahead;
     return p < lx->len ? (unsigned char)lx->src[p] : -1;
@@ -435,6 +435,15 @@ static void string_lit(lexer *lx, uint32_t lo, nc_tok kind)
     nc_vec_free(&buf);
 }
 
+/* `'a` (Q-07): a quote, an identifier and no closing quote (`'a'` is a character). */
+static bool is_lifetime(const lexer *lx)
+{
+    if (!is_ident_start(peek(lx, 1))) return false;
+    uint32_t p = lx->pos + 1;
+    while (p < lx->len && is_ident_char(lx->src[p])) p++;
+    return !(p < lx->len && lx->src[p] == '\'');
+}
+
 static void char_lit(lexer *lx)
 {
     uint32_t lo = lx->pos;
@@ -615,6 +624,11 @@ nc_token_list nc_lex(nc_session *s, uint32_t file)
             identifier(&lx);
         } else if (c == '"') {
             string_lit(&lx, lx.pos, NC_T_STRING_LIT);
+        } else if (c == '\'' && is_lifetime(&lx)) {
+            uint32_t lo = lx.pos++;
+            while (is_ident_char(peek(&lx, 0))) lx.pos++;
+            nc_token *t = push(&lx, NC_T_LIFETIME, lo);
+            t->v.sym = nc_intern(&lx.s->strtab, lx.src + lo + 1, lx.pos - lo - 1);
         } else if (c == '\'') {
             char_lit(&lx);
         } else if (!punct(&lx)) {
@@ -684,6 +698,7 @@ void nc_lex_dump(nc_session *s, nc_token_list toks, FILE *out)
             if (t->v.f.suffix) fprintf(out, " %s", nc_suffix_name(t->v.f.suffix));
             break;
         case NC_T_CHAR_LIT: fprintf(out, "char %u", (unsigned)t->v.ch); break;
+        case NC_T_LIFETIME: fprintf(out, "'%s", nc_sym_str(&s->strtab, t->v.sym)); break;
         case NC_T_STRING_LIT:
         case NC_T_CSTRING_LIT:
             fputs(t->kind == NC_T_STRING_LIT ? "string " : "cstring ", out);

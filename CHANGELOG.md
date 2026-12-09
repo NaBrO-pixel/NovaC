@@ -6,6 +6,19 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — explicit lifetimes and references in structs (Phase 5b, D-055)
+
+- Lifetime syntax `const T&'a`, lifetime parameters on functions, structs,
+  unions and `impl` blocks (`View<'a>`, `impl<'a> View<'a>`), `'static`.
+- A result borrows from the parameters whose types name one of its
+  lifetimes; returning anything else is E5024. Elision now also covers a
+  struct parameter that holds references.
+- Structs and arrays can hold references; the borrow checker follows the
+  loans through aggregates, field reads and calls. Storing a borrowed
+  local through a reference is E5025.
+- New diagnostics E3044, E4096, E5023 (which replaces E9001 for references
+  in fields, arrays and pointers), E5024, E5025.
+
 ### Added — `@overflow` and bounds-check elimination (Phase 5a-4)
 
 - `@overflow(wrap)` on a function or module (controlled and kernel

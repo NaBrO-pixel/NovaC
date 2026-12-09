@@ -18,6 +18,7 @@
     X(INT_LIT, "integer literal") \
     X(FLOAT_LIT, "floating-point literal") \
     X(CHAR_LIT, "character literal") \
+    X(LIFETIME, "lifetime") \
     X(STRING_LIT, "string literal") \
     X(CSTRING_LIT, "C string literal")
 
@@ -83,7 +84,7 @@ typedef struct nc_token {
     nc_span span;
     bool joint; /* the next token starts immediately after this one */
     union {
-        nc_sym sym; /* IDENT; STRING_LIT/CSTRING_LIT decoded bytes */
+        nc_sym sym; /* IDENT; LIFETIME (without the quote); STRING_LIT/CSTRING_LIT decoded bytes */
         struct {
             uint64_t value;
             nc_suffix suffix;

@@ -449,6 +449,7 @@ here:
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
 | E3043 | `@config` on a constexpr that is not an integer, `bool` or `const c_char*`, or a `-D` value that is not valid for its type |
+| E3044 | undeclared lifetime |
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |

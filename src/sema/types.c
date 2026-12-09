@@ -235,6 +235,17 @@ bool nc_ty_is_copy(const nc_type *t)
     }
 }
 
+bool nc_ty_has_ref(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_REF: return true;
+    case NC_TY_ARRAY: return nc_ty_has_ref(t->elem);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION: return t->agg->has_refs;
+    default: return false;
+    }
+}
+
 bool nc_ty_moves(const nc_type *t)
 {
     return !nc_ty_is_ref(t) && !nc_ty_is_copy(t);

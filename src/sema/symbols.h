@@ -41,6 +41,11 @@ typedef struct nc_fn_info {
     bool panic_handler; /* @panic_handler: __nova_panic calls it (NOVAC_ABI.md §9.1) */
     bool noreturn;      /* @noreturn: never returns to its caller (checked, E4061, unless imported) */
     bool overflow_wrap; /* @overflow(wrap), its own or the module's: `+ - *`, `++ --` and `-x` wrap (D-016) */
+    /* D-055: ret_borrows[i] when the result may borrow from parameter i
+     * (they share a lifetime, or elision picked it); NULL when the result
+     * holds no reference. */
+    bool *ret_borrows;
+    const nc_generics *lifetimes; /* the lifetimes in scope in its signature and body */
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant

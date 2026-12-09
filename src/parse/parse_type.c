@@ -83,7 +83,10 @@ bool nc_parse_generic_args(nc_parser *p, nc_generic_arg **out, uint32_t *n)
     if (!nc_p_at(p, NC_T_GT)) {
         do {
             nc_generic_arg a = {0};
-            if (nc_p_at(p, NC_T_INT_LIT)) {
+            a.span = nc_p_cur(p)->span;
+            if (nc_p_at(p, NC_T_LIFETIME)) {
+                a.lifetime = nc_p_advance(p)->v.sym;
+            } else if (nc_p_at(p, NC_T_INT_LIT)) {
                 /* Only the literal: `f::<u32, 4>(x)` must not parse `4 > (x)`. */
                 const nc_token *t = nc_p_advance(p);
                 a.expr = nc_p_expr(p, NC_E_INT, t->span);
@@ -96,6 +99,7 @@ bool nc_parse_generic_args(nc_parser *p, nc_generic_arg **out, uint32_t *n)
             } else {
                 a.type = nc_parse_type(p);
             }
+            a.span = nc_span_join(a.span, nc_p_prev(p)->span);
             nc_vec_push(&args, a);
         } while (nc_p_accept(p, NC_T_COMMA));
     }
@@ -193,6 +197,11 @@ nc_type_expr *nc_parse_type(nc_parser *p)
             nc_p_advance(p);
             n = nc_p_type_node(p, ptr ? NC_TE_PTR : NC_TE_REF, nc_span_join(t->span, nc_p_prev(p)->span));
             n->u.inner = t;
+            if (!ptr && nc_p_at(p, NC_T_LIFETIME)) {
+                n->lifetime = nc_p_cur(p)->v.sym;
+                n->lt_span = nc_p_advance(p)->span;
+                n->span = nc_span_join(n->span, n->lt_span);
+            }
             if (nc_p_accept(p, NC_T_KW_CONST)) {
                 n->is_const = true;
                 n->span = nc_span_join(n->span, nc_p_prev(p)->span);

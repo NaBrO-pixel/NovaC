@@ -38,7 +38,22 @@ static void generic_args(dumper *d, const nc_generic_arg *args, uint32_t n)
     for (uint32_t i = 0; i < n; i++) {
         fputc(' ', d->out);
         if (args[i].type) type_expr(d, args[i].type);
+        else if (args[i].lifetime) fprintf(d->out, "'%s", sym(d, args[i].lifetime));
         else expr(d, args[i].expr);
+    }
+    fputc(')', d->out);
+}
+
+static void generics(dumper *d, const nc_generics *g)
+{
+    if (!g->n) return;
+    fputs(" (generics", d->out);
+    for (uint32_t i = 0; i < g->n; i++) {
+        const nc_generic_param *gp = &g->params[i];
+        if (gp->kind == NC_GP_LIFETIME) fprintf(d->out, " '%s", sym(d, gp->name));
+        else if (gp->kind == NC_GP_CONST) fprintf(d->out, " (constexpr %s)", gp->name ? sym(d, gp->name) : "?");
+        else fprintf(d->out, " %s", gp->name ? sym(d, gp->name) : "?");
+        if (gp->kind == NC_GP_TYPE && gp->nbounds) fprintf(d->out, ":%u", gp->nbounds);
     }
     fputc(')', d->out);
 }
@@ -67,6 +82,7 @@ static void type_expr(dumper *d, const nc_type_expr *t)
     case NC_TE_REF:
         fputs(t->kind == NC_TE_PTR ? "(ptr " : "(ref ", d->out);
         type_expr(d, t->u.inner);
+        if (t->lifetime) fprintf(d->out, " '%s", sym(d, t->lifetime));
         fputc(')', d->out);
         break;
     case NC_TE_ARRAY:
@@ -460,7 +476,7 @@ static void fn_decl(dumper *d, const nc_decl *dc, int depth)
     }
     if (dc->u.fn.is_unsafe) fputs(" unsafe", d->out);
     attrs(d, dc->attrs, dc->nattrs);
-    if (dc->u.fn.ngeneric) fprintf(d->out, " (generics %u)", dc->u.fn.ngeneric);
+    generics(d, &dc->u.fn.gen);
     fputs(" (ret ", d->out);
     type_expr(d, dc->u.fn.ret);
     fputs(") (params", d->out);
@@ -489,7 +505,7 @@ static void decl(dumper *d, const nc_decl *dc)
         fprintf(d->out, "(%s %s", dc->kind == NC_D_STRUCT ? "struct" : "union", sym(d, dc->u.agg.name));
         if (dc->is_public) fputs(" public", d->out);
         attrs(d, dc->attrs, dc->nattrs);
-        if (dc->u.agg.ngeneric) fprintf(d->out, " (generics %u)", dc->u.agg.ngeneric);
+        generics(d, &dc->u.agg.gen);
         if (dc->u.agg.opaque) fputs(" opaque", d->out);
         for (uint32_t i = 0; i < dc->u.agg.nfields; i++) {
             const nc_field_decl *f = &dc->u.agg.fields[i];
@@ -540,7 +556,10 @@ static void decl(dumper *d, const nc_decl *dc)
         return;
     case NC_D_IMPL:
         fputs("(impl ", d->out);
-        if (dc->u.impl.ngeneric) fprintf(d->out, "(generics %u) ", dc->u.impl.ngeneric);
+        if (dc->u.impl.gen.n) {
+            generics(d, &dc->u.impl.gen);
+            fputc(' ', d->out);
+        }
         if (dc->u.impl.iface) {
             type_expr(d, dc->u.impl.iface);
             fputs(" for ", d->out);

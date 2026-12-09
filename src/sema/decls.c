@@ -364,10 +364,24 @@ static const nc_type *array_type(nc_sema *sm, const nc_type_expr *te, bool *is_c
     return nc_ty_array(sm->s, elem, len->cval.mag);
 }
 
+static const nc_type *fn_type_inner(nc_sema *sm, const nc_type_expr *te, bool *is_const);
+
 /* `R fn(P...)` (D-049): never null; nullable ones wait for optional<>. */
 static const nc_type *fn_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     sm->allow_ref = false;
+    const nc_generics *outer = sm->lt_scope;
+    bool in_field = sm->lt_in_field;
+    sm->lt_scope = NULL; /* a function type's references are not tied to the enclosing ones */
+    sm->lt_in_field = false;
+    const nc_type *t = fn_type_inner(sm, te, is_const);
+    sm->lt_scope = outer;
+    sm->lt_in_field = in_field;
+    return t;
+}
+
+static const nc_type *fn_type_inner(nc_sema *sm, const nc_type_expr *te, bool *is_const)
+{
     bool c;
     const nc_type *ret = nc_sema_value_type(sm, te->u.fn.ret, &c, true, "a return value");
     /* `const R fn(P)`: a result is a value, so the `const` makes the pointer immutable */
@@ -395,6 +409,83 @@ static const nc_type *fn_type(nc_sema *sm, const nc_type_expr *te, bool *is_cons
     return t;
 }
 
+/* ---- lifetimes (D-055) ---------------------------------------------------------------- */
+
+uint32_t nc_sema_agg_lifetimes(const nc_aggregate *agg)
+{
+    uint32_t n = 0;
+    if (agg->decl && agg->decl->kind != NC_D_TYPEDEF)
+        for (uint32_t i = 0; i < agg->decl->u.agg.gen.n; i++)
+            if (agg->decl->u.agg.gen.params[i].kind == NC_GP_LIFETIME) n++;
+    return n;
+}
+
+bool nc_sema_lifetime(nc_sema *sm, nc_sym name, nc_span span)
+{
+    if (strcmp(nc_sema_sym(sm, name), "static") == 0) return true;
+    const nc_generics *g = sm->lt_scope;
+    for (uint32_t i = 0; g && i < g->n; i++)
+        if (g->params[i].kind == NC_GP_LIFETIME && g->params[i].name == name) {
+            if (i < 64) sm->lt_used |= (uint64_t)1 << i;
+            return true;
+        }
+    nc_diag_error(NC_DIAG(sm), span, "E3044", "undeclared lifetime '%s", nc_sema_sym(sm, name));
+    nc_diag_help(NC_DIAG(sm), "declare it with the function's or the type's generic parameters: `<'%s>`", nc_sema_sym(sm, name));
+    return false;
+}
+
+bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what)
+{
+    for (uint32_t i = 0; i < g->n; i++) {
+        const nc_generic_param *gp = &g->params[i];
+        if (gp->kind != NC_GP_LIFETIME) {
+            nc_diag_error(NC_DIAG(sm), gp->span, "E9001", "%s are not implemented in this version (Phase 6)", what);
+            return false;
+        }
+        if (strcmp(nc_sema_sym(sm, gp->name), "static") == 0) {
+            nc_diag_error(NC_DIAG(sm), gp->span, "E3002", "'static is not a lifetime parameter; it is always in scope");
+            return false;
+        }
+        for (uint32_t k = 0; k < i; k++)
+            if (g->params[k].name == gp->name) {
+                nc_diag_error(NC_DIAG(sm), gp->span, "E3002", "duplicate lifetime parameter '%s", nc_sema_sym(sm, gp->name));
+                return false;
+            }
+    }
+    if (g->n > 64) {
+        nc_diag_error(NC_DIAG(sm), g->span, "E4089", "at most 64 lifetime parameters");
+        return false;
+    }
+    return true;
+}
+
+/* `View<'a>` (or `View`, eliding them) for a type with lifetime parameters. */
+static bool lifetime_args(nc_sema *sm, const nc_type_expr *te, const nc_type *t)
+{
+    uint32_t want = (t->kind == NC_TY_STRUCT || t->kind == NC_TY_UNION) ? nc_sema_agg_lifetimes(t->agg) : 0;
+    uint32_t got = te->u.path.nargs;
+    if (got == 0) {
+        if (!want) return true;
+        if (sm->lt_in_field) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E5023", "'%s' holds references: a field of this type needs its lifetimes",
+                          nc_type_name(t));
+            nc_diag_help(NC_DIAG(sm), "write them, as in `%s<'a>`", nc_type_name(t));
+            return false;
+        }
+        sm->lt_elided = true;
+        return true;
+    }
+    if (got != want) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4096", "'%s' takes %u lifetime argument%s, not %u", nc_type_name(t), want,
+                      want == 1 ? "" : "s", got);
+        return false;
+    }
+    bool ok = true;
+    for (uint32_t i = 0; i < got; i++)
+        if (!nc_sema_lifetime(sm, te->u.path.args[i].lifetime, te->u.path.args[i].span)) ok = false;
+    return ok;
+}
+
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     *is_const = te->is_const;
@@ -408,7 +499,11 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
     case NC_TE_ERROR: return nc_ty_error();
     case NC_TE_ARRAY: return array_type(sm, te, is_const);
     case NC_TE_SELF:
-        if (sm->self_type) return sm->self_type;
+        if (sm->self_type) {
+            sm->lt_used |= sm->self_lts;
+            if (sm->self_elided) sm->lt_elided = true;
+            return sm->self_type;
+        }
         nc_diag_error(NC_DIAG(sm), te->span, "E3001", "`Self` names the type of an impl block; there is none here");
         return nc_ty_error();
     case NC_TE_PTR: {
@@ -420,18 +515,27 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         return nc_ty_ptr(sm->s, inner, pointee_const);
     }
     case NC_TE_REF: {
-        /* A reference is the type of a parameter, a local or a result
-         * (D-054); in a field, array or pointer it needs explicit lifetimes. */
+        /* A reference with an elided lifetime is the type of a parameter, a
+         * local or a result (D-054); anywhere else it names its lifetime
+         * (D-055): `const T&'a`. */
         bool allowed = sm->allow_ref;
         sm->allow_ref = false;
         bool shared;
         const nc_type *inner = nc_sema_resolve_type(sm, te->u.inner, &shared);
         if (nc_ty_is_error(inner)) return inner;
-        if (!allowed) {
-            nc_diag_error(NC_DIAG(sm), te->span, "E9001",
-                          "a reference can only be the type of a parameter, a local variable or a result in this version (Phase 5b: lifetimes)");
-            nc_diag_help(NC_DIAG(sm), "use a raw pointer in unsafe code until references can be stored (Phase 5b)");
+        if (te->lifetime) {
+            if (!nc_sema_lifetime(sm, te->lifetime, te->lt_span)) return nc_ty_error();
+        } else if (!allowed) {
+            if (sm->lt_in_field) {
+                nc_diag_error(NC_DIAG(sm), te->span, "E5023", "a reference stored in a field needs a lifetime");
+                nc_diag_help(NC_DIAG(sm), "declare one on the type and use it: `struct View<'a> { const i32&'a p; }`");
+            } else {
+                nc_diag_error(NC_DIAG(sm), te->span, "E5023", "a reference here needs a lifetime");
+                nc_diag_help(NC_DIAG(sm), "name a lifetime parameter, as in `const i32&'a`, or 'static");
+            }
             return nc_ty_error();
+        } else {
+            sm->lt_elided = true;
         }
         if (nc_ty_is_void(inner)) {
             nc_diag_error(NC_DIAG(sm), te->span, "E4005", "a reference to 'void' is not a type");
@@ -461,7 +565,10 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'mmio' is not implemented in this version (Phase 7)");
             return nc_ty_error();
         }
-        if (te->u.path.nargs) {
+        bool only_lifetimes = true;
+        for (uint32_t i = 0; i < te->u.path.nargs; i++)
+            if (!te->u.path.args[i].lifetime) only_lifetimes = false;
+        if (!only_lifetimes) {
             what = "generic types are";
             phase = 6;
             break;
@@ -469,7 +576,7 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         nc_module_sym *ms = nc_sema_find_module_sym(sm, p->parts[0]);
         if (ms) {
             const nc_type *t = nc_sema_msym_type(sm, ms);
-            if (t) return t;
+            if (t) return lifetime_args(sm, te, t) ? t : nc_ty_error();
             nc_diag_error(NC_DIAG(sm), te->span, "E3006", "'%s' is not a type", first);
             return nc_ty_error();
         }
@@ -511,10 +618,12 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     agg->packed = flags & NC_ATTR_PACKED;
     agg->nocopy = flags & NC_ATTR_NOCOPY;
     bool failed = false;
-    if (d->u.agg.ngeneric) {
-        nc_diag_error(NC_DIAG(sm), d->u.agg.generic_span, "E9001", "generic types are not implemented in this version (Phase 6)");
-        failed = true;
-    }
+    if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types")) failed = true;
+    const nc_generics *outer = sm->lt_scope;
+    bool in_field = sm->lt_in_field;
+    uint64_t outer_used = sm->lt_used; /* completing a type in the middle of resolving another */
+    bool outer_elided = sm->lt_elided;
+    sm->lt_scope = &d->u.agg.gen;
     agg->nfields = d->u.agg.nfields;
     agg->fields = nc_arena_alloc(&sm->s->arena, (agg->nfields ? agg->nfields : 1) * sizeof *agg->fields);
     for (uint32_t i = 0; i < agg->nfields; i++) {
@@ -530,7 +639,11 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
             }
         nc_sema_attrs(sm, fd->attrs, fd->nattrs, 0);
         bool c;
+        sm->lt_in_field = true;
+        sm->lt_used = 0;
         const nc_type *t = nc_sema_resolve_type(sm, fd->type, &c);
+        sm->lt_in_field = false;
+        if (!nc_ty_is_error(t) && nc_ty_has_ref(t)) agg->has_refs = true;
         if (!nc_ty_is_error(t) && nc_ty_is_void(t)) {
             nc_diag_error(NC_DIAG(sm), fd->span, "E4005", "field '%s' cannot have type 'void'", nc_sema_sym(sm, fd->name));
             t = nc_ty_error();
@@ -539,6 +652,10 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
         if (nc_ty_is_error(t)) failed = true;
         f->type = t;
     }
+    sm->lt_scope = outer;
+    sm->lt_in_field = in_field;
+    sm->lt_used = outer_used;
+    sm->lt_elided = outer_elided;
     if (failed) {
         agg->state = NC_LAYOUT_FAILED;
         return;

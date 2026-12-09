@@ -3,7 +3,7 @@
     (block
       (return (member (name s) len))))
   (fn printf extern "C" unsafe (ret i32) (params (param (ptr (const u8)) fmt) ...) -)
-  (fn max (generics 2) (ret (path T)) (params (param (path T) a) (param (path T) b))
+  (fn max (generics T:2 (constexpr N)) (ret (path T)) (params (param (path T) a) (param (path T) b))
     (block
       (return (cond (binary > (name a) (name b)) (name a) (name b)))))
   (fn types (ret void) (params (param (ptr u8) p) (param (ptr (const u8)) q) (param (const (ptr u8)) r) (param (ptr (const (ptr (const u8)))) s) (param (array (array i32 (int 4)) (int 2)) m) (param (fn-type i32 (params i32 i32)) cb) (param (ptr (fn-type void (params))) pcb) (param (path optional (args (path slice (args u8)))) o) (param Self me) (param (path a.b.C) qualified))
