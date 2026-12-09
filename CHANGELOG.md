@@ -6,6 +6,21 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — generic functions and interfaces (Phase 6, D-061)
+
+- `R f<T: I + Copy>(...)`: type parameters with interface bounds, checked
+  once at the definition (moves too), inferred at calls or given with
+  `f::<T>(...)`, compiled once per list of type arguments.
+- `interface I { R m(const Self& self, ...); }` and `impl I for T`, checked
+  against the interface; the built-in `Copy` bound.
+- New diagnostics E4100–E4104.
+
+### Fixed
+
+- `x.is_some()`, `is_none()`, `is_ok()` and `is_err()` no longer move a
+  non-Copy `x`.
+- The note on E5001 points at the first move, not at the use.
+
 ### Added — C headers for exports (Phase 6, D-060)
 
 - `ncc --emit=c-header` writes a C (and C++) header declaring a module's

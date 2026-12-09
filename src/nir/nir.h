@@ -262,6 +262,9 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n);
  * drop flag where on some - and runs every destructor a value's fields
  * need after its own. Run after the analyses have accepted the module. */
 void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m);
+/* Removes the functions lowered only for the checks: generic functions and
+ * the methods their bounds declare (D-061). */
+void nc_nir_strip_analysis_only(nc_nir_module *m);
 
 /* --emit=nir */
 void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out);

@@ -745,7 +745,9 @@ static nc_operand lower_variant_builtin(lowerer *lx, nc_expr *e)
         if (e->u.builtin.operand) v = lower_expr(lx, e->u.builtin.operand);
         return make_variant(lx, e->type, k == NC_BUILTIN_ERR, e->u.builtin.operand ? &v : NULL, e->span);
     }
-    nc_place p = variant_place(lx, e->u.builtin.operand);
+    /* is_some() and the like only read the tag: they do not consume x. */
+    bool test_only = k == NC_BUILTIN_IS_SOME || k == NC_BUILTIN_IS_NONE || k == NC_BUILTIN_IS_OK || k == NC_BUILTIN_IS_ERR;
+    nc_place p = test_only ? place_of(lx, e->u.builtin.operand) : variant_place(lx, e->u.builtin.operand);
     nc_operand ok = variant_test(lx, p, e->span);
     const nc_type *b = nc_ty_prim(NC_PRIM_BOOL);
     bool opt = nc_ty_is_optional(p.type);
@@ -1717,8 +1719,9 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         f->ret = f->info->ret;
         f->nparams = d->u.fn.nparams;
         f->is_c = f->info->is_c;
-        f->is_import = f->info->is_import;
+        f->is_import = f->info->is_import || !d->u.fn.body; /* a bound's method has no body (D-061) */
         if (f->is_c) f->is_public = true; /* C symbols are external */
+        if (f->info->generic) f->is_public = false; /* an instance: local to the module for now (D-061) */
         if (f->info->owner) f->owner = f->info->owner->name; /* mangled as Type.method (NOVAC_ABI.md §7) */
         nm->fns[nm->nfns++] = f;
     }

@@ -1,0 +1,504 @@
+/* Generic functions, interfaces and bounds (NOVAC_TYPE_SYSTEM.md §7,
+ * D-033, D-061).
+ *
+ * A generic function is checked once, with each type parameter an
+ * NC_TY_PARAM type that allows only what its bounds provide: an
+ * interface's methods are declared as methods of the parameter type. A
+ * call infers or resolves the type arguments, checks the bounds, and
+ * creates (or reuses) an instance: a copy of the parsed declaration,
+ * declared and checked with the parameter names bound to the arguments,
+ * then lowered like any function. Inside a generic body, a call whose type
+ * arguments involve the body's own parameters is only type-checked. */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sema/sema_internal.h"
+
+#define MAX_INST_DEPTH 64
+
+static nc_iface copy_iface = {.is_copy = true, .display = "Copy"};
+
+nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
+{
+    const char *name = nc_sema_sym(sm, p->parts[0]);
+    if (p->count > 1) {
+        nc_diag_error(NC_DIAG(sm), p->span, "E9001", "interfaces from other modules are not implemented in this version (Phase 6)");
+        return NULL;
+    }
+    nc_module_sym *ms = nc_sema_find_module_sym(sm, p->parts[0]);
+    if (ms && ms->kind == NC_MSYM_IFACE) return ms->info;
+    if (ms) {
+        nc_diag_error(NC_DIAG(sm), p->span, "E4104", "'%s' is not an interface; a bound must name one", name);
+        return NULL;
+    }
+    if (strcmp(name, "Copy") == 0) return &copy_iface;
+    nc_diag_error(NC_DIAG(sm), p->span, "E3001", "unknown interface '%s'", name);
+    return NULL;
+}
+
+bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
+{
+    (void)sm;
+    if (nc_ty_is_error(t)) return true;
+    if (ifc->is_copy) return nc_ty_is_copy(t);
+    if (t->kind == NC_TY_PARAM) {
+        for (uint32_t i = 0; i < t->nbounds; i++)
+            if (t->bounds[i] == ifc) return true;
+        return false;
+    }
+    for (size_t i = 0; i < ifc->impls.len; i++)
+        if (ifc->impls.data[i] == t) return true;
+    return false;
+}
+
+/* ---- substitution and inference ------------------------------------------------------------ */
+
+const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const *from, const nc_type *const *to, uint32_t n)
+{
+    nc_session *s = sm->s;
+    switch (t->kind) {
+    case NC_TY_PARAM:
+        for (uint32_t i = 0; i < n; i++)
+            if (from[i] == t) return to[i];
+        return t;
+    case NC_TY_PTR: return nc_ty_ptr(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
+    case NC_TY_REF: return nc_ty_ref(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
+    case NC_TY_SLICE: return nc_ty_slice(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
+    case NC_TY_ARRAY: return nc_ty_array(s, nc_sema_subst(sm, t->elem, from, to, n), t->len);
+    case NC_TY_OPTIONAL: return nc_ty_optional(s, nc_sema_subst(sm, t->elem, from, to, n));
+    case NC_TY_RESULT:
+        return nc_ty_result(s, nc_sema_subst(sm, t->elem, from, to, n), nc_sema_subst(sm, t->err, from, to, n));
+    case NC_TY_FN: {
+        const nc_type **ps = nc_xcalloc(t->nparams ? t->nparams : 1, sizeof *ps);
+        for (uint32_t i = 0; i < t->nparams; i++) ps[i] = nc_sema_subst(sm, t->params[i], from, to, n);
+        const nc_type *r = nc_ty_fn(s, nc_sema_subst(sm, t->elem, from, to, n), ps, t->nparams, t->c_conv);
+        free(ps);
+        return r;
+    }
+    default: return t;
+    }
+}
+
+/* Binds the parameters `from` that `pat` uses to the parts of `act`.
+ * With `defaults`, untyped literals count as i32 / f64. */
+static void unify(const nc_type *pat, const nc_type *act, const nc_type *const *from, const nc_type **out, uint32_t n,
+                  bool defaults)
+{
+    if (!act || nc_ty_is_error(act)) return;
+    if (pat->kind == NC_TY_PARAM) {
+        if (act->kind == NC_TY_UNTYPED_INT) act = defaults ? nc_ty_prim(NC_PRIM_I32) : NULL;
+        else if (act->kind == NC_TY_UNTYPED_FLOAT) act = defaults ? nc_ty_prim(NC_PRIM_F64) : NULL;
+        else if (act->kind == NC_TY_NULL) act = NULL;
+        for (uint32_t i = 0; act && i < n; i++)
+            if (from[i] == pat && !out[i]) out[i] = act;
+        return;
+    }
+    /* `&arr` passed for a slice: the element type. */
+    if (pat->kind == NC_TY_SLICE && act->kind == NC_TY_REF && act->elem->kind == NC_TY_ARRAY) {
+        unify(pat->elem, act->elem->elem, from, out, n, defaults);
+        return;
+    }
+    /* `&x` passed for a pointer. */
+    if (pat->kind == NC_TY_PTR && act->kind == NC_TY_REF) {
+        unify(pat->elem, act->elem, from, out, n, defaults);
+        return;
+    }
+    if (pat->kind != act->kind) return;
+    switch (pat->kind) {
+    case NC_TY_PTR:
+    case NC_TY_REF:
+    case NC_TY_SLICE:
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: unify(pat->elem, act->elem, from, out, n, defaults); return;
+    case NC_TY_RESULT:
+        unify(pat->elem, act->elem, from, out, n, defaults);
+        unify(pat->err, act->err, from, out, n, defaults);
+        return;
+    case NC_TY_FN:
+        unify(pat->elem, act->elem, from, out, n, defaults);
+        if (pat->nparams == act->nparams)
+            for (uint32_t i = 0; i < pat->nparams; i++) unify(pat->params[i], act->params[i], from, out, n, defaults);
+        return;
+    default: return;
+    }
+}
+
+/* ---- names and mangling -------------------------------------------------------------------- */
+
+typedef struct sbuf {
+    char *p;
+    size_t len, cap;
+} sbuf;
+
+static void put(sbuf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void put(sbuf *b, const char *fmt, ...)
+{
+    for (;;) {
+        va_list ap;
+        va_start(ap, fmt);
+        int n = vsnprintf(b->p ? b->p + b->len : NULL, b->p ? b->cap - b->len : 0, fmt, ap);
+        va_end(ap);
+        if (n >= 0 && b->p && b->len + (size_t)n < b->cap) {
+            b->len += (size_t)n;
+            return;
+        }
+        b->cap = b->cap * 2 + (size_t)(n > 0 ? n : 0) + 64;
+        b->p = nc_xrealloc(b->p, b->cap);
+    }
+}
+
+/* Type codes for mangled names (NOVAC_ABI.md §7). */
+static void code(sbuf *b, const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_PTR: put(b, "P%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
+    case NC_TY_REF: put(b, "R%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
+    case NC_TY_SLICE: put(b, "S%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
+    case NC_TY_ARRAY: put(b, "A%llu_", (unsigned long long)t->len); code(b, t->elem); return;
+    case NC_TY_OPTIONAL: put(b, "O"); code(b, t->elem); return;
+    case NC_TY_RESULT: put(b, "Q"); code(b, t->elem); code(b, t->err); return;
+    case NC_TY_FN:
+        put(b, "F%s", t->c_conv ? "C" : "");
+        code(b, t->elem);
+        for (uint32_t i = 0; i < t->nparams; i++) code(b, t->params[i]);
+        put(b, "E");
+        return;
+    default: {
+        const char *n = nc_type_name(t);
+        put(b, "%zu%s", strlen(n), n);
+        return;
+    }
+    }
+}
+
+/* ---- instances ----------------------------------------------------------------------------- */
+
+static nc_fn_info *instantiate(nc_sema *sm, nc_fn_info *g, const nc_type **targs, nc_span site)
+{
+    for (size_t i = 0; i < g->instances.len; i++) {
+        nc_fn_info *f = g->instances.data[i];
+        bool same = true;
+        for (uint32_t k = 0; k < g->ntparams && same; k++) same = f->targs[k] == targs[k];
+        if (same) return f;
+    }
+    sbuf name = {0}, mcode = {0};
+    put(&name, "%s<", nc_sema_sym(sm, g->decl->u.fn.name));
+    put(&mcode, "I");
+    for (uint32_t k = 0; k < g->ntparams; k++) {
+        put(&name, "%s%s", k ? ", " : "", nc_type_name(targs[k]));
+        code(&mcode, targs[k]);
+    }
+    put(&name, ">");
+    put(&mcode, "E");
+    uint32_t depth = sm->cur_fn && sm->cur_fn->generic ? sm->cur_fn->inst_depth + 1 : 1;
+    if (depth > MAX_INST_DEPTH) {
+        nc_diag_error(NC_DIAG(sm), site, "E4103", "instantiating '%s' nests generic instances more than %d deep", name.p,
+                      MAX_INST_DEPTH);
+        nc_diag_help(NC_DIAG(sm), "a generic function that calls itself with ever larger type arguments never ends");
+        free(name.p);
+        free(mcode.p);
+        return NULL;
+    }
+
+    nc_decl *d = nc_ast_clone_decl(&sm->s->arena, g->pristine);
+    /* Declare it as a free function, whatever is being checked now. */
+    nc_sema saved = *sm;
+    sm->self_type = NULL;
+    sm->impl_gen = NULL;
+    sm->self_lts = 0;
+    sm->self_elided = false;
+    sm->lt_scope = NULL;
+    sm->declaring_sig = false;
+    sm->no_register = true;
+    sm->pending_targs = targs;
+    unsigned errors = sm->s->diag.errors;
+    nc_fn_info *f = nc_sema_declare_fn(sm, d);
+    nc_sema now = *sm;
+    *sm = saved;
+    sm->fns = now.fns;
+    sm->methods = now.methods;
+    sm->instances = now.instances;
+    sm->inst_decls = now.inst_decls;
+    sm->list_elems = now.list_elems;
+
+    f->generic = g;
+    f->inst_name = nc_arena_strndup(&sm->s->arena, name.p, name.len);
+    f->inst_code = nc_arena_strndup(&sm->s->arena, mcode.p, mcode.len);
+    f->inst_site = site;
+    f->inst_depth = depth;
+    free(name.p);
+    free(mcode.p);
+    if (sm->s->diag.errors != errors)
+        nc_diag_note(NC_DIAG(sm), site, "in the instance '%s' requested here", f->inst_name);
+    nc_vec_push(&g->instances, f);
+    nc_vec_push(&sm->instances, f);
+    nc_vec_push(&sm->inst_decls, d);
+    return f;
+}
+
+static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t, nc_span span)
+{
+    const char *pname = nc_sema_sym(sm, g->tnames[i]);
+    const char *fname = nc_sema_sym(sm, g->decl->u.fn.name);
+    if (nc_ty_is_error(t)) return false;
+    if (nc_ty_is_void(t)) {
+        nc_diag_error(NC_DIAG(sm), span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, fname);
+        return false;
+    }
+    if (nc_ty_has_ref(t)) {
+        nc_diag_error(NC_DIAG(sm), span, "E9001",
+                      "type arguments holding references (here '%s' for '%s') are not implemented in this version (Phase 6)",
+                      nc_type_name(t), pname);
+        return false;
+    }
+    const nc_type *p = g->targs[i];
+    bool ok = true;
+    for (uint32_t b = 0; b < p->nbounds; b++)
+        if (!nc_sema_implements(sm, t, p->bounds[b])) {
+            nc_diag_error(NC_DIAG(sm), span, "E4100", "'%s' does not implement '%s', which '%s' of '%s' requires", nc_type_name(t),
+                          p->bounds[b]->display, pname, fname);
+            if (p->bounds[b]->is_copy) nc_diag_help(NC_DIAG(sm), "a Copy type has no destructor and only Copy fields (D-014)");
+            else nc_diag_help(NC_DIAG(sm), "add `impl %s for %s { ... }`", p->bounds[b]->display, nc_type_name(t));
+            ok = false;
+        }
+    return ok;
+}
+
+nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret)
+{
+    nc_expr *callee = e->u.call.callee;
+    const char *fname = nc_sema_sym(sm, g->decl->u.fn.name);
+    uint32_t n = g->ntparams;
+    const nc_type **targs = nc_xcalloc(n, sizeof *targs);
+    bool ok = true, explicit_args = callee->kind == NC_E_GENERIC;
+    if (explicit_args) {
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < callee->u.generic.nargs; i++) {
+            nc_generic_arg *a = &callee->u.generic.args[i];
+            if (a->lifetime) continue; /* lifetimes are inferred */
+            if (!a->type) {
+                nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments, not values", fname);
+                ok = false;
+                continue;
+            }
+            bool c;
+            const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+            if (k < n) targs[k] = t;
+            if (nc_ty_is_error(t)) ok = false;
+            k++;
+        }
+        if (k != n) {
+            nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "'%s' takes %u type argument%s, but %u %s given", fname, n,
+                          n == 1 ? "" : "s", k, k == 1 ? "was" : "were");
+            ok = false;
+        }
+        e->u.call.callee = callee = callee->u.generic.base;
+    }
+    if (e->u.call.nargs != g->nparams) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %u argument%s, but %u %s given", fname, g->nparams,
+                      g->nparams == 1 ? "" : "s", e->u.call.nargs, e->u.call.nargs == 1 ? "was" : "were");
+        nc_diag_note(NC_DIAG(sm), g->decl->u.fn.name_span, "'%s' is declared here", fname);
+        ok = false;
+    }
+    /* The arguments: against the parameter type where it is known. */
+    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+        const nc_type *pt = i < g->nparams ? g->params[i] : NULL;
+        if (pt && explicit_args && ok) pt = nc_sema_subst(sm, pt, g->targs, targs, n);
+        else if (pt && nc_ty_has_param(pt)) pt = NULL;
+        nc_check_value(sm, &e->u.call.args[i], pt);
+    }
+    if (!explicit_args) {
+        for (int pass = 0; pass < 2; pass++)
+            for (uint32_t i = 0; i < e->u.call.nargs && i < g->nparams; i++)
+                unify(g->params[i], e->u.call.args[i]->type, g->targs, targs, n, pass == 1);
+        for (uint32_t k = 0; k < n && ok; k++)
+            if (!targs[k]) {
+                nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "cannot infer the type argument '%s' of '%s'",
+                              nc_sema_sym(sm, g->tnames[k]), fname);
+                nc_diag_help(NC_DIAG(sm), "give it explicitly: `%s::<...>(...)`", fname);
+                ok = false;
+            }
+    }
+    for (uint32_t k = 0; k < n && ok; k++) ok = check_targ(sm, g, k, targs[k], callee->span);
+    nc_fn_info *f = NULL;
+    if (ok) {
+        bool in_generic = false;
+        for (uint32_t k = 0; k < n; k++) in_generic |= nc_ty_has_param(targs[k]);
+        if (in_generic) {
+            /* Inside a generic body: type-checked only, never lowered. */
+            f = g;
+            const nc_type **ps = nc_arena_alloc(&sm->s->arena, (g->nparams ? g->nparams : 1) * sizeof *ps);
+            for (uint32_t i = 0; i < g->nparams; i++) ps[i] = nc_sema_subst(sm, g->params[i], g->targs, targs, n);
+            *params = ps;
+            *ret = nc_sema_subst(sm, g->ret, g->targs, targs, n);
+        } else {
+            const nc_type **kept = nc_arena_memdup(&sm->s->arena, targs, n * sizeof *targs);
+            f = instantiate(sm, g, kept, callee->span);
+            if (f) {
+                *params = f->params;
+                *ret = f->ret;
+            }
+        }
+    }
+    free(targs);
+    if (f) {
+        for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+            char what[96];
+            snprintf(what, sizeof what, "argument %u of '%s'", i + 1, f->inst_name ? f->inst_name : fname);
+            nc_coerce(sm, &e->u.call.args[i], (*params)[i], what);
+        }
+        callee->binding_kind = NC_BIND_FN;
+        callee->binding = f;
+        callee->type = nc_ty_error(); /* as for any function name */
+    }
+    return f;
+}
+
+/* ---- interface implementations ------------------------------------------------------------- */
+
+static void signature(nc_sema *sm, const nc_fn_info *f, sbuf *b)
+{
+    put(b, "%s %s(", nc_type_name(f->ret), nc_sema_sym(sm, f->decl->u.fn.name));
+    for (uint32_t i = 0; i < f->nparams; i++) put(b, "%s%s", i ? ", " : "", nc_type_name(f->params[i]));
+    put(b, ")");
+}
+
+/* An interface method's signature with Self = `self`, not registered. */
+static nc_fn_info *iface_sig(nc_sema *sm, nc_decl *item, const nc_type *self)
+{
+    nc_decl *d = nc_ast_clone_decl(&sm->s->arena, item);
+    nc_sema saved = *sm;
+    sm->self_type = self;
+    sm->impl_gen = NULL;
+    sm->self_lts = 0;
+    sm->self_elided = false;
+    sm->declaring_sig = true;
+    sm->no_register = true;
+    sm->pending_targs = NULL;
+    nc_fn_info *f = nc_sema_declare_fn(sm, d);
+    nc_sema now = *sm;
+    *sm = saved;
+    sm->fns = now.fns;
+    sm->methods = now.methods;
+    return f;
+}
+
+void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, const nc_decl *impl)
+{
+    const nc_decl *idecl = ifc->decl;
+    unsigned errors = sm->s->diag.errors;
+    for (uint32_t i = 0; i < idecl->u.iface.nitems; i++) {
+        nc_decl *item = idecl->u.iface.items[i];
+        const nc_decl *mine = NULL;
+        for (uint32_t k = 0; k < impl->u.impl.nitems; k++)
+            if (impl->u.impl.items[k]->u.fn.name == item->u.fn.name) mine = impl->u.impl.items[k];
+        const char *mname = nc_sema_sym(sm, item->u.fn.name);
+        if (!mine) {
+            nc_diag_error(NC_DIAG(sm), impl->u.impl.target->span, "E4102", "'impl %s for %s' lacks the method '%s'", ifc->display,
+                          nc_type_name(t), mname);
+            nc_diag_note(NC_DIAG(sm), item->u.fn.name_span, "'%s' is declared here", mname);
+            continue;
+        }
+        nc_fn_info *have = mine->u.fn.info;
+        if (!have) {
+            errors = UINT32_MAX; /* rejected already: not an implementation */
+            continue;
+        }
+        nc_fn_info *want = iface_sig(sm, item, t);
+        bool same = want->nparams == have->nparams && want->ret == have->ret && want->self_kind == have->self_kind;
+        for (uint32_t p = 0; same && p < want->nparams; p++) same = want->params[p] == have->params[p];
+        if (!same) {
+            sbuf b = {0};
+            signature(sm, want, &b);
+            nc_diag_error(NC_DIAG(sm), mine->u.fn.name_span, "E4102", "method '%s' does not match its declaration in '%s'", mname,
+                          ifc->display);
+            nc_diag_help(NC_DIAG(sm), "for '%s' it must be `%s`", nc_type_name(t), b.p);
+            free(b.p);
+        }
+    }
+    for (uint32_t k = 0; k < impl->u.impl.nitems; k++) {
+        const nc_decl *mine = impl->u.impl.items[k];
+        bool found = false;
+        for (uint32_t i = 0; i < idecl->u.iface.nitems && !found; i++) found = idecl->u.iface.items[i]->u.fn.name == mine->u.fn.name;
+        if (!found)
+            nc_diag_error(NC_DIAG(sm), mine->u.fn.name_span, "E4102", "'%s' is not a method of the interface '%s'",
+                          nc_sema_sym(sm, mine->u.fn.name), ifc->display);
+    }
+    /* Only a matching impl satisfies bounds: calls then report E4100
+     * rather than errors inside an instance. */
+    if (sm->s->diag.errors == errors && !nc_sema_implements(sm, t, ifc)) nc_vec_push(&ifc->impls, t);
+}
+
+/* Declares the methods of a bound's interface as methods of a type
+ * parameter, so that a generic body can call them. */
+void nc_sema_declare_bound_methods(nc_sema *sm, const nc_type *param, const nc_iface *ifc)
+{
+    if (!ifc->decl) return;
+    for (uint32_t i = 0; i < ifc->decl->u.iface.nitems; i++) {
+        nc_decl *d = nc_ast_clone_decl(&sm->s->arena, ifc->decl->u.iface.items[i]);
+        nc_sema saved = *sm;
+        sm->self_type = param;
+        sm->impl_gen = NULL;
+        sm->self_lts = 0;
+        sm->self_elided = false;
+        sm->declaring_sig = true;
+        sm->no_register = false;
+        sm->pending_targs = NULL;
+        if (!nc_sema_find_method(sm, param, d->u.fn.name)) {
+            nc_sema_declare_fn(sm, d);
+            nc_vec_push(&sm->inst_decls, d); /* lowered, without a body, with the generic body */
+        } else {
+            nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4104", "two bounds of '%s' declare a method '%s'", nc_type_name(param),
+                          nc_sema_sym(sm, d->u.fn.name));
+        }
+        nc_sema now = *sm;
+        *sm = saved;
+        sm->fns = now.fns;
+        sm->methods = now.methods;
+        sm->inst_decls = now.inst_decls;
+    }
+}
+
+/* Interface declarations: their methods need a `self`, no body, and
+ * valid types (checked with Self as a parameter type). */
+void nc_sema_check_ifaces(nc_sema *sm)
+{
+    for (size_t i = 0; i < sm->msyms.len; i++) {
+        nc_module_sym *ms = &sm->msyms.data[i];
+        if (ms->kind != NC_MSYM_IFACE) continue;
+        nc_decl *d = ms->decl;
+        nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
+        if (d->u.iface.gen.n) {
+            nc_diag_error(NC_DIAG(sm), d->u.iface.gen.span, "E9001", "generic interfaces are not implemented in this version (Phase 6)");
+            continue;
+        }
+        nc_type *self = nc_ty_new_param(sm->s, "Self");
+        for (uint32_t k = 0; k < d->u.iface.nitems; k++) {
+            nc_decl *item = d->u.iface.items[k];
+            if (item->kind != NC_D_FUNCTION) continue;
+            if (item->u.fn.body) {
+                nc_diag_error(NC_DIAG(sm), item->u.fn.name_span, "E9001",
+                              "default method bodies in interfaces are not implemented in this version (Phase 6)");
+                continue;
+            }
+            if (item->u.fn.has_extern || item->u.fn.gen.n || item->u.fn.is_constexpr) {
+                nc_diag_error(NC_DIAG(sm), item->u.fn.name_span, "E4104",
+                              "an interface method cannot be extern, generic or constexpr");
+                continue;
+            }
+            if (!item->u.fn.nparams || !item->u.fn.params[0].is_self) {
+                nc_diag_error(NC_DIAG(sm), item->u.fn.name_span, "E4104", "interface method '%s' needs a `self` parameter",
+                              nc_sema_sym(sm, item->u.fn.name));
+                nc_diag_help(NC_DIAG(sm), "associated functions in interfaces are planned");
+                continue;
+            }
+            for (uint32_t j = 0; j < k; j++)
+                if (d->u.iface.items[j]->u.fn.name == item->u.fn.name)
+                    nc_diag_error(NC_DIAG(sm), item->u.fn.name_span, "E3002", "interface '%s' already declares '%s'",
+                                  nc_sema_sym(sm, d->u.iface.name), nc_sema_sym(sm, item->u.fn.name));
+            iface_sig(sm, item, self);
+        }
+    }
+}

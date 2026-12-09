@@ -7,6 +7,27 @@
 #include <string.h>
 #include <stdlib.h>
 
+static void free_fn(nc_nir_fn *f)
+{
+    for (uint32_t b = 0; b < f->nblocks; b++) {
+        free(f->blocks[b].stmts);
+        free(f->blocks[b].term.args);
+    }
+    free(f->blocks);
+    free(f->locals);
+    free(f);
+}
+
+void nc_nir_strip_analysis_only(nc_nir_module *m)
+{
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < m->nfns; i++) {
+        if (m->fns[i]->info->analysis_only) free_fn(m->fns[i]);
+        else m->fns[k++] = m->fns[i];
+    }
+    m->nfns = k;
+}
+
 void nc_nir_free(nc_nir_module *m)
 {
     if (!m) return;
@@ -266,7 +287,9 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n)
                 }
                 for (uint32_t a = 0; a < t->nargs; a++) {
                     if (!check_operand(m, f, &t->args[a], why, n)) return false;
-                    if (a < t->callee->nparams && t->args[a].type != t->callee->info->params[a]) {
+                    /* a call between generic bodies passes the caller's parameter types (D-061) */
+                    if (a < t->callee->nparams && t->args[a].type != t->callee->info->params[a] &&
+                        !t->callee->info->is_generic) {
                         snprintf(why, n, "bb%u: argument %u has the wrong type", b, a);
                         return false;
                     }

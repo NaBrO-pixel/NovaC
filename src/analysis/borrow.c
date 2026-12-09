@@ -715,7 +715,7 @@ bool nc_check_borrows(nc_session *s, const nc_nir_module *m)
     c.m = m;
     c.ok = true;
     for (uint32_t i = 0; i < m->nfns; i++) {
-        if (m->fns[i]->is_import) continue;
+        if (m->fns[i]->is_import || m->fns[i]->info->generic) continue; /* instances: see init.c */
         c.f = m->fns[i];
         check_fn(&c);
     }

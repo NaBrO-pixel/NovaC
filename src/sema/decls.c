@@ -231,6 +231,7 @@ static nc_sym decl_name(const nc_decl *d, nc_span *span)
     case NC_D_TYPEDEF:
     case NC_D_STATIC:
     case NC_D_CONSTEXPR: *span = d->u.var.name_span; return d->u.var.name;
+    case NC_D_INTERFACE: *span = d->u.iface.name_span; return d->u.iface.name;
     case NC_D_IMPL:
     case NC_D_UNSUPPORTED: break;
     }
@@ -303,6 +304,16 @@ void nc_sema_collect(nc_sema *sm)
             c->decl = d;
             ms.kind = NC_MSYM_CONST;
             ms.info = c;
+            break;
+        }
+        case NC_D_INTERFACE: {
+            nc_iface *ifc = nc_arena_alloc(&sm->s->arena, sizeof *ifc);
+            ifc->name = name;
+            ifc->span = span;
+            ifc->decl = d;
+            ifc->display = nc_sema_sym(sm, name);
+            ms.kind = NC_MSYM_IFACE;
+            ms.info = ifc;
             break;
         }
         case NC_D_IMPL:
@@ -440,12 +451,21 @@ bool nc_sema_lifetime(nc_sema *sm, nc_sym name, nc_span span)
     return false;
 }
 
-bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what)
+bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what, bool types_ok)
 {
     for (uint32_t i = 0; i < g->n; i++) {
         const nc_generic_param *gp = &g->params[i];
+        if (gp->kind == NC_GP_TYPE && types_ok) {
+            for (uint32_t k = 0; k < i; k++)
+                if (g->params[k].kind == NC_GP_TYPE && g->params[k].name == gp->name) {
+                    nc_diag_error(NC_DIAG(sm), gp->span, "E3002", "duplicate type parameter '%s'", nc_sema_sym(sm, gp->name));
+                    return false;
+                }
+            continue;
+        }
         if (gp->kind != NC_GP_LIFETIME) {
-            nc_diag_error(NC_DIAG(sm), gp->span, "E9001", "%s are not implemented in this version (Phase 6)", what);
+            nc_diag_error(NC_DIAG(sm), gp->span, "E9001", "%s are not implemented in this version (Phase 6)",
+                          gp->kind == NC_GP_CONST ? "constant generic parameters" : what);
             return false;
         }
         if (strcmp(nc_sema_sym(sm, gp->name), "static") == 0) {
@@ -648,6 +668,14 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             phase = 6;
             break;
         }
+        for (uint32_t i = 0; i < sm->ntp; i++)
+            if (sm->tp_names[i] == p->parts[0]) {
+                if (te->u.path.nargs) {
+                    nc_diag_error(NC_DIAG(sm), te->span, "E4104", "type parameter '%s' takes no arguments", first);
+                    return nc_ty_error();
+                }
+                return sm->tp_types[i];
+            }
         nc_module_sym *ms = nc_sema_find_module_sym(sm, p->parts[0]);
         if (ms) {
             const nc_type *t = nc_sema_msym_type(sm, ms);
@@ -693,7 +721,25 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     agg->packed = flags & NC_ATTR_PACKED;
     agg->nocopy = flags & NC_ATTR_NOCOPY;
     bool failed = false;
-    if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types")) failed = true;
+    if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", false)) failed = true;
+    /* Unimplemented type parameters stand for the error type, so that their
+     * uses are not reported again. */
+    const nc_sym *outer_tn = sm->tp_names;
+    const nc_type *const *outer_tt = sm->tp_types;
+    uint32_t outer_ntp = sm->ntp;
+    nc_sym errnames[16];
+    const nc_type *errtypes[16];
+    uint32_t nerr = 0;
+    for (uint32_t i = 0; i < d->u.agg.gen.n && nerr < 16; i++)
+        if (d->u.agg.gen.params[i].kind != NC_GP_LIFETIME) {
+            errnames[nerr] = d->u.agg.gen.params[i].name;
+            errtypes[nerr++] = nc_ty_error();
+        }
+    if (nerr) {
+        sm->tp_names = errnames;
+        sm->tp_types = errtypes;
+        sm->ntp = nerr;
+    }
     const nc_generics *outer = sm->lt_scope;
     bool in_field = sm->lt_in_field;
     uint64_t outer_used = sm->lt_used; /* completing a type in the middle of resolving another */
@@ -731,6 +777,9 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     sm->lt_in_field = in_field;
     sm->lt_used = outer_used;
     sm->lt_elided = outer_elided;
+    sm->tp_names = outer_tn;
+    sm->tp_types = outer_tt;
+    sm->ntp = outer_ntp;
     if (failed) {
         agg->state = NC_LAYOUT_FAILED;
         return;
@@ -1192,7 +1241,8 @@ void nc_sema_resolve_decls(nc_sema *sm)
     for (size_t i = 0; i < sm->msyms.len; i++) {
         nc_module_sym *ms = &sm->msyms.data[i];
         switch (ms->kind) {
-        case NC_MSYM_FN: break;
+        case NC_MSYM_FN:
+        case NC_MSYM_IFACE: break;
         case NC_MSYM_AGGREGATE: {
             nc_aggregate *agg = ms->info;
             if (agg->opaque) nc_sema_attrs(sm, agg->decl->attrs, agg->decl->nattrs, 0);

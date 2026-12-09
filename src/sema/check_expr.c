@@ -39,13 +39,6 @@ static bool is_const(const nc_expr *e)
     return e->cval.kind != NC_CV_NONE;
 }
 
-/* `what` includes its verb: "string literals are", "indexing is". */
-static const nc_type *unsupported(nc_sema *sm, nc_expr *e, const char *what, int phase)
-{
-    nc_diag_error(NC_DIAG(sm), e->span, "E9001", "%s not implemented in this version (Phase %d)", what, phase);
-    return fail(e);
-}
-
 static const char *fmt_cval(nc_cval v, char *buf, size_t n)
 {
     nc_cv_format(v, buf, n);
@@ -603,6 +596,12 @@ const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span 
         nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to methods are not implemented in this version");
         return nc_ty_error();
     }
+    if (fn->is_generic) {
+        nc_diag_error(NC_DIAG(sm), span, "E4104", "the generic function '%s' cannot be used as a value",
+                      nc_sema_sym(sm, fn->decl->u.fn.name));
+        nc_diag_help(NC_DIAG(sm), "call it, or wrap one instance in a non-generic function");
+        return nc_ty_error();
+    }
     if (!fn->is_c && fn->decl->u.fn.is_unsafe) {
         /* Its callers would not need `unsafe`: the type has no unsafe form yet. */
         nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to unsafe functions are not implemented in this version");
@@ -645,6 +644,9 @@ static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
         e->binding = st;
         return set_type(e, st->type);
     }
+    case NC_MSYM_IFACE:
+        nc_diag_error(NC_DIAG(sm), e->span, "E4083", "'%s' is an interface, not a value", name);
+        return fail(e);
     case NC_MSYM_AGGREGATE:
     case NC_MSYM_ENUM:
     case NC_MSYM_TYPEDEF: break;
@@ -2519,6 +2521,16 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
                 set_type(callee, nc_ty_error()); /* function values have no type until Phase 4 */
             }
         }
+    } else if (callee->kind == NC_E_GENERIC && callee->u.generic.base->kind == NC_E_NAME &&
+               !nc_scope_lookup(sm, callee->u.generic.base->u.name) && nc_sema_find_fn(sm, callee->u.generic.base->u.name)) {
+        /* `f::<T>(...)` (D-061) */
+        fn = nc_sema_find_fn(sm, callee->u.generic.base->u.name);
+        if (!fn->is_generic) {
+            nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "'%s' is not generic; it takes no type arguments",
+                          nc_sema_sym(sm, fn->decl->u.fn.name));
+            check_args_unbound(sm, e);
+            return fail(e);
+        }
     } else {
         const nc_type *t = check_expr(sm, &e->u.call.callee, NULL);
         if (nc_ty_is_fn(t)) return check_indirect_call(sm, e, t);
@@ -2527,7 +2539,16 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
                           "called expression is not a function (it has type '%s')", nc_type_name(t));
     }
 
+    const nc_type *ret = fn ? fn->ret : NULL;
+    if (fn && fn->is_generic) { /* D-061 */
+        const nc_type **params = NULL;
+        fn = nc_sema_generic_call(sm, fn, e, &params, &ret);
+        if (!fn) return fail(e);
+        goto checked;
+    }
+
 arguments:
+    ret = fn ? fn->ret : NULL;
     if (fn && (fn->variadic ? e->u.call.nargs < fn->nparams : e->u.call.nargs != fn->nparams)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %s%u argument%s, but %u %s given",
                       nc_sema_sym(sm, fn->decl->u.fn.name), fn->variadic ? "at least " : "", fn->nparams,
@@ -2549,6 +2570,7 @@ arguments:
         }
     }
     if (!fn) return fail(e);
+checked:
     check_call_borrows(sm, e, is_method && fn->self_kind == NC_SELF_EXCLUSIVE);
     if (fn->is_import) {
         char what[96];
@@ -2559,8 +2581,8 @@ arguments:
         snprintf(what, sizeof what, "calling the unsafe function '%s'", nc_sema_sym(sm, fn->decl->u.fn.name));
         if (!nc_sema_require_unsafe(sm, e->span, what)) return fail(e);
     }
-    set_type(e, fn->ret);
-    if (fn->decl->u.fn.is_constexpr) { /* constant arguments: evaluate now (D-059) */
+    set_type(e, ret);
+    if (fn->decl->u.fn.is_constexpr && !fn->is_generic) { /* constant arguments: evaluate now (D-059) */
         bool all = true;
         for (uint32_t i = 0; i < e->u.call.nargs && all; i++) all = is_const(e->u.call.args[i]);
         if (all && nc_sema_ready_constfn(sm, fn)) {
@@ -2728,7 +2750,10 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_OFFSETOF: return check_offsetof(sm, e);
     case NC_E_AGGREGATE:
     case NC_E_BUILTIN: return e->type;
-    case NC_E_GENERIC: return unsupported(sm, e, "explicit generic arguments are", 6);
+    case NC_E_GENERIC:
+        /* A call of a generic function was handled by check_call (D-061). */
+        nc_diag_error(NC_DIAG(sm), e->span, "E4101", "type arguments are only allowed when calling a generic function");
+        return fail(e);
     case NC_E_IS: return check_is(sm, e, false);
     }
     return fail(e);

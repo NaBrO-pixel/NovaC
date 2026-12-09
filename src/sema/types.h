@@ -29,10 +29,12 @@ typedef enum nc_type_kind {
     NC_TY_UNTYPED_INT,
     NC_TY_UNTYPED_FLOAT,
     NC_TY_NULL,          /* `null` until context gives it a pointer type */
+    NC_TY_PARAM,         /* a type parameter while its generic definition is checked (D-061) */
     NC_TY_ERROR,
 } nc_type_kind;
 
 typedef struct nc_aggregate nc_aggregate;
+struct nc_iface;
 typedef struct nc_enum_type nc_enum_type;
 
 struct nc_type {
@@ -50,6 +52,9 @@ struct nc_type {
     bool c_conv;                  /* FN: `@callconv(c)` */
     const nc_type *slice_ptr;     /* SLICE: the type of field 0, `T*` or `const T*` */
     const nc_type *err;           /* RESULT: E */
+    struct nc_iface *const *bounds; /* PARAM: its interface bounds */
+    uint32_t nbounds;               /* PARAM */
+    bool param_copy;                /* PARAM: bounded by Copy */
 };
 
 typedef struct nc_field {
@@ -136,6 +141,10 @@ uint64_t nc_ty_tag_offset(const nc_type *t);
 /* A new nominal type for a struct, union or enum declaration. */
 nc_type *nc_ty_new_aggregate(nc_session *s, nc_aggregate *agg);
 nc_type *nc_ty_new_enum(nc_session *s, nc_enum_type *en);
+/* A new type parameter named `name` (D-061); bounds are set by the caller. */
+nc_type *nc_ty_new_param(nc_session *s, const char *name);
+/* Whether t is or contains a type parameter. */
+bool nc_ty_has_param(const nc_type *t);
 
 bool nc_ty_is_error(const nc_type *t);
 bool nc_ty_is_untyped(const nc_type *t);

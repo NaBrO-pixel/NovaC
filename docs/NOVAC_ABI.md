@@ -215,8 +215,15 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   Examples: `math.add` → `_NC4mathM3add`; method `len` of `geom.Point`
   → `_NC4geomM5Point3len`; `core.mem.swap::<u64>` →
   `_NC4core3memM4swapI3u64E`. The `M` separator prevents a collision
-  between module `a.b` item `c` and module `a` item `b.c`. Type codes for
-  generic arguments are specified with Phase 6.
+  between module `a.b` item `c` and module `a` item `b.c`.
+
+  Type codes (D-061): a primitive, struct, union or enum is its
+  length-prefixed name (`3u64`, `5Point`); `P` pointer, `R` reference and
+  `S` slice, each followed by `K` when the pointee is const, then the
+  element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
+  `F` function pointer (`FC` with `@callconv(c)`), its result and
+  parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`.
+  Instances have internal linkage until modules exist.
 
 - Private (non-`public`) functions get LLVM `internal` linkage, unless
   referenced from a `public` generic or inline body exported through an

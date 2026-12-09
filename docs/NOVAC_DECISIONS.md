@@ -1351,6 +1351,44 @@ wrote a `c_*` alias (same type on every supported target). Cross-module
 headers (including another generated header for an imported type) wait
 for modules and `.nci` files.
 
+## D-061 — Generic functions: checked at definition, instantiated by copying the declaration
+
+**Status:** Accepted (Phase 6); refines D-033.
+
+**Context.** D-033 asks for bounded generics checked once at their
+definition and compiled by monomorphisation. Semantic analysis annotates
+the AST in place (types, constant values, bindings), and NIR lowering and
+the analyses work on concrete types.
+
+**Options.** (1) Check the body once with each type parameter as an
+opaque type; instantiate by copying the parsed declaration and checking
+the copy with the type arguments in place, so lowering sees only concrete
+types. (2) Lower the generic body once to NIR with type parameters and
+substitute types in NIR per instance: NIR would need layouts and
+copy/drop decisions that depend on the arguments. (3) C++-style
+templates checked only per instance: contrary to D-033.
+
+**Decision.** (1). A type parameter is an `NC_TY_PARAM` type; its bounds'
+methods are declared as methods of that type, so the ordinary method
+lookup type-checks `x.m()`. The generic body is also lowered, with the
+bounds' methods as body-less functions, so that initialisation, move and
+borrow checks run once at the definition with `T` Copy only when bounded
+by `Copy`; those functions are removed before code generation, and
+instances skip those checks (any type argument is at least as permissive).
+Instances are created on demand from calls, deduplicated by their type
+arguments, and checked after the module's other bodies; their copies are
+appended to the module so that lowering treats them as ordinary
+functions, with a mangled suffix `I<type codes>E` and internal linkage.
+The clone (`src/ast/clone.c`) is taken from the declaration as parsed,
+before any checking.
+
+**Consequences.** Error messages for generic bodies name `T`, not the
+type arguments. Each instance is a full copy of the AST; acceptable for
+the sizes expected now. Generic types, constant parameters, generic
+methods, operator interfaces and type arguments holding references
+build on the same mechanism and are planned; cross-module instances need
+`.nci` files and `linkonce_odr` linkage.
+
 ---
 
 ## Outstanding questions

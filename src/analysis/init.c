@@ -118,7 +118,7 @@ typedef struct checker {
     const nc_nir_fn *f;
     bool *reported; /* per local */
     const word *moved; /* the may-be-moved set at the current point */
-    nc_span *move_span; /* per local: where it was (last seen) moved */
+    nc_span *move_span; /* per local: where it is first moved */
     bool ok;
 } checker;
 
@@ -158,7 +158,10 @@ static void check_move_source(void *ctx, const nc_operand *o)
     checker *c = ctx;
     if (!is_move(o)) return;
     if (o->place.base == NC_PLACE_LOCAL && o->place.nprojs == 0) {
-        c->move_span[o->place.id] = o->span;
+        /* The earliest move in the source: a later one cannot reach an
+         * earlier use outside a loop, and the use itself may be a move. */
+        nc_span *ms = &c->move_span[o->place.id];
+        if (!ms->hi || o->span.lo < ms->lo) *ms = o->span;
         return;
     }
     c->ok = false;
@@ -307,7 +310,9 @@ bool nc_check_init(nc_session *s, const nc_nir_module *m)
     memset(&c, 0, sizeof c);
     c.s = s;
     c.ok = true;
+    /* An instance of a generic function was checked as the generic one,
+     * where its type parameters are not Copy unless bounded so (D-061). */
     for (uint32_t i = 0; i < m->nfns; i++)
-        if (!m->fns[i]->is_import) check_fn(&c, m->fns[i]);
+        if (!m->fns[i]->is_import && !m->fns[i]->info->generic) check_fn(&c, m->fns[i]);
     return c.ok;
 }

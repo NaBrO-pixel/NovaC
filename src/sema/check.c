@@ -589,13 +589,67 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E6001", "`unsafe` functions are not allowed in a safe module");
         nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
     }
-    nc_sema_check_generics(sm, &d->u.fn.gen, "generic functions");
+    bool gen_ok = nc_sema_check_generics(sm, &d->u.fn.gen, "generic functions", !d->u.fn.impl);
+    /* Type parameters (D-061): NC_TY_PARAM types for the generic function,
+     * the type arguments for an instance. */
+    const nc_type *const *targs = sm->pending_targs;
+    sm->pending_targs = NULL;
+    uint32_t ntp = 0;
+    for (uint32_t i = 0; i < d->u.fn.gen.n; i++) ntp += d->u.fn.gen.params[i].kind == NC_GP_TYPE;
+    /* Not implemented (generic methods) or invalid: the parameters stand
+     * for the error type, so that their uses are not reported again. */
+    bool tp_error = ntp && (!gen_ok || d->u.fn.impl);
+    nc_sym *tnames = NULL;
+    const nc_type **tps = NULL;
+    if (ntp) {
+        tnames = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tnames);
+        tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < d->u.fn.gen.n; i++) {
+            const nc_generic_param *gp = &d->u.fn.gen.params[i];
+            if (gp->kind != NC_GP_TYPE) continue;
+            tnames[k] = gp->name;
+            if (tp_error) {
+                tps[k++] = nc_ty_error();
+                continue;
+            }
+            if (targs) {
+                tps[k] = targs[k];
+                k++;
+                continue;
+            }
+            nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
+            if (gp->nbounds) {
+                nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
+                for (uint32_t b = 0; b < gp->nbounds; b++) {
+                    nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
+                    if (!ifc) continue;
+                    if (ifc->is_copy) pt->param_copy = true;
+                    bounds[pt->nbounds++] = ifc;
+                }
+                pt->bounds = bounds;
+            }
+            tps[k++] = pt;
+        }
+        if (is_c && !tp_error) {
+            nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4104", "a C function cannot be generic");
+            nc_diag_help(NC_DIAG(sm), "export a non-generic wrapper that calls an instance");
+        }
+    }
+    const nc_sym *outer_tn = sm->tp_names;
+    const nc_type *const *outer_tt = sm->tp_types;
+    uint32_t outer_ntp = sm->ntp;
+    if (ntp) {
+        sm->tp_names = tnames;
+        sm->tp_types = tps;
+        sm->ntp = ntp;
+    }
     if (d->u.fn.variadic && !is_import) {
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E7035",
                       "only C functions declared with `extern \"C\"` can be variadic; NovaC cannot define one");
         nc_diag_help(NC_DIAG(sm), "pass a pointer and a count, or a slice once they exist (Phase 6)");
     }
-    if (!d->u.fn.body && !d->u.fn.has_extern)
+    if (!d->u.fn.body && !d->u.fn.has_extern && !sm->declaring_sig)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E9001",
                       "function declarations without a body are not implemented in this version (Phase 4)");
 
@@ -606,6 +660,12 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->is_import = is_c && is_import;
     fn->overflow_wrap = wrap;
     fn->variadic = d->u.fn.variadic && fn->is_import;
+    fn->ntparams = ntp;
+    fn->tnames = tnames;
+    fn->targs = tps;
+    fn->is_generic = ntp && !targs && !tp_error;
+    if (fn->is_generic) fn->pristine = nc_ast_clone_decl(&sm->s->arena, d);
+    fn->analysis_only = fn->is_generic || (fn->owner && fn->owner->kind == NC_TY_PARAM);
     if (is_c) {
         nc_sym sym = attrs & NC_ATTR_LINK_NAME ? nc_sema_attr_string(sm, d->attrs, d->nattrs, "link_name")
                      : attrs & NC_ATTR_EXPORT  ? nc_sema_attr_string(sm, d->attrs, d->nattrs, "export")
@@ -671,6 +731,9 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_sema_check_ffi(sm, fn->ret, d->u.fn.ret->span, what);
     }
     sm->lt_scope = outer_lts;
+    sm->tp_names = outer_tn;
+    sm->tp_types = outer_tt;
+    sm->ntp = outer_ntp;
     if (!nc_ty_is_error(fn->ret) && nc_ty_has_ref(fn->ret)) result_lifetimes(sm, fn, ret_lts, ret_elided, param_lts);
     free(param_lts);
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
@@ -679,12 +742,22 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");
         else fn->noreturn = true;
     }
-    if (fn->owner) nc_vec_push(&sm->methods, fn); /* found through the type, not by name */
-    else nc_vec_push(&sm->fns, fn);
+    if (sm->no_register) {
+        /* an instance or an interface method's signature */
+    } else if (fn->owner) {
+        nc_vec_push(&sm->methods, fn); /* found through the type, not by name */
+    } else {
+        nc_vec_push(&sm->fns, fn);
+    }
     d->u.fn.info = fn;
     d->sema = fn;
+    if (fn->is_generic) /* what the bounds promise, as methods of the parameters */
+        for (uint32_t i = 0; i < ntp; i++)
+            for (uint32_t b = 0; b < tps[i]->nbounds; b++) nc_sema_declare_bound_methods(sm, tps[i], tps[i]->bounds[b]);
     return fn;
 }
+
+nc_fn_info *nc_sema_declare_fn(nc_sema *sm, nc_decl *d) { return declare_function(sm, d); }
 
 static void check_function(nc_sema *sm, nc_fn_info *fn)
 {
@@ -694,6 +767,9 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     sm->cur_fn = fn;
     sm->self_type = fn->owner;
     sm->lt_scope = fn->lifetimes;
+    sm->tp_names = fn->tnames;
+    sm->tp_types = fn->targs;
+    sm->ntp = fn->ntparams;
     nc_scope_push(sm);
     for (uint32_t i = 0; i < d->u.fn.nparams; i++) {
         nc_param *p = &d->u.fn.params[i];
@@ -718,16 +794,28 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     sm->cur_fn = NULL;
     sm->self_type = NULL;
     sm->lt_scope = NULL;
+    sm->tp_names = NULL;
+    sm->tp_types = NULL;
+    sm->ntp = 0;
     fn->check_state = 2;
-    if (d->u.fn.is_constexpr) fn->const_ok = nc_constfn_validate(sm, fn);
+    /* A generic constexpr function is validated per instance (D-061). */
+    if (d->u.fn.is_constexpr && !fn->is_generic) fn->const_ok = nc_constfn_validate(sm, fn);
 }
+
+static void check_isolated(nc_sema *sm, nc_fn_info *fn);
 
 bool nc_sema_ready_constfn(nc_sema *sm, nc_fn_info *fn)
 {
     if (!fn->decl->u.fn.is_constexpr || !fn->decl->u.fn.body || fn->check_state == 1) return false;
-    if (fn->check_state == 0) {
-        /* From inside another body or a declaration: check it with a clean
-         * state, then give the caller its own back. */
+    if (fn->check_state == 0) check_isolated(sm, fn);
+    return fn->const_ok;
+}
+
+/* Checks fn's body from inside another body or a declaration: with a clean
+ * state, giving the caller its own back afterwards. */
+static void check_isolated(nc_sema *sm, nc_fn_info *fn)
+{
+    {
         nc_sema saved = *sm;
         memset(&sm->scope, 0, sizeof sm->scope);
         memset(&sm->marks, 0, sizeof sm->marks);
@@ -754,8 +842,21 @@ bool nc_sema_ready_constfn(nc_sema *sm, nc_fn_info *fn)
         sm->msyms = now.msyms;
         sm->list_elems = now.list_elems;
         sm->panic_handler = now.panic_handler;
+        sm->instances = now.instances;
+        sm->inst_decls = now.inst_decls;
     }
-    return fn->const_ok;
+}
+
+void nc_sema_check_instances(nc_sema *sm)
+{
+    for (size_t i = 0; i < sm->instances.len; i++) {
+        nc_fn_info *f = sm->instances.data[i];
+        if (f->check_state) continue;
+        unsigned errors = sm->s->diag.errors;
+        check_isolated(sm, f);
+        if (sm->s->diag.errors != errors)
+            nc_diag_note(NC_DIAG(sm), f->inst_site, "in the instance '%s' requested here", f->inst_name);
+    }
 }
 
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
@@ -788,11 +889,21 @@ typedef NC_VEC(nc_fn_info *) fn_vec;
 static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
 {
     nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
+    nc_iface *ifc = NULL;
     if (d->u.impl.iface) {
-        nc_diag_error(NC_DIAG(sm), d->span, "E9001", "interface implementations are not implemented in this version (Phase 6)");
-        return;
+        const nc_type_expr *ite = d->u.impl.iface;
+        if (ite->kind != NC_TE_PATH || ite->u.path.nargs) {
+            nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "`impl I for T` needs an interface name for I");
+            return;
+        }
+        ifc = nc_sema_bound(sm, &ite->u.path.path);
+        if (!ifc) return;
+        if (ifc->is_copy) {
+            nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "'Copy' is implemented by the compiler, not by an impl block (D-014)");
+            return;
+        }
     }
-    if (!nc_sema_check_generics(sm, &d->u.impl.gen, "generic impl blocks")) return;
+    if (!nc_sema_check_generics(sm, &d->u.impl.gen, "generic impl blocks", false)) return;
     bool c;
     sm->lt_scope = &d->u.impl.gen;
     sm->lt_used = 0;
@@ -838,6 +949,7 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     sm->impl_gen = NULL;
     sm->self_lts = 0;
     sm->self_elided = false;
+    if (ifc) nc_sema_check_iface_impl(sm, ifc, t, d);
 }
 
 /* Unmangled symbols (extern "C" functions, @export statics) must be unique
@@ -921,6 +1033,7 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
                       names[s->max_mode]);
     }
     nc_sema_collect(&sm);
+    nc_sema_check_ifaces(&sm);
 
     /* Signatures first, so that every function can be called from anywhere;
      * then every other declaration, so that errors in unused ones are
@@ -938,9 +1051,22 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     check_union_fields(&sm);
     check_symbols(&sm);
     for (size_t i = 0; i < to_check.len; i++) check_function(&sm, to_check.data[i]);
+    nc_sema_check_instances(&sm);
+    if (sm.inst_decls.len) { /* lowered with the module's own functions */
+        nc_decl **all = nc_arena_alloc(&s->arena, (m->ndecls + sm.inst_decls.len) * sizeof *all);
+        memcpy(all, m->decls, m->ndecls * sizeof *all);
+        memcpy(all + m->ndecls, sm.inst_decls.data, sm.inst_decls.len * sizeof *all);
+        m->decls = all;
+        m->ndecls += (uint32_t)sm.inst_decls.len;
+    }
     if (s->c_header_out && s->diag.errors == errors_before) nc_sema_emit_c_header(&sm, s->c_header_out);
 
     nc_vec_free(&to_check);
+    for (size_t i = 0; i < sm.fns.len; i++) nc_vec_free(&sm.fns.data[i]->instances);
+    nc_vec_free(&sm.instances);
+    nc_vec_free(&sm.inst_decls);
+    for (size_t i = 0; i < sm.msyms.len; i++)
+        if (sm.msyms.data[i].kind == NC_MSYM_IFACE) nc_vec_free(&((nc_iface *)sm.msyms.data[i].info)->impls);
     nc_vec_free(&sm.fns);
     nc_vec_free(&sm.methods);
     nc_vec_free(&sm.msyms);

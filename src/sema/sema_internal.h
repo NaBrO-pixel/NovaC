@@ -60,6 +60,17 @@ typedef struct nc_sema {
     bool in_defer;                 /* checking a deferred statement (D-034) */
     size_t defer_loop_base;        /* loops.len where it began: it cannot leave them */
     nc_fn_info *panic_handler;     /* the module's @panic_handler function, or NULL */
+    /* Generics (D-061): the type parameters in scope and what they stand
+     * for (NC_TY_PARAM types in a generic body, type arguments in an
+     * instance); declaring an interface's methods for a bound or a check. */
+    const nc_sym *tp_names;
+    const nc_type *const *tp_types;
+    uint32_t ntp;
+    bool declaring_sig;            /* a method signature without a body (an interface's) */
+    bool no_register;              /* declare_function: do not add it to fns / methods */
+    const nc_type *const *pending_targs; /* declare_function: instantiate with these */
+    NC_VEC(nc_fn_info *) instances; /* every instance, in creation order, for checking */
+    NC_VEC(nc_decl *) inst_decls;  /* their declarations, appended to the module at the end */
 } nc_sema;
 
 /* ---- constexpr functions (D-059, constfn.c) ---- */
@@ -68,6 +79,27 @@ typedef struct nc_sema {
 bool nc_sema_ready_constfn(nc_sema *sm, nc_fn_info *fn);
 bool nc_constfn_validate(nc_sema *sm, nc_fn_info *fn);
 bool nc_constfn_call(nc_sema *sm, const nc_fn_info *fn, const nc_cval *args, nc_span call_span, nc_cval *out);
+
+/* ---- generics (D-061, generics.c) ---- */
+/* The interface named by a bound, or NULL after a diagnostic. */
+nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p);
+bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc);
+/* Checks `impl I for T` against I (E4102) and records it. */
+void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, const nc_decl *impl);
+/* The type of a call of generic fn `g` (callee `callee`, a NAME or GENERIC
+ * expression): infers or resolves the type arguments, checks the
+ * arguments, and returns the function to call (an instance, or `g` itself
+ * inside a generic body) with the parameter and result types substituted
+ * (out: params, ret); NULL on error. */
+nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret);
+/* t with the type parameters `from` replaced by `to`. */
+const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const *from, const nc_type *const *to, uint32_t n);
+/* Declares a function; used for instances and interface methods. */
+nc_fn_info *nc_sema_declare_fn(nc_sema *sm, nc_decl *d);
+/* Checks the bodies of instances created since the last call. */
+void nc_sema_check_instances(nc_sema *sm);
+void nc_sema_declare_bound_methods(nc_sema *sm, const nc_type *param, const nc_iface *ifc);
+void nc_sema_check_ifaces(nc_sema *sm);
 
 /* ---- diagnostics helpers ---- */
 #define NC_DIAG(sm) (&(sm)->s->diag)
@@ -147,7 +179,7 @@ bool nc_sema_lifetime(nc_sema *sm, nc_sym name, nc_span span);
 uint32_t nc_sema_agg_lifetimes(const nc_aggregate *agg);
 /* Generic parameters: lifetimes are accepted (unique names, E3002); other
  * kinds are E9001 "<what> are not implemented". */
-bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what);
+bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what, bool types_ok);
 /* Resolves a written type; reports unsupported kinds (E9001) and unknown
  * names (E3001). Sets *is_const for a top-level `const`. */
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const);

@@ -1579,6 +1579,10 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             size_t prefix = strlen(name) - strlen(item);
             snprintf(name + prefix, sizeof name - prefix, "M%zu%s%zu%s", strlen(f->owner), f->owner, strlen(meth), meth);
         }
+        if (f->info->inst_code) { /* an instance of a generic function: _NC...M3maxI3i32E (D-061) */
+            size_t k = strlen(name);
+            snprintf(name + k, sizeof name - k, "%s", f->info->inst_code);
+        }
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
         LLVMSetLinkage(g.fn_vals[i], f->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
         common_fn_attrs(&g, g.fn_vals[i]);

@@ -1,6 +1,6 @@
 // Recognised constructs of later phases are rejected with E9001.
 @inline i32 attr() { return 0; }       // ERROR E9001
-T id<T>(T x) { return x; }             // ERROR E9001, ERROR E3001, ERROR E3001
+void n<constexpr usize N>() { }        // ERROR E9001
 void decl_only();                      // ERROR E9001
 struct Gen<T> { i32 x; }               // ERROR E9001
 void f(i32 a) {

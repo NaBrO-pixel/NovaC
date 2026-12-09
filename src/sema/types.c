@@ -3,17 +3,17 @@
 #include <string.h>
 
 static const nc_type prims[NC_PRIM_COUNT] = {
-#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL}
+#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL, NULL, 0, false}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
     P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"), P(NC_PRIM_U32, "u32"),
     P(NC_PRIM_U64, "u64"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
-static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL};
-static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL};
-static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL};
-static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL};
+static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
+static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
+static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
+static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
 
 const nc_type *nc_ty_prim(nc_prim p) { return &prims[p]; }
 const nc_type *nc_ty_untyped_int(void) { return &untyped_int; }
@@ -335,7 +335,35 @@ bool nc_ty_is_copy(const nc_type *t)
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!nc_ty_is_copy(t->agg->fields[i].type)) return false;
         return true;
+    case NC_TY_PARAM: return t->param_copy;
     default: return true;
+    }
+}
+
+nc_type *nc_ty_new_param(nc_session *s, const char *name)
+{
+    nc_type *t = nc_arena_alloc(&s->arena, sizeof *t);
+    t->kind = NC_TY_PARAM;
+    t->name = nc_arena_strndup(&s->arena, name, strlen(name));
+    return t;
+}
+
+bool nc_ty_has_param(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_PARAM: return true;
+    case NC_TY_PTR:
+    case NC_TY_REF:
+    case NC_TY_SLICE:
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return nc_ty_has_param(t->elem);
+    case NC_TY_RESULT: return nc_ty_has_param(t->elem) || nc_ty_has_param(t->err);
+    case NC_TY_FN:
+        if (nc_ty_has_param(t->elem)) return true;
+        for (uint32_t i = 0; i < t->nparams; i++)
+            if (nc_ty_has_param(t->params[i])) return true;
+        return false;
+    default: return false;
     }
 }
 

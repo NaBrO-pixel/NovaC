@@ -585,6 +585,18 @@ static void decl(dumper *d, const nc_decl *dc)
         }
         fputc(')', d->out);
         return;
+    case NC_D_INTERFACE:
+        fprintf(d->out, "(interface %s", nc_sym_str(&d->s->strtab, dc->u.iface.name));
+        if (dc->u.iface.gen.n) {
+            fputc(' ', d->out);
+            generics(d, &dc->u.iface.gen);
+        }
+        for (uint32_t i = 0; i < dc->u.iface.nitems; i++) {
+            indent(d, 2);
+            fn_decl(d, dc->u.iface.items[i], 2);
+        }
+        fputc(')', d->out);
+        return;
     }
 }
 

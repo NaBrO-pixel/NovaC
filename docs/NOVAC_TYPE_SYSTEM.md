@@ -451,6 +451,31 @@ struct Ring<T, constexpr usize N> { T[N] items; usize head; }
   modules are merged by the linker (`linkonce_odr`, NOVAC_ABI.md §7).
 - Generic arguments are inferred at calls; explicitly `max::<u64>(a, b)`.
 
+**Implemented (Phase 6, D-061): generic functions.** `R f<T: I + J, U>(...)`
+declares type parameters with interface bounds. The body is checked once:
+a value of type `T` can be stored, passed, returned, borrowed and moved,
+and its bounds' methods called (`x.m()`, `p->m()`); anything else, such as
+an operator, is an error at the definition (E4011, E4084). Moves and
+initialisation are checked there too: `T` is Copy only when bounded by
+`Copy`, so `T y = x; return x;` is E5001 whatever the instances.
+
+Type arguments are inferred from the arguments (an untyped literal alone
+gives `i32` or `f64`), or given explicitly with `f::<A, B>(...)`; too many
+or too few, or one that cannot be inferred, is E4101. Each type argument
+must implement its parameter's bounds (E4100) and must not be `void` (E4104)
+or hold a reference (planned). Each distinct list of type arguments is an
+instance: the declaration checked again with the arguments in place of the
+parameters and compiled once, with a mangled name (NOVAC_ABI.md §7). An
+instance requested by an instance more than 64 levels deep is E4103. A
+generic function cannot be used as a value (E4104), be `extern "C"`
+(E4104) or be a method (planned). A `constexpr` generic function is
+validated for each instance.
+
+Planned: generic structs and unions (`Pair<A, B>`), constant parameters
+(`constexpr usize N`), generic methods and `impl` blocks, operator
+interfaces, type arguments holding references, cross-module instances
+with `linkonce_odr`.
+
 ### 7.1 Interfaces (Provisional, D-033)
 
 ```c
@@ -463,6 +488,18 @@ where applicable and not implementable by hand: `Copy` (D-014), `Send`,
 `Sync` (NOVAC_MEMORY_MODEL.md §8). Operator interfaces (`Eq`, `Ord`,
 `Add`, …) enable the corresponding operators on user types. Interface
 objects (dynamic dispatch) are Open (Q-09).
+
+**Implemented (Phase 6, D-061).** An interface lists method signatures,
+each with a `self` parameter (E4104; associated functions and default
+bodies are planned, E9001), and no generic parameters (planned). `impl I
+for T` gives T the methods, which must match the interface's with `Self`
+replaced by T, and supply each one and nothing else (E4102); only a
+matching implementation satisfies a bound. T is a struct, union or enum
+of the module. The methods are ordinary methods of T, callable without
+the interface; two interfaces with a method of the same name cannot both
+be implemented for one type (E3002), nor bound one parameter (E4104).
+`Copy` is the only built-in interface so far; it cannot be implemented by
+hand (E4104).
 
 ## 8. Type inference
 
@@ -539,6 +576,11 @@ type where a type is expected is E3006.
 | E4097 | `none`, `ok(...)` or `err(...)` where no optional or result type is expected |
 | E4098 | `is` on a value that is not an optional or result, or a pattern of the other kind |
 | E4099 | a constexpr function that uses what compile-time evaluation does not support, or an evaluation of more than 10,000,000 steps |
+| E4100 | a type argument that does not implement a bound of its parameter |
+| E4101 | type arguments: too many or too few, one that cannot be inferred, or given where no generic function is called |
+| E4102 | `impl I for T` that lacks a method of I, has one I does not declare, or one whose signature differs |
+| E4103 | generic instances nested more than 64 deep |
+| E4104 | invalid generics: a bound that is not an interface, `void` as a type argument, a generic C function or function value, `impl Copy`, an interface method without `self`, two bounds declaring one method |
 | E4065 | immutable variable without an initialiser |
 | E4071 | `switch` over an enum without `default` does not handle every enumerator |
 | E4073 | `switch` operand that is not an integer, enum or `bool` |

@@ -6,6 +6,7 @@
 #define NC_SEMA_SYMBOLS_H
 
 #include "sema/types.h"
+#include "support/vec.h"
 
 /* A local variable or parameter. */
 typedef struct nc_var {
@@ -48,7 +49,33 @@ typedef struct nc_fn_info {
     const nc_generics *lifetimes; /* the lifetimes in scope in its signature and body */
     uint8_t check_state;          /* body: 0 unchecked, 1 being checked, 2 checked */
     bool const_ok;                /* constexpr, and its body passed nc_constfn_validate (D-059) */
+    /* Generics (D-061). A generic function is checked once with its type
+     * parameters as NC_TY_PARAM types and never lowered; each instance is a
+     * copy of its declaration checked and lowered with the type arguments. */
+    bool is_generic;
+    bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */
+    uint32_t ntparams;
+    nc_sym *tnames;               /* the type parameters' names */
+    const nc_type **targs;        /* generic: the NC_TY_PARAM types; instance: the type arguments */
+    nc_decl *pristine;            /* generic: its declaration as parsed, to copy */
+    NC_VEC(struct nc_fn_info *) instances; /* generic: its instances */
+    struct nc_fn_info *generic;   /* instance: the generic function */
+    const char *inst_name;        /* instance: "max<i32>", for messages */
+    const char *inst_code;        /* instance: its mangled type arguments, "I3i32E" (NOVAC_ABI.md §7) */
+    nc_span inst_site;            /* instance: where it was first requested */
+    uint32_t inst_depth;          /* instance: nesting of instantiations that requested it */
 } nc_fn_info;
+
+/* An interface (D-033, D-061): methods a bound promises. `Copy` is built
+ * in: it has no methods and every Copy type implements it. */
+typedef struct nc_iface {
+    nc_sym name;
+    nc_span span;
+    nc_decl *decl;    /* NULL for Copy */
+    bool is_copy;
+    NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
+    const char *display;
+} nc_iface;
 
 /* A module-level `static`. Its initialiser is a checked constant
  * expression (literals, constants and aggregates of them). */
@@ -91,6 +118,7 @@ typedef enum nc_module_sym_kind {
     NC_MSYM_TYPEDEF,
     NC_MSYM_STATIC,
     NC_MSYM_CONST,
+    NC_MSYM_IFACE,     /* info is nc_iface* */
 } nc_module_sym_kind;
 
 typedef struct nc_module_sym {

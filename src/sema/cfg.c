@@ -196,6 +196,14 @@ static void decl(cfg_ctx *c, nc_decl *d)
         d->u.impl.nitems = k;
         break;
     }
+    case NC_D_INTERFACE: {
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < d->u.iface.nitems; i++)
+            if (keep(c, d->u.iface.items[i]->attrs, d->u.iface.items[i]->nattrs))
+                d->u.iface.items[k++] = d->u.iface.items[i];
+        d->u.iface.nitems = k;
+        break;
+    }
     default: break;
     }
 }

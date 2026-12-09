@@ -15,6 +15,7 @@ void nc_session_init(nc_session *s, FILE *diag_out)
     s->cfg_debug = false;
     s->target = NULL;
     s->c_void = NULL;
+    s->c_header_out = NULL; /* only --emit=c-header sets it */
 }
 
 void nc_session_free(nc_session *s)

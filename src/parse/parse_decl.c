@@ -322,6 +322,9 @@ static void parse_var_like(nc_parser *p, nc_decl *d, nc_decl_kind kind)
 }
 
 /* impl [<generics>] Type [for Type] { [attrs] [public] function... } */
+/* The `{ functions }` of an impl block or an interface. */
+static void parse_items(nc_parser *p, nc_decl *d, nc_decl ***out, uint32_t *n, const char *what);
+
 static void parse_impl(nc_parser *p, nc_decl *d)
 {
     d->kind = NC_D_IMPL;
@@ -337,6 +340,28 @@ static void parse_impl(nc_parser *p, nc_decl *d)
         d->u.impl.target = first;
     }
     if (!nc_p_expect(p, NC_T_LBRACE, "'{' to begin the impl block")) return;
+    parse_items(p, d, &d->u.impl.items, &d->u.impl.nitems, "'}' to close the impl block");
+}
+
+/* interface Name [<generics>] { R m(params); ... } (D-061) */
+static void parse_interface(nc_parser *p, nc_decl *d)
+{
+    d->kind = NC_D_INTERFACE;
+    nc_p_advance(p); /* interface */
+    if (!nc_p_at(p, NC_T_IDENT)) {
+        nc_p_expected(p, "an interface name");
+        return;
+    }
+    const nc_token *name = nc_p_advance(p);
+    d->u.iface.name = name->v.sym;
+    d->u.iface.name_span = name->span;
+    if (nc_p_at(p, NC_T_LT)) parse_generic_params(p, &d->u.iface.gen);
+    if (!nc_p_expect(p, NC_T_LBRACE, "'{' to begin the interface")) return;
+    parse_items(p, d, &d->u.iface.items, &d->u.iface.nitems, "'}' to close the interface");
+}
+
+static void parse_items(nc_parser *p, nc_decl *d, nc_decl ***out, uint32_t *n, const char *what)
+{
     NC_VEC(nc_decl *) items = {0};
     attr_vec attrs = {0};
     while (!nc_p_at(p, NC_T_RBRACE) && !nc_p_at(p, NC_T_EOF)) {
@@ -348,7 +373,7 @@ static void parse_impl(nc_parser *p, nc_decl *d)
         attrs.len = 0;
         m->is_public = nc_p_accept(p, NC_T_KW_PUBLIC);
         parse_function(p, m);
-        m->u.fn.impl = d;
+        if (m->kind == NC_D_FUNCTION) m->u.fn.impl = d;
         nc_vec_push(&items, m);
         if (p->panic) {
             nc_p_skip_decl(p);
@@ -357,9 +382,9 @@ static void parse_impl(nc_parser *p, nc_decl *d)
         if (p->pos == before) nc_p_advance(p);
     }
     nc_vec_free(&attrs);
-    nc_p_expect(p, NC_T_RBRACE, "'}' to close the impl block");
-    d->u.impl.nitems = (uint32_t)items.len;
-    d->u.impl.items = items.len ? nc_arena_memdup(&p->s->arena, items.data, items.len * sizeof *items.data) : NULL;
+    nc_p_expect(p, NC_T_RBRACE, what);
+    *n = (uint32_t)items.len;
+    *out = items.len ? nc_arena_memdup(&p->s->arena, items.data, items.len * sizeof *items.data) : NULL;
     nc_vec_free(&items);
 }
 
@@ -400,7 +425,7 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
         break;
     }
     case NC_T_KW_IMPL: parse_impl(p, d); break;
-    case NC_T_KW_INTERFACE: unsupported_decl(p, d, "interface", 6); break;
+    case NC_T_KW_INTERFACE: parse_interface(p, d); break;
     case NC_T_KW_IMPORT: unsupported_decl(p, d, "import", 6); break;
     case NC_T_KW_EXTERN: parse_function(p, d); break;
     case NC_T_KW_MODULE:

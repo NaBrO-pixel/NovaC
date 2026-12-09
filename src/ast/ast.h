@@ -472,6 +472,7 @@ typedef enum nc_decl_kind {
     NC_D_STATIC,
     NC_D_CONSTEXPR,
     NC_D_IMPL,
+    NC_D_INTERFACE, /* `interface Name { R m(...); ... }` (D-033, D-061) */
     NC_D_UNSUPPORTED,
 } nc_decl_kind;
 
@@ -529,10 +530,22 @@ struct nc_decl {
             nc_decl **items;       /* FUNCTION declarations */
             uint32_t nitems;
         } impl;
+        struct {
+            nc_sym name;
+            nc_span name_span;
+            nc_generics gen;
+            nc_decl **items;       /* FUNCTION declarations without bodies */
+            uint32_t nitems;
+        } iface;
         const char *unsupported; /* "import", ... */
     } u;
     void *sema; /* the symbol semantic analysis created for this declaration */
 };
+
+/* A deep copy of a declaration with every field set by semantic analysis
+ * cleared, for instantiating generics (clone.c, D-061). Attributes are
+ * shared. Allocated in `arena`. */
+nc_decl *nc_ast_clone_decl(struct nc_arena *arena, const nc_decl *d);
 
 typedef struct nc_module_ast {
     uint32_t file;
