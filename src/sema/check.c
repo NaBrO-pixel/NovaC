@@ -601,6 +601,23 @@ nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
     return NULL;
 }
 
+/* `void drop(Self& self)`: T's destructor (NOVAC_TYPE_SYSTEM.md §6). A
+ * struct may have one; it is called through drop elaboration, never by
+ * name (E5030). */
+static void declare_destructor(nc_sema *sm, const nc_type *t, nc_fn_info *fn)
+{
+    nc_span span = fn->decl->u.fn.name_span;
+    if (!nc_ty_is_struct(t)) {
+        nc_diag_error(NC_DIAG(sm), span, "E4094", "only a struct can have a destructor, not '%s'", nc_type_name(t));
+        return;
+    }
+    if (fn->self_kind != NC_SELF_EXCLUSIVE || fn->nparams != 1 || !nc_ty_is_void(fn->ret) || fn->noreturn) {
+        nc_diag_error(NC_DIAG(sm), span, "E4094", "a destructor must be declared `void drop(Self& self)`");
+        return;
+    }
+    t->agg->destructor = fn;
+}
+
 /* impl T { ... }: declares T's methods and associated functions. */
 typedef NC_VEC(nc_fn_info *) fn_vec;
 
@@ -640,11 +657,8 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
             nc_diag_note(NC_DIAG(sm), prev->decl->u.fn.name_span, "previous definition is here");
             continue;
         }
-        if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) {
-            nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E9001", "destructors are not implemented in this version (Phase 5)");
-            continue;
-        }
         nc_fn_info *fn = declare_function(sm, m);
+        if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) declare_destructor(sm, t, fn);
         if (m->u.fn.body) nc_vec_push(to_check, fn);
     }
     sm->self_type = NULL;
@@ -652,6 +666,23 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
 
 /* Unmangled symbols (extern "C" functions, @export statics) must be unique
  * and must not use the implementation's reserved prefixes. */
+/* A union's fields are Copy: nothing could tell which one to destroy or
+ * move (D-014). Checked once every destructor is known. */
+static void check_union_fields(nc_sema *sm)
+{
+    for (size_t i = 0; i < sm->msyms.len; i++) {
+        nc_module_sym *ms = &sm->msyms.data[i];
+        if (ms->kind != NC_MSYM_AGGREGATE || !ms->info) continue;
+        const nc_aggregate *agg = ms->info;
+        if (!agg->is_union || agg->state != NC_LAYOUT_DONE) continue;
+        for (uint32_t k = 0; k < agg->nfields; k++)
+            if (!nc_ty_is_copy(agg->fields[k].type))
+                nc_diag_error(NC_DIAG(sm), agg->fields[k].span, "E4095",
+                              "union field '%s' has type '%s', which is not Copy; a union cannot own a value that moves",
+                              nc_sema_sym(sm, agg->fields[k].name), nc_type_name(agg->fields[k].type));
+    }
+}
+
 static void check_symbols(nc_sema *sm)
 {
     NC_VEC(nc_sym) syms = {0};
@@ -726,6 +757,7 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     for (uint32_t i = 0; i < m->ndecls; i++)
         if (m->decls[i]->kind == NC_D_IMPL) declare_impl(&sm, m->decls[i], &to_check);
     nc_sema_resolve_decls(&sm);
+    check_union_fields(&sm);
     check_symbols(&sm);
     for (size_t i = 0; i < to_check.len; i++) check_function(&sm, to_check.data[i]);
 

@@ -8,7 +8,7 @@ impl S {
     i32 get(const Self& self) { return 1; }             // ERROR E3002
     void second(i32 x, Self self) { }                   // ERROR E4091
     void wrong(T self) { }                              // ERROR E4091
-    void drop(Self& self) { }                           // ERROR E9001
+    void drop(Self& self) { }                           // a destructor (D-053)
 }
 impl i32 { }                                            // ERROR E4093
 impl<T> T { }                                           // ERROR E9001

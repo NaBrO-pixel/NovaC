@@ -86,6 +86,7 @@ enum {
     NC_ATTR_ALIGN = 1u << 6,
     NC_ATTR_NORETURN = 1u << 7,
     NC_ATTR_CONFIG = 1u << 8,
+    NC_ATTR_NOCOPY = 1u << 9,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

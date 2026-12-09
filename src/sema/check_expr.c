@@ -1739,6 +1739,19 @@ static const nc_type *fn_field_type(const nc_type *owner, nc_sym name)
     return NULL;
 }
 
+static bool is_destructor(const nc_fn_info *fn)
+{
+    return fn->owner && nc_ty_is_struct(fn->owner) && fn->owner->agg->destructor == fn;
+}
+
+/* E5030: a destructor runs exactly once, where drop elaboration puts it
+ * (NOVAC_MEMORY_MODEL.md §3.3). */
+static void destructor_call(nc_sema *sm, nc_span span, const nc_type *t)
+{
+    nc_diag_error(NC_DIAG(sm), span, "E5030", "the destructor of '%s' cannot be called directly", nc_type_name(t));
+    nc_diag_help(NC_DIAG(sm), "it runs when the value goes out of scope; `core.mem.drop(x)` will end it early (Phase 6)");
+}
+
 static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
 {
     nc_expr *callee = e->u.call.callee;
@@ -1754,6 +1767,11 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         if (!fn) {
             nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no associated function named '%s'",
                           nc_type_name(tt), mname);
+            check_args_unbound(sm, e);
+            return true;
+        }
+        if (is_destructor(fn)) {
+            destructor_call(sm, callee->u.member.name_span, tt);
             check_args_unbound(sm, e);
             return true;
         }
@@ -1789,6 +1807,11 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         return true;
     }
     nc_fn_info *fn = nc_sema_find_method(sm, owner, name);
+    if (fn && is_destructor(fn)) {
+        destructor_call(sm, callee->u.member.name_span, owner);
+        check_args_unbound(sm, e);
+        return true;
+    }
     if (!fn && fn_field_type(owner, name)) {
         /* `s.f(x)`, `p->f(x)`: a call through a function pointer field (D-049) */
         const nc_type *t;

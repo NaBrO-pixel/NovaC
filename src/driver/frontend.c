@@ -43,6 +43,13 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
         nc_ice("nir verifier", why);
     }
     bool ok = nc_check_init(s, nm);
+    if (ok) {
+        nc_nir_elaborate_drops(s, nm);
+        if (!nc_nir_verify(nm, why, sizeof why)) {
+            nc_nir_free(nm);
+            nc_ice("nir verifier (after drop elaboration)", why);
+        }
+    }
     if (ok && action == NC_ACT_NIR && out) nc_nir_dump(s, nm, out);
     if (ok && nir) *nir = nm;
     else nc_nir_free(nm);

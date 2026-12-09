@@ -6,6 +6,19 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — ownership: moves and destructors (D-053)
+
+- `void drop(Self& self)` in a struct's impl is its destructor (E4094 for
+  other shapes), run once when the owner leaves scope (reverse order of
+  declaration), before reassignment, and at the end of the statement for
+  temporaries; then fields in order, array elements in index order.
+  Calling it directly is E5030.
+- Types with a destructor, `@nocopy` types and aggregates containing them
+  move: by-value use moves, later use is E5001, moving out of a field,
+  element, static or `*p` is E5002. Union fields must be Copy (E4095).
+- Drop elaboration on NIR inserts runtime drop flags only where a move is
+  conditional.
+
 ### Added — C string constexprs (D-052)
 
 - `constexpr const c_char* NAME = c"...";`, and with `@config` its value

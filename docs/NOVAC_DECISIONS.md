@@ -1034,6 +1034,59 @@ is not limited beyond the command line's own limit.
 
 ---
 
+## D-053 — Moves, destructors and drop elaboration
+
+**Status:** Accepted (Phase 5a-2).
+
+**Context.** NOVAC_MEMORY_MODEL.md §3 requires that a value with a
+destructor is destroyed exactly once, and that a moved-from place is
+uninitialised. Whether a place still owns a value at a scope exit can
+depend on the path taken (`if (c) consume(x);`). The compiler needs one
+place where moves are checked and one where destruction is decided, and
+codegen should not have to know about either.
+
+**Alternatives.**
+1. Decide destruction while lowering the AST, tracking moves in the
+   lowerer. Simple, but path-dependent moves need the same dataflow the
+   initialisation check already runs, done a second time on a tree.
+2. Always use a runtime drop flag per owning local. Correct, but every
+   destructor call pays a branch and a byte even when the answer is known.
+3. **Lower a `drop <place>` statement wherever ownership may end, check
+   moves on NIR with the initialisation dataflow, then elaborate each drop
+   from may/must-initialised dataflow (recommended, chosen).**
+
+**Decision.** Option 3, as in Rust's MIR:
+- Lowering emits `NC_ST_DROP` at every scope exit (block end, `break`,
+  `continue`, `return`, switch fall-through), before a plain assignment
+  replaces a value of a type that needs dropping, and for temporaries at
+  the end of their statement. Locals drop in reverse declaration order.
+- The initialisation check (D-041) also tracks moves. A `COPY` operand
+  of a moving type in a by-value position (the source of an assignment,
+  an aggregate element, a call argument, a return value) is a move; it
+  leaves the local uninitialised. Using it again is E5001, with a note at
+  the move. Moving out of a field, element, static or `*p` is E5002.
+  Assignment re-initialises.
+- `nc_nir_elaborate_drops` then classifies each drop with a must/may
+  dataflow: never initialised → removed; always initialised → an
+  unconditional drop; otherwise a boolean **drop flag** local is set on
+  initialisation, cleared on a move, and tested at the drop. A drop
+  expands to the destructor call (if any) followed by the drops of the
+  fields in declaration order; array elements are dropped in index order
+  by a loop. Codegen never sees `NC_ST_DROP` (an ICE if it does).
+- A destructor is `void drop(Self& self)` in a struct's inherent impl
+  (E4094 for any other shape or for a union or enum). It cannot be called
+  directly (E5030). A type moves if it has a destructor, is `@nocopy`, or
+  has a field or element that moves. A union field must be Copy (E4095),
+  because the union cannot know which member to drop.
+
+**Consequences.** Values with destructors are destroyed exactly once on
+every path, with a flag only where the path matters. `core.mem.drop`,
+`replace` and `swap` need generics and arrive in Phase 6. Field-by-field
+moves out of a struct local are not supported (E5002). Borrow checking
+of general references is Phase 5a-3.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

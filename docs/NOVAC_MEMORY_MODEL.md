@@ -121,9 +121,12 @@ it, or moving from it again is E5001 ("use of moved value"). It can be
 re-initialised by assignment.
 
 Moving out of a place that is not a whole local (e.g. a field `s.f`, an
-element `a[i]`, or `*r`) is E5002 in version 1, except that a struct
-local may be destructured field by field. (Use `core.mem.replace` /
-`swap`, which are safe.)
+element `a[i]`, a static, or `*r`) is E5002 in version 1. Destructuring a
+struct local field by field, and `core.mem.replace` / `swap`, are planned
+(Phase 6).
+
+**Implemented in Phase 5a-2** (D-053): moves are checked on NIR by the
+initialisation analysis, which reports E5001 with a note at the move.
 
 ### 3.3 Destruction
 
@@ -133,10 +136,16 @@ destroyed exactly once:
   declaration;
 - when a place holding it is assigned a new value (the old value is
   destroyed first);
-- when it is passed to `core.mem.drop`.
+- when it is passed to `core.mem.drop` (planned, Phase 6).
 
 Struct fields are destroyed after the struct's own destructor runs, in
-declaration order; array elements in index order.
+declaration order; array elements in index order. A temporary is
+destroyed at the end of the statement that created it.
+
+Where a value may or may not have been moved on the way to a scope exit,
+the compiler keeps a hidden boolean **drop flag** for that local and tests
+it there; elsewhere the decision is made at compile time (D-053).
+**Implemented in Phase 5a-2.**
 
 Where a move happens on only some paths, the compiler inserts a hidden
 **drop flag** (one `bool` local) to decide at scope exit; this is the

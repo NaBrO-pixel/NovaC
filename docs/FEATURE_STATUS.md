@@ -59,6 +59,8 @@ Last updated: Phase 5 (step 5a-1).
 | F-611 | NovarisOS migration harness: kernel modules ported to NovaC are built into NovarisOS, which must pass its own amd64 boot test (`make novarisos-test`) | Implemented | 5 (D-048) | `tests/novarisos/`, docs/NOVARISOS_MIGRATION.md |
 | F-406 | `impl` blocks, methods with `Self` / `const Self&` / `Self&` receivers and auto-referencing, associated functions, `Self` (destructors: F-401) | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/methods.nc`, `tests/parse/impl.nc`, `tests/nir/methods.nc`, `tests/codegen/methods.nc` |
 | F-409 | References `T&` / `const T&` as parameters, `&x` / `&mut x` arguments, `*r`, `r->f`, reference-to-pointer conversion, and the call-site borrow check (E5011, E5012) of D-047; general references follow with F-400 | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/borrow_call.nc` |
+| F-401 | Ownership, moves (E5001, E5002), destructors (E4094, E5030), drop flags, temporaries, `@nocopy`, Copy-only union fields (E4095); D-053. `core.mem.drop` / `replace` / `swap`: Phase 6 | Implemented | 5 | `tests/run/drops.nc`, `tests/diag/drops.nc`, `tests/diag/moves.nc` |
+| F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
 calls to and from C (F-303 to F-305), and static NovarisOS executables
@@ -82,8 +84,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | --- | --- | --- | --- | --- |
 | F-312 | Nullable function pointers `optional<R fn(P...)>` (D-046, D-049); pointers to unsafe functions and methods, variadic function types | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
 | F-400 | References, borrow checking (non-lexical), two-phase borrows | Planned | 5 | NOVAC_MEMORY_MODEL.md §4 |
-| F-401 | Ownership, moves, destructors, drop flags | Planned | 5 | NOVAC_MEMORY_MODEL.md §3 |
-| F-402 | Initialisation of moved-from places (locals: F-208) | Planned | 5 | NOVAC_MEMORY_MODEL.md §5.2 |
 | F-403 | Lifetime elision | Planned | 5 | NOVAC_MEMORY_MODEL.md §5.1 |
 | F-404 | Explicit lifetimes, references in structs | Planned | 5 | Q-07 |
 | F-405 | Bounds checks and check elimination | Planned | 5 | NOVAC_MEMORY_MODEL.md §7 |

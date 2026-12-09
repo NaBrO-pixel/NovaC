@@ -27,6 +27,7 @@ typedef struct var_map {
 
 typedef struct loop_targets {
     nc_block_id brk, cont;
+    size_t brk_mark, cont_mark; /* the variables live at the targets: those above are dropped on the way */
 } loop_targets;
 
 typedef struct lowerer {
@@ -189,12 +190,89 @@ static void copy_to(lowerer *lx, nc_place dest, nc_operand v, nc_span span)
     assign_place(lx, dest, use, span);
 }
 
+/* ---- ownership (NOVAC_MEMORY_MODEL.md §3) --------------------------------------------
+ *
+ * Lowering puts an NC_ST_DROP wherever a value may stop being owned: at
+ * the end of each variable's scope (and on every `break`, `continue` and
+ * `return` that leaves it), before an assignment replaces a value, and at
+ * the end of the statement that created a temporary. Most of them name a
+ * place whose value has been moved out by then; drop elaboration removes
+ * those (D-053). */
+
+static void push_drop(lowerer *lx, nc_place p, nc_span span)
+{
+    nc_nir_stmt st = {0};
+    st.kind = NC_ST_DROP;
+    st.dest = p;
+    st.span = span;
+    push_stmt(lx, st);
+}
+
+static bool terminated(lowerer *lx)
+{
+    return lx->fn->blocks[lx->cur].term.kind != NC_TERM_NONE;
+}
+
+/* Drops the variables declared since `mark`, last first. */
+static void drop_vars(lowerer *lx, size_t mark, nc_span span)
+{
+    if (terminated(lx)) return; /* after return, break or continue: dead */
+    for (size_t i = lx->vars.len; i-- > mark;) {
+        nc_local_id l = lx->vars.data[i].local;
+        if (nc_ty_needs_drop(lx->fn->locals[l].type)) push_drop(lx, place_local(lx, l), span);
+    }
+}
+
+/* Drops the temporaries created since local `mark` (the start of a
+ * statement), last first. Returns whether there were any. */
+static bool drop_temps_below(lowerer *lx, uint32_t mark, uint32_t end, nc_span span)
+{
+    bool any = false;
+    if (terminated(lx)) return false;
+    for (uint32_t l = end; l-- > mark;) {
+        const nc_nir_local *loc = &lx->fn->locals[l];
+        if (loc->is_user || !nc_ty_needs_drop(loc->type)) continue;
+        push_drop(lx, place_local(lx, l), span);
+        any = true;
+    }
+    return any;
+}
+
+static bool drop_temps(lowerer *lx, uint32_t mark, nc_span span)
+{
+    return drop_temps_below(lx, mark, lx->fn->nlocals, span);
+}
+
+static bool any_drop_vars(lowerer *lx)
+{
+    for (size_t i = 0; i < lx->vars.len; i++)
+        if (nc_ty_needs_drop(lx->fn->locals[lx->vars.data[i].local].type)) return true;
+    return false;
+}
+
+static bool has_drop_temps(lowerer *lx, uint32_t mark)
+{
+    for (uint32_t l = mark; l < lx->fn->nlocals; l++)
+        if (!lx->fn->locals[l].is_user && nc_ty_needs_drop(lx->fn->locals[l].type)) return true;
+    return false;
+}
+
 /* temp = rvalue; returns the temp as an operand. */
 static nc_operand emit_rv(lowerer *lx, const nc_type *type, nc_rvalue rv, nc_span span)
 {
     nc_local_id t = new_local(lx, type, 0, span, false);
     assign(lx, t, rv, span);
     return op_local(lx, t, span);
+}
+
+/* v, copied (or moved) into a new temporary if it names a place. */
+static nc_operand materialize(lowerer *lx, nc_operand v, nc_span span)
+{
+    if (v.kind != NC_OP_COPY) return v;
+    nc_rvalue use = {0};
+    use.kind = NC_RV_USE;
+    use.a = v;
+    return emit_rv(lx, v.type, use, span);
 }
 
 static nc_operand emit_binary(lowerer *lx, nc_nir_binop op, nc_operand a, nc_operand b, const nc_type *type, nc_span span)
@@ -760,6 +838,7 @@ static nc_operand lower_assign(lowerer *lx, nc_expr *e)
 {
     nc_operand r = lower_expr(lx, e->u.binary.rhs);
     nc_place v = lower_place(lx, e->u.binary.lhs);
+    if (e->u.binary.op == NC_BIN_NONE && nc_ty_needs_drop(v.type)) push_drop(lx, v, e->span); /* the old value */
     if (e->u.binary.op == NC_BIN_NONE) copy_to(lx, v, r, e->span);
     else lower_binop(lx, e->u.binary.op, op_place(v, e->span), r, v.type, &v, e->span);
     return op_bool(false, e->span); /* assignments have type void */
@@ -891,6 +970,7 @@ static void lower_decl(lowerer *lx, nc_var_decl *d)
 {
     for (uint32_t i = 0; i < d->ndecls; i++) {
         nc_declarator *dc = &d->decls[i];
+        uint32_t tmark = lx->fn->nlocals;
         nc_operand v = {0};
         bool has_init = dc->init && dc->init->kind != NC_INIT_LIST;
         if (dc->init && dc->init->kind == NC_INIT_EXPR) {
@@ -907,6 +987,7 @@ static void lower_decl(lowerer *lx, nc_var_decl *d)
             use.a = v;
             assign(lx, local_of(lx, dc->var), use, dc->span);
         }
+        drop_temps(lx, tmark, dc->span);
     }
 }
 
@@ -914,7 +995,13 @@ static void branch_on(lowerer *lx, nc_expr *cond, nc_block_id yes, nc_block_id n
 {
     nc_terminator t = {0};
     t.kind = NC_TERM_BRANCH;
+    uint32_t tmark = lx->fn->nlocals;
     t.cond = lower_expr(lx, cond);
+    if (has_drop_temps(lx, tmark)) {
+        uint32_t end = lx->fn->nlocals;
+        t.cond = materialize(lx, t.cond, span);
+        drop_temps_below(lx, tmark, end, span);
+    }
     t.target = yes;
     t.other = no;
     t.span = span;
@@ -923,10 +1010,11 @@ static void branch_on(lowerer *lx, nc_expr *cond, nc_block_id yes, nc_block_id n
 
 static void lower_loop_body(lowerer *lx, nc_stmt *body, nc_block_id brk, nc_block_id cont)
 {
-    loop_targets lt = {brk, cont};
-    nc_vec_push(&lx->loops, lt);
     size_t mark = lx->vars.len;
+    loop_targets lt = {brk, cont, mark, mark};
+    nc_vec_push(&lx->loops, lt);
     lower_stmt(lx, body);
+    drop_vars(lx, mark, body->span);
     lx->vars.len = mark;
     lx->loops.len--;
 }
@@ -972,7 +1060,13 @@ static void lower_asm(lowerer *lx, nc_stmt *s)
  * continue into the next case's block. */
 static void lower_switch(lowerer *lx, nc_stmt *s)
 {
+    uint32_t tmark = lx->fn->nlocals;
     nc_operand v = lower_expr(lx, s->u.switch_.expr);
+    if (has_drop_temps(lx, tmark)) {
+        uint32_t end = lx->fn->nlocals;
+        v = materialize(lx, v, s->span);
+        drop_temps_below(lx, tmark, end, s->span);
+    }
     uint32_t ncases = s->u.switch_.ncases;
     nc_case *cs = s->u.switch_.cases;
     nc_block_id exit = new_block(lx);
@@ -1024,7 +1118,8 @@ static void lower_switch(lowerer *lx, nc_stmt *s)
     t.other = otherwise;
     terminate(lx, t);
 
-    loop_targets lt = {exit, lx->loops.len ? lx->loops.data[lx->loops.len - 1].cont : NC_NO_BLOCK};
+    loop_targets lt = {exit, lx->loops.len ? lx->loops.data[lx->loops.len - 1].cont : NC_NO_BLOCK, lx->vars.len,
+                       lx->loops.len ? lx->loops.data[lx->loops.len - 1].cont_mark : 0};
     nc_vec_push(&lx->loops, lt);
     nc_block_id saved_ft = lx->fallthrough;
     for (uint32_t i = 0; i < ncases; i++) {
@@ -1033,6 +1128,7 @@ static void lower_switch(lowerer *lx, nc_stmt *s)
         switch_to(lx, bodies[i]);
         size_t mark = lx->vars.len;
         for (uint32_t j = 0; j < cs[i].nstmts; j++) lower_stmt(lx, cs[i].stmts[j]);
+        drop_vars(lx, mark, cs[i].span);
         lx->vars.len = mark;
         goto_block(lx, next, cs[i].span); /* an empty case, or the end of the last one */
     }
@@ -1048,11 +1144,17 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
     case NC_S_BLOCK: {
         size_t mark = lx->vars.len;
         for (uint32_t i = 0; i < s->u.block.count; i++) lower_stmt(lx, s->u.block.stmts[i]);
+        drop_vars(lx, mark, s->span);
         lx->vars.len = mark;
         break;
     }
     case NC_S_DECL: lower_decl(lx, &s->u.decl); break;
-    case NC_S_EXPR: lower_expr(lx, s->u.expr); break;
+    case NC_S_EXPR: {
+        uint32_t tmark = lx->fn->nlocals;
+        lower_expr(lx, s->u.expr);
+        drop_temps(lx, tmark, s->span);
+        break;
+    }
     case NC_S_EMPTY: break;
     case NC_S_IF: {
         nc_block_id then_b = new_block(lx), join = new_block(lx);
@@ -1061,11 +1163,13 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
         size_t mark = lx->vars.len;
         switch_to(lx, then_b);
         lower_stmt(lx, s->u.if_.then_s);
+        drop_vars(lx, mark, s->span);
         lx->vars.len = mark;
         goto_block(lx, join, s->span);
         if (s->u.if_.else_s) {
             switch_to(lx, else_b);
             lower_stmt(lx, s->u.if_.else_s);
+            drop_vars(lx, mark, s->span);
             lx->vars.len = mark;
             goto_block(lx, join, s->span);
         }
@@ -1097,7 +1201,11 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
     case NC_S_FOR: {
         size_t mark = lx->vars.len;
         if (s->u.for_.init_decl) lower_decl(lx, &s->u.for_.init_decl->u.decl);
-        for (uint32_t i = 0; i < s->u.for_.ninit; i++) lower_expr(lx, s->u.for_.init_exprs[i]);
+        for (uint32_t i = 0; i < s->u.for_.ninit; i++) {
+            uint32_t tmark = lx->fn->nlocals;
+            lower_expr(lx, s->u.for_.init_exprs[i]);
+            drop_temps(lx, tmark, s->span);
+        }
         nc_block_id head = new_block(lx), body = new_block(lx), step = new_block(lx), exit = new_block(lx);
         goto_block(lx, head, s->span);
         switch_to(lx, head);
@@ -1107,15 +1215,21 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
         lower_loop_body(lx, s->u.for_.body, exit, step);
         goto_block(lx, step, s->span);
         switch_to(lx, step);
-        for (uint32_t i = 0; i < s->u.for_.nstep; i++) lower_expr(lx, s->u.for_.step[i]);
+        for (uint32_t i = 0; i < s->u.for_.nstep; i++) {
+            uint32_t tmark = lx->fn->nlocals;
+            lower_expr(lx, s->u.for_.step[i]);
+            drop_temps(lx, tmark, s->span);
+        }
         goto_block(lx, head, s->span);
         switch_to(lx, exit);
+        drop_vars(lx, mark, s->span);
         lx->vars.len = mark;
         break;
     }
     case NC_S_BREAK:
     case NC_S_CONTINUE: {
         loop_targets lt = lx->loops.data[lx->loops.len - 1];
+        drop_vars(lx, s->kind == NC_S_BREAK ? lt.brk_mark : lt.cont_mark, s->span);
         goto_block(lx, s->kind == NC_S_BREAK ? lt.brk : lt.cont, s->span);
         break;
     }
@@ -1124,16 +1238,28 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
         t.kind = NC_TERM_RETURN;
         t.span = s->span;
         if (s->u.ret) {
+            uint32_t tmark = lx->fn->nlocals;
             t.value = lower_expr(lx, s->u.ret);
             t.has_value = true;
+            if (has_drop_temps(lx, tmark) || any_drop_vars(lx)) {
+                /* Into a temporary of its own, so that what it was read or
+                 * moved from can be dropped before returning. */
+                uint32_t end = lx->fn->nlocals;
+                t.value = materialize(lx, t.value, s->span);
+                drop_temps_below(lx, tmark, end, s->span);
+            }
         }
+        drop_vars(lx, 0, s->span);
         terminate(lx, t);
         break;
     }
     case NC_S_SWITCH: lower_switch(lx, s); break;
     case NC_S_UNSAFE: lower_stmt(lx, s->u.unsafe_body); break;
     case NC_S_ASM: lower_asm(lx, s); break;
-    case NC_S_FALLTHROUGH: goto_block(lx, lx->fallthrough, s->span); break;
+    case NC_S_FALLTHROUGH:
+        drop_vars(lx, lx->loops.data[lx->loops.len - 1].brk_mark, s->span);
+        goto_block(lx, lx->fallthrough, s->span);
+        break;
     case NC_S_UNSUPPORTED: nc_ice("nir lowering", "unsupported statement reached lowering");
     }
 }
@@ -1155,6 +1281,7 @@ static void lower_function(lowerer *lx, nc_nir_fn *f)
     nc_nir_block *last = &f->blocks[lx->cur];
     if (last->term.kind == NC_TERM_NONE) {
         if (nc_ty_is_void(f->ret)) {
+            drop_vars(lx, 0, d->span); /* the parameters */
             nc_terminator t = {0};
             t.kind = NC_TERM_RETURN;
             t.span = d->span;

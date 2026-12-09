@@ -197,6 +197,7 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n)
                     continue;
                 }
                 if (!check_place(m, f, &st->dest, why, n)) return false;
+                if (st->kind == NC_ST_DROP) continue;
                 if (st->dest.base == NC_PLACE_STATIC && m->statics[st->dest.id].is_const) {
                     snprintf(why, n, "bb%u: assignment to an immutable static", b);
                     return false;
@@ -456,6 +457,12 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                         operand(s, out, &a->ins[q]);
                     }
                     fputs(")\n", out);
+                    continue;
+                }
+                if (st->kind == NC_ST_DROP) {
+                    fputs("    drop ", out);
+                    place(s, out, &st->dest);
+                    fputc('\n', out);
                     continue;
                 }
                 if (st->kind == NC_ST_CHECKED) {

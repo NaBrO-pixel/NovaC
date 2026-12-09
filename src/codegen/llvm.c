@@ -768,6 +768,7 @@ static void gen_stmt(cg *g, const nc_nir_stmt *st)
         gen_asm(g, st->asm_);
         return;
     }
+    if (st->kind == NC_ST_DROP) nc_ice("codegen", "a drop reached code generation without elaboration");
     set_loc(g, st->span);
     const nc_type *dt = st->dest.type;
     LLVMValueRef v;

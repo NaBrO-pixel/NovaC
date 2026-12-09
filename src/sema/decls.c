@@ -43,6 +43,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "align") == 0 ? NC_ATTR_ALIGN
                         : strcmp(name, "noreturn") == 0 ? NC_ATTR_NORETURN
                         : strcmp(name, "config") == 0 ? NC_ATTR_CONFIG
+                        : strcmp(name, "nocopy") == 0 ? NC_ATTR_NOCOPY
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -52,7 +53,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "attribute '@%s' cannot be applied here", name);
             continue;
         }
-        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG) &&
+        if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG ||
+             flag == NC_ATTR_NOCOPY) &&
             a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
@@ -493,8 +495,10 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
 {
     agg->state = NC_LAYOUT_BUSY;
     nc_decl *d = agg->decl;
-    unsigned flags = nc_sema_attrs(sm, d->attrs, d->nattrs, agg->is_union ? NC_ATTR_REPR : NC_ATTR_PACKED | NC_ATTR_REPR);
+    unsigned flags =
+        nc_sema_attrs(sm, d->attrs, d->nattrs, agg->is_union ? NC_ATTR_REPR : NC_ATTR_PACKED | NC_ATTR_REPR | NC_ATTR_NOCOPY);
     agg->packed = flags & NC_ATTR_PACKED;
+    agg->nocopy = flags & NC_ATTR_NOCOPY;
     bool failed = false;
     if (d->u.agg.ngeneric) {
         nc_diag_error(NC_DIAG(sm), d->u.agg.generic_span, "E9001", "generic types are not implemented in this version (Phase 6)");

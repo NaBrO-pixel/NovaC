@@ -373,13 +373,16 @@ Associated functions without `self` are called as `Point.origin()`,
 and inside the impl block as `Self.origin()`. Through a reference or
 pointer the call is `r->len()`; `.` on one is E4011 (D-006).
 
-**Implemented in Phase 5a-1**, except destructors (5a-2). Until the
+**Implemented in Phase 5a-1**; destructors in 5a-2 (D-053). Until the
 borrow checker (5a-3), references may only be parameters (D-047).
 
-**Destructors.** A method `void drop(Self& self)` in an inherent `impl` is
-the type's destructor. It cannot be called directly (E5030); use
-`core.mem.drop(x)`, which consumes `x`. A type with a destructor is not
-Copy (D-014).
+**Destructors.** A method `void drop(Self& self)` in an inherent `impl` of
+a struct is the type's destructor; any other shape, or one on a union or
+enum, is E4094. It cannot be called directly (E5030): it runs when the
+owner goes out of scope or is reassigned (NOVAC_MEMORY_MODEL.md §3.3).
+`core.mem.drop(x)`, which consumes `x`, is planned for Phase 6. A type
+with a destructor is not Copy (D-014), and neither is a type with a field
+or element that is not Copy. A union field must be Copy (E4095).
 
 ## 7. Generics
 
@@ -483,6 +486,8 @@ type where a type is expected is E3006.
 | E4091 | `self` parameter outside a method, not first, or not of type `Self`, `const Self&` or `Self&` |
 | E4092 | associated function (no `self`) called with method syntax `x.f()` |
 | E4093 | `impl` for a type that is not a struct, union or enum of this module |
+| E4094 | destructor that is not `void drop(Self& self)`, or a destructor on a union or enum |
+| E4095 | union field whose type is not Copy |
 | W4001 | expression statement whose result is unused |
 | W4002 | division by a constant zero (always panics at run time) |
 

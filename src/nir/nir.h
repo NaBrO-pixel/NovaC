@@ -144,6 +144,9 @@ typedef enum nc_stmt_kind_nir {
     NC_ST_ASM,     /* asm: see nc_nir_asm */
     NC_ST_ASSIGN,  /* dest = rvalue */
     NC_ST_CHECKED, /* dest = a op b (wrapping); flag = whether the exact result overflowed */
+    NC_ST_DROP,    /* destroy the value in dest if it holds one (NOVAC_MEMORY_MODEL.md §3.3). Lowering puts
+                      one wherever a value may stop being owned; drop elaboration (nc_nir_elaborate_drops)
+                      replaces every one with destructor calls or nothing, so code generation never sees it */
 } nc_stmt_kind_nir;
 
 typedef struct nc_nir_stmt {
@@ -248,6 +251,12 @@ void nc_nir_free(nc_nir_module *m);
  * range, operand types consistent. Returns false and reports an internal
  * error description in `why` on failure. */
 bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n);
+
+/* Drop elaboration (D-053): replaces each NC_ST_DROP with the destructor
+ * calls it needs - none where the value was moved out on every path, a
+ * drop flag where on some - and runs every destructor a value's fields
+ * need after its own. Run after the analyses have accepted the module. */
+void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m);
 
 /* --emit=nir */
 void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out);
