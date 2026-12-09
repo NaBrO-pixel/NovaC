@@ -43,6 +43,8 @@ typedef struct nc_options {
     unsigned max_mode;    /* --max-mode=: 0 safe, 1 controlled, 2 kernel (default: no limit) */
     const char **defines; /* -DNAME=VALUE / -DNAME: values of @config constexprs (D-050) */
     int ndefines;
+    const char **cfg_features; /* --feature=NAME (D-056) */
+    int ncfg_features;
 } nc_options;
 
 /* Parses argv. Diagnostics go to `d`. Returns false on a command-line error

@@ -6,6 +6,19 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@cfg` conditional compilation (Phase 6, D-056)
+
+- `@cfg(cond)` keeps or removes a declaration, `impl` item, field or
+  statement; conditions over `target.arch`, `target.os`,
+  `target.freestanding`, `target.pointer_width`, `debug` and
+  `feature("name")`, set with the new `--feature=name` option (E3045).
+
+### Added — `defer` (Phase 6, D-034)
+
+- `defer stmt;` runs `stmt` at every exit of the enclosing block, in
+  reverse order together with destructors; E4066 for a deferred
+  declaration or a `return`, `break` or `continue` leaving one.
+
 ### Added — explicit lifetimes and references in structs (Phase 5b, D-055)
 
 - Lifetime syntax `const T&'a`, lifetime parameters on functions, structs,

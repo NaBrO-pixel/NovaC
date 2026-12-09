@@ -65,6 +65,8 @@ Last updated: Phase 5 (step 5a-1).
 | F-401 | Ownership, moves (E5001, E5002), destructors (E4094, E5030), drop flags, temporaries, `@nocopy`, Copy-only union fields (E4095); D-053. `core.mem.drop` / `replace` / `swap`: Phase 6 | Implemented | 5 | `tests/run/drops.nc`, `tests/diag/drops.nc`, `tests/diag/moves.nc` |
 | F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
 | F-405 | Bounds checks on array indexing, with elimination: a constant index is checked at compile time (E5040), a loop bounded by the length loses its run-time check at -O2. Slices: Phase 6 | Implemented | 5 | `tests/run/panic_index.nc`, `tests/run/panic_index_write.nc`, `tests/codegen/bounds_elim.nc` |
+| F-506 | `defer`: run at every exit of the block, last first, with destructors (D-034, E4066) | Implemented | 6 | `tests/run/defer.nc`, `tests/diag/defer.nc` |
+| F-505 | `@cfg(cond)` on declarations, `impl` items, fields and statements; `--feature=name` (D-056, E3045) | Implemented | 6 | `tests/run/cfg.nc`, `tests/diag/cfg.nc` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -93,8 +95,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-502 | `optional`, `result`, `try`, `is` | Planned | 6 | NOVAC_TYPE_SYSTEM.md §4 |
 | F-503 | Slices and `str` | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.8 |
 | F-504 | Compile-time evaluation, `constexpr` functions | Planned | 6 | NOVAC_TYPE_SYSTEM.md §9 |
-| F-505 | `@cfg` conditional compilation | Planned | 6 | NOVAC_SPEC.md §10 |
-| F-506 | `defer` | Planned | 6 | D-034 |
 | F-507 | `core`, `alloc`, `std` libraries (initial) | Planned | 6 | D-021 |
 | F-508 | Compile-time-checked formatting | Planned | 6 | NOVAC_SPEC.md §13.1 |
 | F-600 | Freestanding targets (x86-64, AArch64, RISC-V) | Planned | 7 | NOVAC_ABI.md §2 |

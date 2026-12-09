@@ -10,6 +10,9 @@ void nc_session_init(nc_session *s, FILE *diag_out)
     s->max_mode = 2; /* no limit */
     s->defines = NULL;   /* no -D */
     s->ndefines = 0;
+    s->features = NULL;
+    s->nfeatures = 0;
+    s->cfg_debug = false;
     s->target = NULL;
     s->c_void = NULL;
 }

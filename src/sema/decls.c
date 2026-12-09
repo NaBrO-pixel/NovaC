@@ -34,6 +34,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3040", "unknown attribute '@%s'", name);
             continue;
         }
+        if (strcmp(name, "cfg") == 0) continue; /* applied before semantic analysis (cfg.c) */
         unsigned flag = strcmp(name, "packed") == 0  ? NC_ATTR_PACKED
                         : strcmp(name, "repr") == 0  ? NC_ATTR_REPR
                         : strcmp(name, "mode") == 0  ? NC_ATTR_MODE

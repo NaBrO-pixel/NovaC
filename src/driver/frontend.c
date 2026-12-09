@@ -29,6 +29,8 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
 
     /* Semantic analysis runs only on syntactically valid modules, so it never
      * sees the parser's recovery artefacts. */
+    nc_apply_cfg(s, m);
+    if (s->diag.errors != errors_before) return false;
     if (!nc_sema_check(s, m)) return false;
     if (action == NC_ACT_TYPED) {
         if (out) nc_ast_dump(s, m, nc_sema_print_type, out);

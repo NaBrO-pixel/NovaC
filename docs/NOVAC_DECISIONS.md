@@ -583,6 +583,13 @@ dominant C use (`goto cleanup;`) is served by destructors and `defer`.
 `defer stmt;` runs `stmt` when the enclosing block exits normally (not on
 panic, D-015). Labelled `break`/`continue` are planned.
 
+**Implemented in Phase 6.** Deferred statements and destructors of one
+block end in reverse order of their appearance, on every exit: the end of
+the block, `break`, `continue`, `fallthrough` and `return`. A returned
+value is computed before they run. A deferred statement cannot declare a
+variable, nor leave itself with `return`, `break` or `continue` (E4066);
+it is lowered once per exit.
+
 ## D-035 — Debug information
 
 **Status:** Provisional
@@ -1193,6 +1200,35 @@ lifetime are checked. Lifetimes are not compared with each other (no
 `'a: 'b` bounds); a result that names several lifetimes borrows from all
 their parameters. Statics holding references, and lifetimes in function
 pointer types, remain unsupported (E4082 / E3044).
+
+---
+
+## D-056 — `@cfg` is applied between parsing and semantic analysis
+
+**Status:** Accepted (Phase 6).
+
+**Context.** NOVAC_SPEC.md §10 requires removed code to parse but not to
+be name-resolved or type-checked, and a condition to be a constant
+expression over target properties and features.
+
+**Options.** (1) Evaluate conditions in the parser. (2) A separate pass on
+the AST after parsing. (3) Keep everything and skip removed items in each
+later pass.
+
+**Decision.** Option 2, `src/sema/cfg.c`. The parser does not know the
+target, and option 3 would have to be repeated in every pass. The pass
+removes top-level declarations, `impl` items, struct and union fields and
+statements (a removed statement becomes `;`). Conditions use
+`target.arch` (`"x86_64"`, `"aarch64"`, `"riscv64"`), `target.os`
+(`"linux"`, `"novaris"`, `"none"`), `target.freestanding`,
+`target.pointer_width`, `debug` (true at `-O0`), `feature("name")`
+(`--feature=name`), literals, `==`, `!=`, `&&`, `||` and `!`; anything
+else, or a condition that is not a `bool`, is E3045 and removes the item.
+Only `@cfg` may precede a statement (E3041).
+
+**Consequences.** One source can carry per-architecture or per-OS code.
+Enumerators and parameters cannot be conditional; `debug` cannot yet be
+overridden independently of `-O0`.
 
 ---
 

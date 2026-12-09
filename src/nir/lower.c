@@ -20,9 +20,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A variable in scope, or a pending `defer` (var NULL): both end, last
+ * first, where their block is left (D-034). */
 typedef struct var_map {
     const nc_var *var;
     nc_local_id local;
+    nc_stmt *defer;
 } var_map;
 
 typedef struct loop_targets {
@@ -223,16 +226,6 @@ static bool terminated(lowerer *lx)
     return lx->fn->blocks[lx->cur].term.kind != NC_TERM_NONE;
 }
 
-/* Drops the variables declared since `mark`, last first. */
-static void drop_vars(lowerer *lx, size_t mark, nc_span span)
-{
-    if (terminated(lx)) return; /* after return, break or continue: dead */
-    for (size_t i = lx->vars.len; i-- > mark;) {
-        nc_local_id l = lx->vars.data[i].local;
-        if (ends_visibly(&lx->fn->locals[l])) push_drop(lx, place_local(lx, l), true, span);
-    }
-}
-
 /* Drops the temporaries created since local `mark` (the start of a
  * statement), last first. Returns whether there were any. */
 static bool drop_temps_below(lowerer *lx, uint32_t mark, uint32_t end, nc_span span)
@@ -253,10 +246,34 @@ static bool drop_temps(lowerer *lx, uint32_t mark, nc_span span)
     return drop_temps_below(lx, mark, lx->fn->nlocals, span);
 }
 
+static void lower_stmt(lowerer *lx, nc_stmt *s);
+
+/* Drops the variables declared since `mark`, and runs the statements
+ * deferred since then, last first. */
+static void drop_vars(lowerer *lx, size_t mark, nc_span span)
+{
+    for (size_t i = lx->vars.len; i-- > mark;) {
+        if (terminated(lx)) return; /* after return, break or continue: dead */
+        var_map vm = lx->vars.data[i];
+        if (vm.defer) {
+            /* Lowered again at each exit, with only what was in scope at the
+             * `defer` (its own variables come and go above that). */
+            size_t len = lx->vars.len;
+            lx->vars.len = i;
+            uint32_t tmark = lx->fn->nlocals;
+            lower_stmt(lx, vm.defer);
+            drop_temps(lx, tmark, vm.defer->span);
+            lx->vars.len = len;
+            continue;
+        }
+        if (ends_visibly(&lx->fn->locals[vm.local])) push_drop(lx, place_local(lx, vm.local), true, span);
+    }
+}
+
 static bool any_drop_vars(lowerer *lx)
 {
     for (size_t i = 0; i < lx->vars.len; i++)
-        if (nc_ty_needs_drop(lx->fn->locals[lx->vars.data[i].local].type)) return true;
+        if (lx->vars.data[i].defer || nc_ty_needs_drop(lx->fn->locals[lx->vars.data[i].local].type)) return true;
     return false;
 }
 
@@ -276,7 +293,7 @@ static bool reads_after_markers(lowerer *lx, nc_operand v)
     const nc_nir_local *l = &lx->fn->locals[v.place.id];
     if (!v.place.nprojs && !l->is_user && !l->borrowed) return false;
     for (size_t i = 0; i < lx->vars.len; i++)
-        if (lx->fn->locals[lx->vars.data[i].local].borrowed) return true;
+        if (!lx->vars.data[i].defer && lx->fn->locals[lx->vars.data[i].local].borrowed) return true;
     for (uint32_t i = 0; i < lx->fn->nlocals; i++)
         if (!lx->fn->locals[i].is_user && lx->fn->locals[i].borrowed) return true;
     return false;
@@ -1009,7 +1026,7 @@ static void lower_stmt(lowerer *lx, nc_stmt *s);
 
 static void bind_var(lowerer *lx, const nc_var *v)
 {
-    var_map vm = {v, new_local(lx, v->type, v->name, v->span, true)};
+    var_map vm = {v, new_local(lx, v->type, v->name, v->span, true), NULL};
     nc_vec_push(&lx->vars, vm);
 }
 
@@ -1302,6 +1319,11 @@ static void lower_stmt(lowerer *lx, nc_stmt *s)
     }
     case NC_S_SWITCH: lower_switch(lx, s); break;
     case NC_S_UNSAFE: lower_stmt(lx, s->u.unsafe_body); break;
+    case NC_S_DEFER: {
+        var_map vm = {NULL, 0, s->u.defer_body};
+        nc_vec_push(&lx->vars, vm);
+        break;
+    }
     case NC_S_ASM: lower_asm(lx, s); break;
     case NC_S_FALLTHROUGH:
         drop_vars(lx, lx->loops.data[lx->loops.len - 1].brk_mark, s->span);

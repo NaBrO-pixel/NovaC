@@ -57,6 +57,8 @@ typedef struct nc_sema {
     bool self_elided;              /* `impl T` for a T with lifetimes: Self's are elided */
     NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
     unsigned unsafe_depth;         /* nesting of `unsafe { }` blocks */
+    bool in_defer;                 /* checking a deferred statement (D-034) */
+    size_t defer_loop_base;        /* loops.len where it began: it cannot leave them */
     nc_fn_info *panic_handler;     /* the module's @panic_handler function, or NULL */
 } nc_sema;
 

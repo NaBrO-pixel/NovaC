@@ -424,6 +424,11 @@ static void stmt(dumper *d, const nc_stmt *s, int depth)
         fputs("))", d->out);
         break;
     }
+    case NC_S_DEFER:
+        fputs("(defer", d->out);
+        stmt(d, s->u.defer_body, depth + 1);
+        fputc(')', d->out);
+        break;
     case NC_S_UNSAFE:
         fputs("(unsafe", d->out);
         stmt(d, s->u.unsafe_body, depth + 1);

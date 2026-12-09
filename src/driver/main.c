@@ -152,6 +152,9 @@ int main(int argc, char **argv)
         s.max_mode = opts.max_mode;
         s.defines = opts.defines;
         s.ndefines = (unsigned)opts.ndefines;
+        s.features = opts.cfg_features;
+        s.nfeatures = (unsigned)opts.ncfg_features;
+        s.cfg_debug = opts.opt == '0';
         s.target = opts.target;
         ok = compile(&s, &opts);
         status = ok && !s.diag.errors ? 0 : 1;
@@ -159,6 +162,7 @@ int main(int argc, char **argv)
     free(opts.inputs);
     free(opts.link_args);
     free(opts.defines);
+    free(opts.cfg_features);
     nc_session_free(&s);
     return status;
 }

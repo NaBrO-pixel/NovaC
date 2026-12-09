@@ -473,6 +473,7 @@ type where a type is expected is E3006.
 | E4050 | invalid memory ordering for the operation |
 | E4062 | `break` or `continue` outside a loop |
 | E4064 | `auto` variable without an initialiser |
+| E4066 | deferred statement that declares a variable, or `return`, `break` or `continue` leaving one |
 | E4065 | immutable variable without an initialiser |
 | E4071 | `switch` over an enum without `default` does not handle every enumerator |
 | E4073 | `switch` operand that is not an integer, enum or `bool` |

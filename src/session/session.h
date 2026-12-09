@@ -19,6 +19,9 @@ typedef struct nc_session {
     unsigned max_mode;           /* --max-mode= (0 safe, 1 controlled, 2 kernel) */
     const char *const *defines;  /* -D: "NAME=VALUE" or "NAME" (D-050) */
     unsigned ndefines;
+    const char *const *features; /* --feature: `@cfg(feature("name"))` is true (D-056) */
+    unsigned nfeatures;
+    bool cfg_debug;              /* `@cfg(debug)`: true at -O0 */
     const struct nc_target *target; /* --target; NULL: the host (target/target.h) */
     const struct nc_type *c_void;   /* core.ffi.c_void, created on first use */
 } nc_session;

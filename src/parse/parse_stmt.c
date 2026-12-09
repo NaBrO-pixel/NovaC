@@ -77,26 +77,6 @@ nc_stmt *nc_parse_var_decl(nc_parser *p, bool require_semi)
     return s;
 }
 
-/* Recognised statements a later phase implements: report E9001, then skip
- * them syntactically (NOVAC_ROADMAP.md, Phase 2 scope). */
-static nc_stmt *unsupported(nc_parser *p, const char *what, int phase)
-{
-    const nc_token *t = nc_p_advance(p);
-    nc_stmt *s = nc_p_stmt(p, NC_S_UNSUPPORTED, t->span);
-    s->u.unsupported = what;
-    nc_p_recoverable(p, t->span, "E9001", "'%s' is not implemented in this version (Phase %d)", what, phase);
-    switch (t->kind) {
-    case NC_T_KW_DEFER:
-        nc_parse_stmt(p);
-        break;
-    default:
-        nc_p_sync_stmt(p);
-        break;
-    }
-    s->span = nc_span_join(s->span, nc_p_prev(p)->span);
-    return s;
-}
-
 /* asm_operands = [ "[" IDENT "]" ] STRING "(" expr ")" { "," ... } */
 static void asm_operands(nc_parser *p, nc_asm_operand **out, uint32_t *n)
 {
@@ -308,6 +288,19 @@ static nc_stmt *for_stmt(nc_parser *p)
 nc_stmt *nc_parse_stmt(nc_parser *p)
 {
     const nc_token *t = nc_p_cur(p);
+    if (t->kind == NC_T_AT && nc_p_peek(p, 1)->kind == NC_T_IDENT &&
+        strcmp(nc_sym_str(&p->s->strtab, nc_p_peek(p, 1)->v.sym), "cfg") == 0) {
+        /* `@cfg(cond) statement` (D-056) */
+        nc_attr *attrs;
+        uint32_t nattrs;
+        nc_p_parse_attrs(p, &attrs, &nattrs);
+        nc_stmt *st = nc_parse_stmt(p);
+        if (st) {
+            st->attrs = attrs;
+            st->nattrs = nattrs;
+        }
+        return st;
+    }
     nc_stmt *s;
     switch (t->kind) {
     case NC_T_LBRACE: {
@@ -387,7 +380,14 @@ nc_stmt *nc_parse_stmt(nc_parser *p)
         us->span = nc_span_join(kw->span, nc_p_prev(p)->span);
         return us;
     }
-    case NC_T_KW_DEFER: return unsupported(p, "defer", 6);
+    case NC_T_KW_DEFER: {
+        const nc_token *kw = nc_p_advance(p);
+        nc_stmt *ds = nc_p_stmt(p, NC_S_DEFER, kw->span);
+        ds->u.defer_body = nc_parse_stmt(p);
+        if (!ds->u.defer_body) ds->kind = NC_S_EMPTY;
+        ds->span = nc_span_join(kw->span, nc_p_prev(p)->span);
+        return ds;
+    }
     case NC_T_KW_ASM: return asm_stmt(p);
     case NC_T_KW_GOTO:
         nc_p_advance(p);

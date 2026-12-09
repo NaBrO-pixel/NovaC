@@ -51,6 +51,13 @@ static void store_attrs(nc_parser *p, attr_vec *v, nc_attr **out, uint32_t *n)
     nc_vec_free(v);
 }
 
+void nc_p_parse_attrs(nc_parser *p, nc_attr **out, uint32_t *n)
+{
+    attr_vec v = {0};
+    parse_attrs(p, &v);
+    store_attrs(p, &v, out, n);
+}
+
 static bool parse_path(nc_parser *p, nc_path *path)
 {
     NC_VEC(nc_sym) parts = {0};

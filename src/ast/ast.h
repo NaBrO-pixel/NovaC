@@ -17,6 +17,7 @@ typedef struct nc_type nc_type; /* sema/types.h */
 struct nc_var;                  /* sema/sema_internal.h */
 typedef struct nc_expr nc_expr;
 typedef struct nc_stmt nc_stmt;
+typedef struct nc_attr nc_attr;
 typedef struct nc_decl nc_decl;
 typedef struct nc_type_expr nc_type_expr;
 
@@ -322,7 +323,8 @@ typedef enum nc_stmt_kind {
     NC_S_FALLTHROUGH,
     NC_S_UNSAFE,      /* unsafe { ... }: u.unsafe_body is the block */
     NC_S_ASM,         /* asm [volatile] ("template" : outputs : inputs : clobbers); (D-028) */
-    NC_S_UNSUPPORTED, /* defer, asm: recognised, skipped */
+    NC_S_DEFER,       /* defer stmt; (D-034): u.defer_body */
+    NC_S_UNSUPPORTED, /* goto: recognised, skipped */
 } nc_stmt_kind;
 
 typedef struct nc_case {
@@ -371,6 +373,8 @@ typedef struct nc_var_decl {
 struct nc_stmt {
     nc_stmt_kind kind;
     nc_span span;
+    nc_attr *attrs;   /* `@cfg(...)` before a statement (D-056) */
+    uint32_t nattrs;
     union {
         struct {
             nc_stmt **stmts;
@@ -400,6 +404,7 @@ struct nc_stmt {
             uint32_t ncases;
         } switch_;
         nc_stmt *unsafe_body; /* UNSAFE: a BLOCK */
+        nc_stmt *defer_body;  /* DEFER */
         nc_asm *asm_;         /* ASM */
         nc_expr *ret; /* RETURN: NULL for `return;` */
         nc_expr *expr;
@@ -414,13 +419,13 @@ typedef struct nc_attr_arg {
     nc_expr *value;
 } nc_attr_arg;
 
-typedef struct nc_attr {
+struct nc_attr {
     nc_sym name;
     nc_span span;
     nc_attr_arg *args;
     uint32_t nargs;
     bool has_parens;
-} nc_attr;
+};
 
 typedef struct nc_param {
     nc_type_expr *type;

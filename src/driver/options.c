@@ -13,7 +13,6 @@ static const struct {
 } future_options[] = {
     {"--freestanding", false, false, 7},
     {"--module-path=", true, false, 6},
-    {"--feature=", true, false, 6},
     {"-T", false, true, 7},
     {"-flto=", true, false, 8},
     {"-fprofile-generate", false, false, 8},
@@ -52,6 +51,7 @@ void nc_print_help(FILE *out)
           "  --max-mode=safe|controlled|kernel   reject modules with a higher @mode\n"
           "  -DNAME=VALUE          the value of `@config constexpr NAME` (an integer or true/false;\n"
           "                        -DNAME means 1); names no module declares are ignored\n"
+          "  --feature=<name>      make `@cfg(feature(\"name\"))` true\n"
           "\n"
           "Diagnostics:\n"
           "  -Werror               treat warnings as errors\n"
@@ -122,7 +122,8 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     o->inputs = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->inputs);
     o->link_args = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->link_args);
     o->defines = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->defines);
-    if (!o->inputs || !o->link_args || !o->defines) return false;
+    o->cfg_features = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->cfg_features);
+    if (!o->inputs || !o->link_args || !o->defines || !o->cfg_features) return false;
     bool ok = true;
     bool conflict = false;
     bool explicit_action = false;
@@ -224,6 +225,14 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
             else {
                 nc_diag_error(d, NC_NO_SPAN, "E0003", "invalid value '%s' for -fpanic", a + 8);
                 ok = false;
+            }
+        } else if (strncmp(a, "--feature=", 10) == 0 || strcmp(a, "--feature") == 0) {
+            const char *f = a[9] == '=' ? a + 10 : (i + 1 < argc ? argv[++i] : NULL);
+            if (!f || !*f) {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "--feature needs a name");
+                ok = false;
+            } else {
+                o->cfg_features[o->ncfg_features++] = f;
             }
         } else if (strncmp(a, "--libnovac=", 11) == 0) {
             o->libnovac = a + 11;

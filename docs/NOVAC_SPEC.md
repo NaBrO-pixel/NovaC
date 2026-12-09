@@ -263,7 +263,19 @@ Conditions are constant expressions over:
 | `feature("name")` | `bool`, set by `--feature name` |
 
 Combined with `&&`, `||`, `!`, `==`, `!=`. Removed code must still parse;
-it is not name-resolved or type-checked.
+it is not name-resolved or type-checked. Any other expression is E3045.
+
+```c
+@cfg(target.arch == "x86_64") void pause() { asm volatile("pause"); }
+@cfg(target.arch != "x86_64") void pause() { }
+i32 f() {
+    @cfg(feature("trace")) log(c"f");
+    return 0;
+}
+```
+
+**Implemented in Phase 6** (D-056) for declarations, `impl` items, fields
+and statements.
 
 Build-time values (implemented, D-050): `@config constexpr T NAME = v;`
 with `T` an integer type or `bool` takes its value from `-DNAME=VALUE` on
@@ -448,6 +460,7 @@ here:
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
+| E3045 | invalid `@cfg` condition |
 | E3043 | `@config` on a constexpr that is not an integer, `bool` or `const c_char*`, or a `-D` value that is not valid for its type |
 | E3044 | undeclared lifetime |
 | E4060 | missing return value on some path |

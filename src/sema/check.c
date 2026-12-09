@@ -334,6 +334,14 @@ static bool check_switch(nc_sema *sm, nc_stmt *s)
     return exhaustive && !done.has_break && last_term && ncases > 0;
 }
 
+/* E4066: a deferred statement runs while its block is being left; it
+ * cannot leave anything itself (D-034). */
+static bool leaves_defer(nc_sema *sm, const nc_stmt *s, const char *what)
+{
+    nc_diag_error(NC_DIAG(sm), s->span, "E4066", "'%s' cannot leave a deferred statement", what);
+    return false;
+}
+
 bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
 {
     if (!s) return false;
@@ -407,6 +415,7 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
             nc_diag_error(NC_DIAG(sm), s->span, "E4062", "'break' outside of a loop or switch");
             return false;
         }
+        if (sm->in_defer && sm->loops.len <= sm->defer_loop_base) return leaves_defer(sm, s, "break");
         sm->loops.data[sm->loops.len - 1].has_break = true;
         return true; /* control does not reach the next statement */
     case NC_S_CONTINUE: {
@@ -416,12 +425,33 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
             nc_diag_error(NC_DIAG(sm), s->span, "E4062", "'continue' outside of a loop");
             return false;
         }
+        if (sm->in_defer && i <= sm->defer_loop_base) return leaves_defer(sm, s, "continue");
         /* Recorded on the innermost construct; a switch passes it outward. */
         sm->loops.data[sm->loops.len - 1].has_continue = true;
         return true;
     }
     case NC_S_RETURN:
+        if (sm->in_defer) {
+            check_return(sm, s);
+            return leaves_defer(sm, s, "return");
+        }
         return check_return(sm, s);
+    case NC_S_DEFER: {
+        nc_stmt *b = s->u.defer_body;
+        if (b->kind == NC_S_DECL) {
+            nc_diag_error(NC_DIAG(sm), b->span, "E4066", "a deferred statement cannot declare a variable");
+            nc_diag_help(NC_DIAG(sm), "declare it before the `defer`, or defer a block: `defer { ... }`");
+            return false;
+        }
+        bool in = sm->in_defer;
+        size_t base = sm->defer_loop_base;
+        sm->in_defer = true;
+        sm->defer_loop_base = sm->loops.len;
+        check_sub(sm, b);
+        sm->in_defer = in;
+        sm->defer_loop_base = base;
+        return false;
+    }
     case NC_S_EXPR: {
         nc_check_expr_stmt(sm, &s->u.expr);
         /* A call of a @noreturn function ends the path. */

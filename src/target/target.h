@@ -35,6 +35,9 @@ typedef struct nc_target {
     bool kernel;
 } nc_target;
 
+/* No operating system below the code (`@cfg(target.freestanding)`). */
+bool nc_target_freestanding(const nc_target *t);
+
 /* NULL if unknown. */
 const nc_target *nc_target_find(const char *name);
 /* The target matching the machine ncc runs on (x86_64-linux-gnu in Phase 3). */
