@@ -32,7 +32,8 @@ void nc_print_help(FILE *out)
           "  -o <file>             output file\n"
           "  -c                    compile to an object file (also --emit=obj)\n"
           "  -S                    compile to assembly (also --emit=asm)\n"
-          "  --emit=<kind>         tokens | ast | typed | nir | llvm-ir | llvm-bc | asm | obj | exe\n"
+          "  --emit=<kind>         tokens | ast | typed | nir | llvm-ir | llvm-bc | asm | obj | exe |\n"
+          "                        c-header (a C header for the module's exported API)\n"
           "  --check               run every compile-time check; produce no output\n"
           "  --dump-tokens, --dump-ast, --dump-nir   aliases of --emit to stdout\n"
           "\n"
@@ -96,7 +97,7 @@ static bool emit_kind(const char *k, nc_action *a)
     } kinds[] = {
         {"tokens", NC_ACT_TOKENS}, {"ast", NC_ACT_AST}, {"typed", NC_ACT_TYPED}, {"nir", NC_ACT_NIR},
         {"llvm-ir", NC_ACT_LLVM_IR}, {"llvm-bc", NC_ACT_LLVM_BC}, {"asm", NC_ACT_ASM}, {"obj", NC_ACT_OBJ},
-        {"exe", NC_ACT_EXE},
+        {"exe", NC_ACT_EXE}, {"c-header", NC_ACT_C_HEADER},
     };
     for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; i++)
         if (strcmp(kinds[i].name, k) == 0) {
@@ -278,7 +279,7 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
         ok = false;
     }
     bool single_output = o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM || o->action == NC_ACT_LLVM_BC ||
-                         o->action == NC_ACT_LLVM_IR;
+                         o->action == NC_ACT_LLVM_IR || o->action == NC_ACT_C_HEADER;
     if (ok && o->output && single_output && o->ninputs > 1) {
         nc_diag_error(d, NC_NO_SPAN, "E0003", "'-o' with several input files is only valid when linking");
         ok = false;

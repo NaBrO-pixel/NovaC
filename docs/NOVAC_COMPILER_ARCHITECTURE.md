@@ -367,7 +367,7 @@ ncc [options] <file.nc>...
 
   -o <file>               output file
   -c | -S                 stop after object | assembly
-  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe
+  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe|c-header
   --dump-tokens | --dump-ast | --dump-nir     (aliases of --emit to stdout)
   --check                 front end only: diagnostics, no output
   -O0 -O1 -O2 -O3 -Os -Oz -Ofast
@@ -389,7 +389,7 @@ Exit status: 0 success; 1 compilation errors; 2 command-line errors;
 The default action compiles and links an executable (`a.out`). The
 default optimisation level is `-O0`. Without `-o`, `-c`, `-S` and
 `--emit=llvm-bc` write `<stem>.o`, `.s` and `.bc` in the current
-directory, and `--emit=llvm-ir` writes to standard output. Executables are
+directory, and `--emit=llvm-ir` and `--emit=c-header` write to standard output. Executables are
 linked by the target's C compiler driver: `cc` for the host, and
 `<triple>-gcc` when cross-compiling (`--linker=` overrides it). Options are introduced in the phase that
 implements them; an option that exists in this list but is not yet

@@ -62,6 +62,27 @@ static bool compile(nc_session *s, const nc_options *o)
         bool codegen = o->action == NC_ACT_EXE || o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM ||
                        o->action == NC_ACT_LLVM_IR || o->action == NC_ACT_LLVM_BC;
         nc_nir_module *nm = NULL;
+        if (o->action == NC_ACT_C_HEADER && o->output) {
+            /* The file is written only when the module checks cleanly. */
+            char *buf = NULL;
+            size_t len = 0;
+            FILE *mem = open_memstream(&buf, &len);
+            bool fe_ok = mem && nc_frontend_run(s, file, o->action, mem, NULL);
+            if (mem) fclose(mem);
+            if (fe_ok) {
+                FILE *f = fopen(o->output, "w");
+                bool wrote = f && fwrite(buf, 1, len, f) == len;
+                if (f && fclose(f) != 0) wrote = false;
+                if (!wrote) {
+                    nc_diag_error(&s->diag, NC_NO_SPAN, "E8001", "cannot write '%s'", o->output);
+                    fe_ok = false;
+                }
+            }
+            free(buf);
+            ok &= fe_ok;
+            if (s->diag.limit_reached) break;
+            continue;
+        }
         bool fe_ok = nc_frontend_run(s, file, o->action, stdout, codegen ? &nm : NULL);
         if (!fe_ok || !codegen) {
             ok &= fe_ok;

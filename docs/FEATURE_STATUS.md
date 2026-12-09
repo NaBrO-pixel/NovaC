@@ -70,6 +70,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-503 | Slices and `str`: checked indexing, `len`, `sub`, `as_ptr`, string literals, borrow-checked (D-057) | Implemented | 6 | `tests/run/slices.nc`, `tests/diag/slices.nc`, `tests/diag/slices_borrow.nc` |
 | F-506 | `defer`: run at every exit of the block, last first, with destructors (D-034, E4066) | Implemented | 6 | `tests/run/defer.nc`, `tests/diag/defer.nc` |
 | F-505 | `@cfg(cond)` on declarations, `impl` items, fields and statements; `--feature=name` (D-056, E3045) | Implemented | 6 | `tests/run/cfg.nc`, `tests/diag/cfg.nc` |
+| F-802 | C header generation for exports (`--emit=c-header`, D-060) | Implemented | 6 | `tests/run/c_header.{nc,c}` (`// C-HEADER:`), `DRIVER_CASES` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -109,7 +110,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-704 | Benchmark suite vs GCC and Clang | Planned | 8 | NOVAC_COMPILER_ARCHITECTURE.md §12 |
 | F-800 | JSON diagnostics | Planned | 9 | NOVAC_COMPILER_ARCHITECTURE.md §6 |
 | F-801 | Reproducible builds | Planned | 9 | NOVAC_ROADMAP.md Phase 9 |
-| F-802 | C header generation for exports (`--emit-c-header`) | Planned | 6 | NOVAC_ABI.md §11.2 |
 | F-803 | C header binding generator (separate tool, libclang) | Planned | 9 | D-004 |
 | F-804 | Stack probes, stack-size reports | Planned | 7 | NOVAC_ABI.md §9.3 |
 | F-805 | 128-bit integers, `f16`, `f128` | Planned | 8 | NOVAC_TYPE_SYSTEM.md §2 |

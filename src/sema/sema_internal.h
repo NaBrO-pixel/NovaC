@@ -90,6 +90,9 @@ nc_module_sym *nc_sema_find_module_sym(nc_sema *sm, nc_sym name);
 nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms);
 /* The type of a static, resolving it on first use. */
 nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms);
+/* --emit=c-header: write the C declarations of the module's exported API
+ * (cheader.c, D-060). Called after every body has been checked. */
+void nc_sema_emit_c_header(nc_sema *sm, FILE *out);
 
 /* ---- module declarations (decls.c) ---- */
 /* Enter every module-level name (E3002 on duplicates). */

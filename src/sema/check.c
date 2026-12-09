@@ -938,6 +938,7 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     check_union_fields(&sm);
     check_symbols(&sm);
     for (size_t i = 0; i < to_check.len; i++) check_function(&sm, to_check.data[i]);
+    if (s->c_header_out && s->diag.errors == errors_before) nc_sema_emit_c_header(&sm, s->c_header_out);
 
     nc_vec_free(&to_check);
     nc_vec_free(&sm.fns);

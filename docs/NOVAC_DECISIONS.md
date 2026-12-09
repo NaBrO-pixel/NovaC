@@ -1322,6 +1322,35 @@ context required a constant.
 computed by ordinary-looking functions. Only scalars are supported now;
 arrays, structs and `switch` inside constexpr functions are planned.
 
+## D-060 — C headers are generated from the checked module
+
+**Status:** Accepted (Phase 6).
+
+**Context.** C code calling NovaC exports (F-802) needs declarations that
+match the NovaC layout and ABI. Hand-written headers drift.
+
+**Options.** (1) Generate from the AST after parsing. (2) Generate from
+the checked module in sema, with resolved types and layouts, buffered
+until every later check (initialisation, borrows) has passed. (3) A
+separate tool reading `.nci` interfaces, which do not exist yet.
+
+**Decision.** (2), in `src/sema/cheader.c`, as `--emit=c-header`. Enums
+are emitted as a `typedef` of the underlying type plus `#define`d items,
+not as C `enum`s, whose size is implementation-defined. Every aggregate
+the API reaches is defined, including those reached only through
+pointers (C callers allocate what they pass by pointer); forward
+`typedef`s make pointer cycles work. Function pointer typedefs are
+prefixed with the module name so that two generated headers can be
+included together. `c_*` aliases keep their C spelling where the source
+wrote them.
+
+**Consequences.** One header per module; output goes to `-o` or standard
+output, and the build system places it under `nova/` (D-020). Function
+pointer typedef parameters use `<stdint.h>` names even where the source
+wrote a `c_*` alias (same type on every supported target). Cross-module
+headers (including another generated header for an imported type) wait
+for modules and `.nci` files.
+
 ---
 
 ## Outstanding questions

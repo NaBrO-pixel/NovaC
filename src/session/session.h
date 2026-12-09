@@ -24,6 +24,7 @@ typedef struct nc_session {
     bool cfg_debug;              /* `@cfg(debug)`: true at -O0 */
     const struct nc_target *target; /* --target; NULL: the host (target/target.h) */
     const struct nc_type *c_void;   /* core.ffi.c_void, created on first use */
+    FILE *c_header_out;             /* --emit=c-header: sema writes the header here (D-060) */
 } nc_session;
 
 /* `diag_out` may be NULL to count diagnostics without printing them. */

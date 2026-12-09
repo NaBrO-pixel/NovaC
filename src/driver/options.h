@@ -18,6 +18,7 @@ typedef enum nc_action {
     NC_ACT_LLVM_BC, /* --emit=llvm-bc */
     NC_ACT_ASM,     /* -S, --emit=asm */
     NC_ACT_OBJ,     /* -c, --emit=obj */
+    NC_ACT_C_HEADER, /* --emit=c-header: a C header for the exported API */
 } nc_action;
 
 typedef struct nc_options {

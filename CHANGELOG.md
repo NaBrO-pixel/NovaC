@@ -6,6 +6,15 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — C headers for exports (Phase 6, D-060)
+
+- `ncc --emit=c-header` writes a C (and C++) header declaring a module's
+  exported functions and statics with every struct, union, enum and
+  function pointer type they reach. Written to `-o` or standard output,
+  only when the module passes every check.
+- Test runner: `// C-HEADER: name.h` compiles a run test's C half against
+  the generated header with `-Wall -Wextra -pedantic -Werror`.
+
 ### Added — `constexpr` functions (Phase 6, D-059)
 
 - `constexpr R f(P...)`: evaluated at compile time wherever all arguments

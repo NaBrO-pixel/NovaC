@@ -30,6 +30,9 @@ run must end with
 `// STDOUT: text` lines give the expected standard output, one line each.
 `// C-SOURCE: file.c` compiles that file (next to the test) with Clang for
 the same target (-ffreestanding: no C library headers) and links it in.
+`// C-HEADER: name.h` first writes the test's --emit=c-header output to
+name.h in a directory on the C files' include path, and compiles them with
+-std=c11 -Wall -Wextra -pedantic -Werror.
 tests/abi holds the C ABI conformance tests, run like tests/run.
 `// NOT-WITH: -Ofast` excludes one optimisation level (for tests of
 semantics that level relaxes). Set NOVAC_CROSS=0 to skip the cross targets.
@@ -221,10 +224,18 @@ def run_exec_case(ncc, path, update):
                 args.append("--target=" + cross[0])
             name = (cross[0] if cross else "native") + " " + opts
             c_failed = False
+            cflags = []
+            for h in directive(text, "C-HEADER"):
+                hdr = subprocess.run([ncc, "--emit=c-header"] + args[1:] + [rel, "-o", os.path.join(tmp, h)],
+                                     cwd=ROOT, capture_output=True, text=True, timeout=120)
+                if hdr.returncode != 0 or SANITIZER_RE.search(hdr.stderr):
+                    failures.append(f"[{name}] --emit=c-header failed (status {hdr.returncode}):\n{hdr.stderr}")
+                    c_failed = True
+                cflags = ["-I", tmp, "-std=c11", "-Wall", "-Wextra", "-pedantic", "-Werror"]
             for k, c in enumerate(c_sources):
                 obj = os.path.join(tmp, f"c{k}.o")
                 triple = cross[0] if cross and cross[1] else "x86_64-linux-gnu"
-                cc = subprocess.run(["clang", "--target=" + triple, "-ffreestanding", "-O1", "-c", c, "-o", obj],
+                cc = subprocess.run(["clang", "--target=" + triple, "-ffreestanding", "-O1"] + cflags + ["-c", c, "-o", obj],
                                     capture_output=True, text=True, timeout=120)
                 if cc.returncode != 0:
                     failures.append(f"[{name}] clang failed on {os.path.relpath(c, ROOT)}:\n{cc.stderr}")
@@ -310,7 +321,8 @@ def diff(want, got):
 # ---- driver tests: command-line behaviour -------------------------------------
 
 DRIVER_CASES = [
-    # (arguments, expected exit status, expected codes in stderr, text expected in stdout)
+    # (arguments, expected exit status, expected codes in stderr, text expected
+    # in stdout; "!text": text that must not appear)
     (["--version"], 0, [], "ncc "),
     (["--help"], 0, [], "usage: ncc"),
     ([], 2, ["E0004"], ""),
@@ -340,6 +352,9 @@ DRIVER_CASES = [
     (["--emit=llvm-bc", "tests/driver/ok2.nc", "-o", "{tmp}/ok2.bc"], 0, [], ""),
     (["--emit=llvm-ir", "tests/driver/ok2.nc"], 0, [], "define"),
     (["--emit=nir", "tests/driver/ok2.nc"], 0, [], "fn twice"),
+    (["--emit=c-header", "tests/driver/ok2.nc"], 0, [], "#ifndef NOVA_OK2_H"),
+    (["--emit=c-header", "tests/driver/header_late_error.nc"], 1, ["E5012"], "!#ifndef"),
+    (["--emit=c-header", "-o", "{tmp}/x.h", "tests/driver/ok.nc", "tests/driver/ok2.nc"], 2, ["E0003"], ""),
     (["--target=aarch64-linux-gnu", "-c", "tests/driver/ok2.nc", "-o", "{tmp}/a.o"], 0, [], ""),
     (["--target=riscv64-linux-gnu", "-c", "tests/driver/ok2.nc", "-o", "{tmp}/r.o"], 0, [], ""),
     (["tests/driver/ok2.nc", "-o", "{tmp}/nomain"], 1, ["E8004"], ""),
@@ -371,7 +386,10 @@ def run_driver_cases(ncc):
         found = re.findall(r"\[([EW]\d{4})\]", proc.stderr)
         if sorted(found) != sorted(codes):
             problems.append(f"diagnostic codes {found}, expected {codes}")
-        if stdout_text not in proc.stdout:
+        if stdout_text.startswith("!"):
+            if stdout_text[1:] in proc.stdout:
+                problems.append(f"stdout contains {stdout_text[1:]!r}")
+        elif stdout_text not in proc.stdout:
             problems.append(f"stdout lacks {stdout_text!r}")
         if problems:
             failures.append((name, problems + ["stderr:\n" + proc.stderr]))

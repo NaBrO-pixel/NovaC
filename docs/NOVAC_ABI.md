@@ -426,8 +426,21 @@ The symbol is unmangled, and external whether or not the function is
 the static under that name. C symbols must be unique (E3002) and may not
 start with `__nova` or `_NC` (E3020). A NovaC `main` is reached through the
 generated C `main`; an `extern "C" i32 main()` is the C entry point itself.
-`ncc --emit-c-header` (planned) writes a C header for a module's exported functions and FFI-safe types into a
-`nova/` directory (D-020).
+`ncc --emit=c-header` writes a C header for a module's exported functions
+and statics (D-060): to `-o` or standard output, and only if the module
+passes every check. Install it under a `nova/` include directory (D-020).
+The header includes `<stdbool.h>`, `<stddef.h>` and `<stdint.h>` (all
+available freestanding), declares the API inside `extern "C"` for C++,
+and defines every aggregate and enum the API reaches, through pointers
+too, in dependency order after a forward `typedef` of each aggregate.
+Primitive types map to `<stdint.h>` names (`usize` → `size_t`, `isize` →
+`ptrdiff_t`); `c_*` aliases written in a signature keep their C spelling
+(`c_char` → `char`). An enum becomes a `typedef` of its underlying type
+with one `#define Name_ITEM ((Name)v)` per item, so its size matches the
+NovaC layout. A function pointer type, nullable or not, becomes a
+`typedef R (*<module>_fn<i>)(P...)` named after the module; its own
+parameters use the `<stdint.h>` names. Functions and statics that are not
+exported are omitted.
 
 ### 11.3 FFI-safe types
 
