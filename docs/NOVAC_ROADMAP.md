@@ -213,6 +213,9 @@ suite the runner already has, rather than a separate `tests/borrow/`), and
 `tests/run/{methods,drops,borrows}.nc` are programs that must be
 accepted and run. Definite initialisation was brought forward to Phase 3
 (D-041).
+A 30-minute libFuzzer run of the front end, including the NIR analyses,
+completed with no findings (7.2 million inputs), after a fix for the one
+bug an earlier run found.
 
 ## Phase 6 — Advanced language features
 

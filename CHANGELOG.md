@@ -14,6 +14,8 @@ released versions yet.
   restores the default for one function. Division and shift checks stay.
 - A codegen test shows a constant index and a loop bounded by the array
   length have no run-time bounds check at -O2.
+- Fixed: `nc_session_init` left `defines`/`ndefines` unset (found by
+  fuzzing). A 30-minute fuzz run then completed with no findings.
 
 ### Added — the borrow checker (D-054)
 
