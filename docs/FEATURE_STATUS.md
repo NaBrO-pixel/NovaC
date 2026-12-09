@@ -66,6 +66,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-402 | Initialisation of moved-from places (locals: F-208): a moved local is uninitialised until assigned | Implemented | 5 | `tests/diag/moves.nc` |
 | F-405 | Bounds checks on array indexing, with elimination: a constant index is checked at compile time (E5040), a loop bounded by the length loses its run-time check at -O2. Slices: Phase 6 | Implemented | 5 | `tests/run/panic_index.nc`, `tests/run/panic_index_write.nc`, `tests/codegen/bounds_elim.nc` |
 | F-502 | `optional<T>`, `result<T, E>`, `is` patterns with bindings, `try`, `unwrap`/`or`; nullable C callbacks `optional<@callconv(c) R fn(P...)>` (D-058; E4067, E4068, E4097, E4098) | Implemented | 6 | `tests/run/optional_result.nc`, `tests/run/try_drops.nc`, `tests/run/optional_callback.nc`, `tests/diag/optional_result.nc`, `tests/diag/optional_borrow.nc` |
+| F-504 | `constexpr` functions: scalar locals, loops, recursion, evaluated wherever the arguments are constant (D-059; E4040, E4099). Arrays, structs and `switch` inside them: planned | Implemented | 6 | `tests/run/constexpr_fns.nc`, `tests/diag/constexpr_fns.nc` |
 | F-503 | Slices and `str`: checked indexing, `len`, `sub`, `as_ptr`, string literals, borrow-checked (D-057) | Implemented | 6 | `tests/run/slices.nc`, `tests/diag/slices.nc`, `tests/diag/slices_borrow.nc` |
 | F-506 | `defer`: run at every exit of the block, last first, with destructors (D-034, E4066) | Implemented | 6 | `tests/run/defer.nc`, `tests/diag/defer.nc` |
 | F-505 | `@cfg(cond)` on declarations, `impl` items, fields and statements; `--feature=name` (D-056, E3045) | Implemented | 6 | `tests/run/cfg.nc`, `tests/diag/cfg.nc` |
@@ -94,7 +95,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-312 | Pointers to unsafe functions and methods, variadic function types (nullable ones: F-502) | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
 | F-500 | Modules, imports, `.nci` interfaces, separate compilation | Planned | 6 | D-019 |
 | F-501 | Generics and interfaces (monomorphised) | Planned | 6 | D-033 |
-| F-504 | Compile-time evaluation, `constexpr` functions | Planned | 6 | NOVAC_TYPE_SYSTEM.md §9 |
 | F-507 | `core`, `alloc`, `std` libraries (initial) | Planned | 6 | D-021 |
 | F-508 | Compile-time-checked formatting | Planned | 6 | NOVAC_SPEC.md §13.1 |
 | F-600 | Freestanding targets (x86-64, AArch64, RISC-V) | Planned | 7 | NOVAC_ABI.md §2 |

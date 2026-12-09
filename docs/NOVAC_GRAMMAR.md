@@ -165,7 +165,7 @@ must then be a valid identifier.
 ```ebnf
 function_decl = fn_qualifiers type IDENT [ generic_params ]
                 "(" param_list ")" ( block | ";" ) ;                          (* [P2] *)
-fn_qualifiers = [ "extern" STRING_LIT ] [ "unsafe" ] ;
+fn_qualifiers = [ "constexpr" ] [ "extern" STRING_LIT ] [ "unsafe" ] ;      (* "constexpr": D-059 *)
 param_list    = [ "void" | param { "," param } [ "," "..." ] ] ;             (* [P2] without "..." *)
 param         = type ( IDENT | "self" ) ;                                     (* [P2]: type IDENT *)
 generic_params = "<" generic_param { "," generic_param } ">" ;

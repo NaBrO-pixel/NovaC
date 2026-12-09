@@ -46,6 +46,8 @@ typedef struct nc_fn_info {
      * holds no reference. */
     bool *ret_borrows;
     const nc_generics *lifetimes; /* the lifetimes in scope in its signature and body */
+    uint8_t check_state;          /* body: 0 unchecked, 1 being checked, 2 checked */
+    bool const_ok;                /* constexpr, and its body passed nc_constfn_validate (D-059) */
 } nc_fn_info;
 
 /* A module-level `static`. Its initialiser is a checked constant

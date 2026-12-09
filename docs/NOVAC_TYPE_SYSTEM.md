@@ -485,6 +485,23 @@ references to other `constexpr` values, and calls to functions marked
 `constexpr` whose bodies use only those (no loops until Phase 6b). A panic
 during constant evaluation is a compile error.
 
+**Implemented (Phase 6, D-059).** `constexpr R f(P...) { ... }` declares a
+function that is evaluated at compile time wherever every argument is a
+constant (in any expression, not only constant contexts), and is an
+ordinary function otherwise. Its parameters, result and locals are
+integers, `bool`, floating point or enums; its body may use local
+declarations with initialisers, assignments, `++`/`--`, every scalar
+operator, conversions, `truncate`, `if`, `while`, `do`, `for`, `break`,
+`continue`, `return` and calls to constexpr functions, including
+recursive ones. Anything else is E4099 at the definition; it cannot be
+`extern`, `unsafe` or a method. Loops are allowed (the "Phase 6b" note
+above is superseded). Evaluation follows run-time semantics, including
+`@overflow(wrap)`; a panic (overflow, division by zero, a shift or
+conversion out of range) is E4040 at the call, with a note where it
+happened. More than 10,000,000 steps is E4099, calls nested more than 256
+deep E4040. Arrays, structs and `switch` in constexpr functions are
+planned.
+
 ## 10. Type equivalence and aliases
 
 Types are nominal for structs, unions, enums and interfaces; structural for
@@ -521,6 +538,7 @@ type where a type is expected is E3006.
 | E4068 | `try` on a value that is not an optional or result, or in a function whose result cannot carry its failure |
 | E4097 | `none`, `ok(...)` or `err(...)` where no optional or result type is expected |
 | E4098 | `is` on a value that is not an optional or result, or a pattern of the other kind |
+| E4099 | a constexpr function that uses what compile-time evaluation does not support, or an evaluation of more than 10,000,000 steps |
 | E4065 | immutable variable without an initialiser |
 | E4071 | `switch` over an enum without `default` does not handle every enumerator |
 | E4073 | `switch` operand that is not an integer, enum or `bool` |

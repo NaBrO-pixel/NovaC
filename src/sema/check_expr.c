@@ -2559,7 +2559,21 @@ arguments:
         snprintf(what, sizeof what, "calling the unsafe function '%s'", nc_sema_sym(sm, fn->decl->u.fn.name));
         if (!nc_sema_require_unsafe(sm, e->span, what)) return fail(e);
     }
-    return set_type(e, fn->ret);
+    set_type(e, fn->ret);
+    if (fn->decl->u.fn.is_constexpr) { /* constant arguments: evaluate now (D-059) */
+        bool all = true;
+        for (uint32_t i = 0; i < e->u.call.nargs && all; i++) all = is_const(e->u.call.args[i]);
+        if (all && nc_sema_ready_constfn(sm, fn)) {
+            nc_cval *args = nc_xcalloc(e->u.call.nargs ? e->u.call.nargs : 1, sizeof *args);
+            for (uint32_t i = 0; i < e->u.call.nargs; i++) args[i] = e->u.call.args[i]->cval;
+            nc_cval v;
+            bool ok = nc_constfn_call(sm, fn, args, e->span, &v);
+            free(args);
+            if (!ok) return fail(e);
+            e->cval = v;
+        }
+    }
+    return e->type;
 }
 
 static bool is_enumerator_value(const nc_type *et, nc_cval v)

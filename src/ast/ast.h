@@ -489,6 +489,7 @@ struct nc_decl {
             bool has_extern;
             bool in_extern_block; /* declared inside `extern "C" { ... }` */
             bool is_unsafe;
+            bool is_constexpr;  /* `constexpr R f(...)`: callable at compile time (D-059) */
             nc_type_expr *ret;
             nc_generics gen;    /* generic parameters */
             nc_param *params;

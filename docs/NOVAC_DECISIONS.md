@@ -1294,6 +1294,36 @@ another in `try`, enum patterns and `match` remain planned.
 
 ---
 
+## D-059 — `constexpr` functions are interpreted on the typed AST
+
+**Status:** Accepted (Phase 6).
+
+**Context.** NOVAC_TYPE_SYSTEM.md §9 allows calls to `constexpr`
+functions in constant expressions. Constant folding in the type checker
+works expression by expression and has no notion of variables or
+control flow; constant contexts (array lengths, `constexpr` values) are
+resolved while declarations are processed, before most bodies are
+checked.
+
+**Options.** (1) Fold by re-running the type checker on the body with
+the arguments substituted. (2) An interpreter over the typed AST,
+checking a callee's body on demand. (3) Lower to NIR and interpret NIR,
+which would wait for whole-module lowering.
+
+**Decision.** (2), in `src/sema/constfn.c`. A callee not checked yet is
+checked on demand with a clean scope state, the caller's restored
+afterwards; while a body is being checked its own calls are not folded.
+The body must pass a definition check (E4099) so evaluation can only fail
+by panicking or running too long. Calls are folded wherever all arguments
+are constant, so the generated code does not depend on whether the
+context required a constant.
+
+**Consequences.** Lookup tables, alignment helpers and sizes can be
+computed by ordinary-looking functions. Only scalars are supported now;
+arrays, structs and `switch` inside constexpr functions are planned.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

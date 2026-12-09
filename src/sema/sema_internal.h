@@ -62,6 +62,13 @@ typedef struct nc_sema {
     nc_fn_info *panic_handler;     /* the module's @panic_handler function, or NULL */
 } nc_sema;
 
+/* ---- constexpr functions (D-059, constfn.c) ---- */
+/* Checks fn's body now if it has not been (saving the caller's state);
+ * false while it is being checked, or if it cannot be evaluated. */
+bool nc_sema_ready_constfn(nc_sema *sm, nc_fn_info *fn);
+bool nc_constfn_validate(nc_sema *sm, nc_fn_info *fn);
+bool nc_constfn_call(nc_sema *sm, const nc_fn_info *fn, const nc_cval *args, nc_span call_span, nc_cval *out);
+
 /* ---- diagnostics helpers ---- */
 #define NC_DIAG(sm) (&(sm)->s->diag)
 const char *nc_sema_sym(nc_sema *sm, nc_sym s);

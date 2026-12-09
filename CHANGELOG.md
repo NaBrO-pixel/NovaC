@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `constexpr` functions (Phase 6, D-059)
+
+- `constexpr R f(P...)`: evaluated at compile time wherever all arguments
+  are constant (array lengths, `constexpr` values, any expression), an
+  ordinary function otherwise. Scalar locals, loops, recursion; panics are
+  compile errors (E4040); unsupported constructs are E4099.
+
 ### Added — `optional`, `result`, `is` and `try` (Phase 6, D-058)
 
 - `optional<T>`, `result<T, E>` (`result<void, E>` too), `none`,

@@ -488,6 +488,7 @@ static void fn_decl(dumper *d, const nc_decl *dc, int depth)
         nc_print_escaped(d->out, sym(d, dc->u.fn.extern_abi), nc_sym_len(&d->s->strtab, dc->u.fn.extern_abi));
     }
     if (dc->u.fn.is_unsafe) fputs(" unsafe", d->out);
+    if (dc->u.fn.is_constexpr) fputs(" constexpr", d->out);
     attrs(d, dc->attrs, dc->nattrs);
     generics(d, &dc->u.fn.gen);
     fputs(" (ret ", d->out);

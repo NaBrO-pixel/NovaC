@@ -386,7 +386,19 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
     case NC_T_KW_ENUM: parse_enum(p, d); break;
     case NC_T_KW_TYPEDEF: parse_var_like(p, d, NC_D_TYPEDEF); break;
     case NC_T_KW_STATIC: parse_var_like(p, d, NC_D_STATIC); break;
-    case NC_T_KW_CONSTEXPR: parse_var_like(p, d, NC_D_CONSTEXPR); break;
+    case NC_T_KW_CONSTEXPR: {
+        /* `constexpr R f(` or `constexpr R f<`: a function (D-059). */
+        uint32_t after = nc_skip_type(p, p->pos + 1);
+        if (after != UINT32_MAX && after + 1 < p->count && p->toks[after].kind == NC_T_IDENT &&
+            (p->toks[after + 1].kind == NC_T_LPAREN || p->toks[after + 1].kind == NC_T_LT)) {
+            nc_p_advance(p);
+            parse_function(p, d);
+            if (d->kind == NC_D_FUNCTION) d->u.fn.is_constexpr = true;
+        } else {
+            parse_var_like(p, d, NC_D_CONSTEXPR);
+        }
+        break;
+    }
     case NC_T_KW_IMPL: parse_impl(p, d); break;
     case NC_T_KW_INTERFACE: unsupported_decl(p, d, "interface", 6); break;
     case NC_T_KW_IMPORT: unsupported_decl(p, d, "import", 6); break;

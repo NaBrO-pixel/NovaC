@@ -689,6 +689,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 static void check_function(nc_sema *sm, nc_fn_info *fn)
 {
     nc_decl *d = fn->decl;
+    if (fn->check_state) return; /* checked already, on demand (D-059) */
+    fn->check_state = 1;
     sm->cur_fn = fn;
     sm->self_type = fn->owner;
     sm->lt_scope = fn->lifetimes;
@@ -716,6 +718,44 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     sm->cur_fn = NULL;
     sm->self_type = NULL;
     sm->lt_scope = NULL;
+    fn->check_state = 2;
+    if (d->u.fn.is_constexpr) fn->const_ok = nc_constfn_validate(sm, fn);
+}
+
+bool nc_sema_ready_constfn(nc_sema *sm, nc_fn_info *fn)
+{
+    if (!fn->decl->u.fn.is_constexpr || !fn->decl->u.fn.body || fn->check_state == 1) return false;
+    if (fn->check_state == 0) {
+        /* From inside another body or a declaration: check it with a clean
+         * state, then give the caller its own back. */
+        nc_sema saved = *sm;
+        memset(&sm->scope, 0, sizeof sm->scope);
+        memset(&sm->marks, 0, sizeof sm->marks);
+        memset(&sm->loops, 0, sizeof sm->loops);
+        sm->fallthrough_ok = false;
+        sm->unsafe_depth = 0;
+        sm->in_defer = false;
+        sm->defer_loop_base = 0;
+        sm->allow_ref = false;
+        sm->lt_used = 0;
+        sm->lt_elided = false;
+        sm->lt_in_field = false;
+        sm->impl_gen = NULL;
+        sm->self_lts = 0;
+        sm->self_elided = false;
+        check_function(sm, fn);
+        nc_vec_free(&sm->scope);
+        nc_vec_free(&sm->marks);
+        nc_vec_free(&sm->loops);
+        nc_sema now = *sm;
+        *sm = saved;
+        sm->fns = now.fns;
+        sm->methods = now.methods;
+        sm->msyms = now.msyms;
+        sm->list_elems = now.list_elems;
+        sm->panic_handler = now.panic_handler;
+    }
+    return fn->const_ok;
 }
 
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
