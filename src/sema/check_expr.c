@@ -611,13 +611,27 @@ const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span 
     return nc_ty_fn(sm->s, fn->ret, fn->params, fn->nparams, fn->is_c);
 }
 
+/* `m.name` for an imported module m (D-063): rewritten in place to the
+ * NAME `name` looked up in m. An import's name cannot be shadowed by a
+ * local (E3002), so `m` here is always the module. */
+static void qualify(nc_sema *sm, nc_expr *e)
+{
+    if (e->kind != NC_E_MEMBER || e->u.member.base->kind != NC_E_NAME || e->u.member.base->module) return;
+    nc_sema *mod = nc_sema_module_alias(sm, e->u.member.base->u.name);
+    if (!mod) return;
+    nc_sym name = e->u.member.name;
+    e->kind = NC_E_NAME;
+    e->u.name = name;
+    e->module = mod;
+}
+
 /* A NAME that is not a local variable: a module-level item. */
 static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
 {
     const char *name = nc_sema_sym(sm, e->u.name);
-    nc_module_sym *ms = nc_sema_find_module_sym(sm, e->u.name);
+    nc_module_sym *ms = nc_sema_expr_msym(sm, e, true);
     if (!ms) {
-        nc_diag_error(NC_DIAG(sm), e->span, "E3001", "use of undeclared name '%s'", name);
+        if (!e->module) nc_diag_error(NC_DIAG(sm), e->span, "E3001", "use of undeclared name '%s'", name);
         return fail(e);
     }
     switch (ms->kind) {
@@ -657,6 +671,7 @@ static const nc_type *check_module_name(nc_sema *sm, nc_expr *e)
 
 static const nc_type *check_name(nc_sema *sm, nc_expr *e)
 {
+    if (e->module) return check_module_name(sm, e);
     bool poisoned;
     nc_var *v = nc_scope_use(sm, e->u.name, e->span, &poisoned);
     if (poisoned) return fail(e);
@@ -670,8 +685,13 @@ static const nc_type *check_name(nc_sema *sm, nc_expr *e)
 
 /* The type a NAME denotes if it names a type rather than a value
  * (`Color.Red`, `sizeof(Point)`), else NULL. */
-static const nc_type *name_as_type(nc_sema *sm, const nc_expr *e)
+static const nc_type *name_as_type(nc_sema *sm, nc_expr *e)
 {
+    qualify(sm, e);
+    if (e->kind == NC_E_NAME && e->module) {
+        nc_module_sym *qms = nc_sema_expr_msym(sm, e, false);
+        return qms ? nc_sema_msym_type(sm, qms) : NULL;
+    }
     if (e->kind != NC_E_NAME || nc_scope_lookup(sm, e->u.name)) return NULL;
     if (sm->self_type && strcmp(nc_sema_sym(sm, e->u.name), "Self") == 0) return sm->self_type;
     nc_module_sym *ms = nc_sema_find_module_sym(sm, e->u.name);
@@ -686,6 +706,13 @@ static const char *agg_kind(const nc_type *t)
 
 /* `base.name` where base has type bt. `reading`: the field's value is read
  * (union fields can only be written in safe code). */
+/* Is field i of agg visible here? Fields are private to the module that
+ * declares the type unless `public` (NOVAC_SPEC.md §5.2, D-063). */
+static bool field_visible(nc_sema *sm, const nc_aggregate *agg, uint32_t i)
+{
+    return !agg->home || agg->home == sm || agg->fields[i].is_public;
+}
+
 static const nc_type *field_access(nc_sema *sm, nc_expr *e, const nc_type *bt, bool reading)
 {
     const char *fname = nc_sema_sym(sm, e->u.member.name);
@@ -708,6 +735,11 @@ static const nc_type *field_access(nc_sema *sm, nc_expr *e, const nc_type *bt, b
     nc_aggregate *agg = bt->agg;
     for (uint32_t i = 0; i < agg->nfields; i++) {
         if (agg->fields[i].name != e->u.member.name) continue;
+        if (!field_visible(sm, agg, i)) {
+            nc_diag_error(NC_DIAG(sm), e->u.member.name_span, "E3032", "field '%s' of '%s' is private to its module", fname,
+                          nc_type_name(bt));
+            return fail(e);
+        }
         if (agg->is_union && reading && !nc_sema_require_unsafe(sm, e->span, "reading a union field")) return fail(e);
         e->binding_kind = NC_BIND_FIELD;
         e->binding = (void *)(uintptr_t)i;
@@ -876,10 +908,11 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
     nc_expr *e = *slot;
     bool reading = use == USE_READ_WRITE;
     if (e->kind == NC_E_SELF && !self_to_name(sm, e)) return e->type;
+    qualify(sm, e);
     switch (e->kind) {
     case NC_E_NAME: {
-        bool poisoned;
-        nc_var *v = nc_scope_use(sm, e->u.name, e->span, &poisoned);
+        bool poisoned = false;
+        nc_var *v = e->module ? NULL : nc_scope_use(sm, e->u.name, e->span, &poisoned);
         if (poisoned) return fail(e);
         if (v) {
             e->binding_kind = NC_BIND_VAR;
@@ -887,7 +920,7 @@ static const nc_type *check_lvalue(nc_sema *sm, nc_expr **slot, place_use use, l
             *lv = (lvalue){true, v->is_const, 0, v->name, v->span};
             return set_type(e, v->type);
         }
-        nc_module_sym *ms = nc_sema_find_module_sym(sm, e->u.name);
+        nc_module_sym *ms = nc_sema_expr_msym(sm, e, false);
         if (!ms || ms->kind != NC_MSYM_STATIC) break;
         nc_static_info *st = nc_sema_static(sm, ms);
         if (!st->type || nc_ty_is_error(st->type)) return fail(e);
@@ -1248,6 +1281,17 @@ static nc_expr *check_union_list(nc_sema *sm, nc_init *in, const nc_type *t, con
 static nc_expr *check_list(nc_sema *sm, nc_init *in, const nc_type *t, const char *what)
 {
     if (nc_ty_is_error(t)) return NULL;
+    if (nc_ty_is_struct(t) || nc_ty_is_union(t)) {
+        /* A list sets every field, so each must be visible. */
+        for (uint32_t i = 0; i < t->agg->nfields; i++)
+            if (!field_visible(sm, t->agg, i)) {
+                nc_diag_error(NC_DIAG(sm), in->span, "E3032",
+                              "'%s' has the private field '%s', so only its own module can initialise it with braces",
+                              nc_type_name(t), nc_sema_sym(sm, t->agg->fields[i].name));
+                nc_diag_help(NC_DIAG(sm), "call a function of that module that makes one");
+                return NULL;
+            }
+    }
     if (nc_ty_is_array(t)) return check_array_list(sm, in, t, what);
     if (nc_ty_is_struct(t)) return check_struct_list(sm, in, t, what);
     if (nc_ty_is_union(t)) return check_union_list(sm, in, t, what);
@@ -1545,7 +1589,7 @@ static void check_variadic_arg(nc_sema *sm, nc_expr **slot, const nc_fn_info *fn
 /* Is `name` a builtin here, i.e. not shadowed by a local or module item? */
 static bool is_builtin_name(nc_sema *sm, const nc_expr *e, const char *name)
 {
-    return e->kind == NC_E_NAME && strcmp(nc_sema_sym(sm, e->u.name), name) == 0 && !nc_scope_lookup(sm, e->u.name) &&
+    return e->kind == NC_E_NAME && !e->module && strcmp(nc_sema_sym(sm, e->u.name), name) == 0 && !nc_scope_lookup(sm, e->u.name) &&
            !nc_sema_find_module_sym(sm, e->u.name);
 }
 
@@ -2448,9 +2492,18 @@ static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type
 
 static const nc_type *check_result_ctor(nc_sema *sm, nc_expr *e, const nc_type *expected);
 
+/* The function a NAME before `::<...>` names, or NULL. */
+static nc_fn_info *generic_base_fn(nc_sema *sm, const nc_expr *base)
+{
+    nc_module_sym *ms = nc_sema_expr_msym(sm, base, false);
+    return ms && ms->kind == NC_MSYM_FN ? ms->info : NULL;
+}
+
 static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expected)
 {
-    if (e->u.call.callee->kind == NC_E_NAME) {
+    qualify(sm, e->u.call.callee);
+    if (e->u.call.callee->kind == NC_E_GENERIC) qualify(sm, e->u.call.callee->u.generic.base);
+    if (e->u.call.callee->kind == NC_E_NAME && !e->u.call.callee->module) {
         nc_sym nm = e->u.call.callee->u.name;
         const char *s = nc_sema_sym(sm, nm);
         if ((strcmp(s, "ok") == 0 || strcmp(s, "err") == 0) && !nc_scope_lookup(sm, nm) && !nc_sema_find_module_sym(sm, nm))
@@ -2491,8 +2544,8 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
         return check_convert(sm, e);
     }
     if (callee->kind == NC_E_NAME) {
-        bool poisoned;
-        nc_var *v = nc_scope_use(sm, callee->u.name, callee->span, &poisoned);
+        bool poisoned = false;
+        nc_var *v = callee->module ? NULL : nc_scope_use(sm, callee->u.name, callee->span, &poisoned);
         if (poisoned) {
             fail(callee);
         } else if (v) {
@@ -2503,9 +2556,11 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
             nc_diag_error(NC_DIAG(sm), callee->span, "E4003", "'%s' is a variable of type '%s', not a function",
                           nc_sema_sym(sm, v->name), nc_type_name(v->type));
         } else {
-            fn = nc_sema_find_fn(sm, callee->u.name);
-            nc_module_sym *ms = fn ? NULL : nc_sema_find_module_sym(sm, callee->u.name);
-            if (ms && ms->kind == NC_MSYM_STATIC) { /* a static of function pointer type */
+            nc_module_sym *ms = nc_sema_expr_msym(sm, callee, true);
+            fn = ms && ms->kind == NC_MSYM_FN ? ms->info : NULL;
+            if (!ms && callee->module) {
+                fail(callee);
+            } else if (ms && ms->kind == NC_MSYM_STATIC) { /* a static of function pointer type */
                 const nc_type *t = check_expr(sm, &e->u.call.callee, NULL);
                 if (nc_ty_is_fn(t)) return check_indirect_call(sm, e, t);
                 if (!nc_ty_is_error(t))
@@ -2522,9 +2577,10 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
             }
         }
     } else if (callee->kind == NC_E_GENERIC && callee->u.generic.base->kind == NC_E_NAME &&
-               !nc_scope_lookup(sm, callee->u.generic.base->u.name) && nc_sema_find_fn(sm, callee->u.generic.base->u.name)) {
-        /* `f::<T>(...)` (D-061) */
-        fn = nc_sema_find_fn(sm, callee->u.generic.base->u.name);
+               (callee->u.generic.base->module || !nc_scope_lookup(sm, callee->u.generic.base->u.name)) &&
+               generic_base_fn(sm, callee->u.generic.base)) {
+        /* `f::<T>(...)` (D-061), `m.f::<T>(...)` (D-063) */
+        fn = generic_base_fn(sm, callee->u.generic.base);
         if (!fn->is_generic) {
             nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "'%s' is not generic; it takes no type arguments",
                           nc_sema_sym(sm, fn->decl->u.fn.name));
@@ -2693,6 +2749,7 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
 {
     nc_expr *e = *slot;
     char buf[64];
+    qualify(sm, e);
     switch (e->kind) {
     case NC_E_INT:
         e->cval = nc_cv_int(false, e->u.int_lit.value);

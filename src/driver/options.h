@@ -46,6 +46,8 @@ typedef struct nc_options {
     int ndefines;
     const char **cfg_features; /* --feature=NAME (D-056) */
     int ncfg_features;
+    const char **import_dirs;  /* -I: module search directories (D-063) */
+    int nimport_dirs;
 } nc_options;
 
 /* Parses argv. Diagnostics go to `d`. Returns false on a command-line error

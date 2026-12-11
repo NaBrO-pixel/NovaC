@@ -227,6 +227,12 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`.
   Instances have internal linkage until modules exist.
 
+- Implemented (D-063): a module that declares a `public` generic function
+  gives its private functions and statics external linkage with `hidden`
+  visibility, since instances compiled in importers' objects may call
+  them; otherwise they are `internal`. An instance of another module's
+  generic function is compiled into the importer's object with internal
+  linkage and that module's mangled name (`_NC3geo6shapesM4pickI3i32E`).
 - Private (non-`public`) functions get LLVM `internal` linkage, unless
   referenced from a `public` generic or inline body exported through an
   `.nci` file, in which case they get external linkage with hidden

@@ -634,9 +634,7 @@ static nc_operand lower_convert(lowerer *lx, nc_operand x, const nc_type *to, nc
 
 static uint32_t static_index(lowerer *lx, const nc_static_info *st)
 {
-    for (uint32_t i = 0; i < lx->m->nstatics; i++)
-        if (lx->m->statics[i].info == st) return i;
-    nc_ice("nir lowering", "static without NIR");
+    return nc_nir_static_for(lx->m, (nc_static_info *)st);
 }
 
 static nc_place project(lowerer *lx, nc_place base, nc_proj pr)
@@ -1098,9 +1096,7 @@ static nc_operand lower_cond_expr(lowerer *lx, nc_expr *e)
 
 static nc_nir_fn *nir_fn_of(lowerer *lx, const nc_fn_info *info)
 {
-    for (uint32_t i = 0; i < lx->m->nfns; i++)
-        if (lx->m->fns[i]->info == info) return lx->m->fns[i];
-    nc_ice("nir lowering", "call to a function without NIR");
+    return nc_nir_fn_for(lx->m, (nc_fn_info *)info);
 }
 
 static nc_operand lower_call(lowerer *lx, nc_expr *e)
@@ -1687,6 +1683,11 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
     }
     uint32_t nfn = (uint32_t)fdecls.len;
     nm->fns = nc_xcalloc(nfn ? nfn : 1, sizeof *nm->fns);
+    bool exports_bodies = false;
+    for (size_t i = 0; i < fdecls.len; i++) {
+        nc_decl *d = fdecls.data[i];
+        if (d->is_public && d->u.fn.info->is_generic) exports_bodies = true;
+    }
     uint32_t nst = 0;
     for (uint32_t i = 0; i < m->ndecls; i++)
         if (m->decls[i]->kind == NC_D_STATIC && m->decls[i]->sema) nst++;
@@ -1708,6 +1709,8 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         if (st->export_symbol) ns->is_public = true;
         ns->is_import = st->is_import;
         ns->symbol = st->symbol;
+        ns->module = st->module;
+        ns->hidden = !ns->is_public && exports_bodies;
     }
     for (size_t i = 0; i < fdecls.len; i++) {
         nc_decl *d = fdecls.data[i];
@@ -1723,6 +1726,10 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         if (f->is_c) f->is_public = true; /* C symbols are external */
         if (f->info->generic) f->is_public = false; /* an instance: local to the module for now (D-061) */
         if (f->info->owner) f->owner = f->info->owner->name; /* mangled as Type.method (NOVAC_ABI.md §7) */
+        f->module = f->info->module;
+        /* A module with public generic functions lets other objects compile
+         * their bodies, which may call its private functions (D-063). */
+        f->hidden = !f->is_public && !f->info->generic && exports_bodies;
         nm->fns[nm->nfns++] = f;
     }
     nc_vec_free(&fdecls);

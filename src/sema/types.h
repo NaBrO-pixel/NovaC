@@ -96,6 +96,7 @@ struct nc_aggregate {
     nc_decl *pristine;            /* generic: the declaration as parsed */
     struct { nc_aggregate **data; size_t len, cap; } instances; /* generic */
     nc_aggregate *generic;        /* instance: the generic one */
+    void *home;                   /* the module that declares it (struct nc_sema *, D-063) */
 };
 
 typedef struct nc_enumerator {

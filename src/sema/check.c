@@ -57,6 +57,12 @@ nc_var *nc_scope_use(nc_sema *sm, nc_sym name, nc_span span, bool *poisoned)
 
 nc_var *nc_scope_declare(nc_sema *sm, nc_sym name, const nc_type *type, bool is_const, nc_span span)
 {
+    if (nc_sema_module_alias(sm, name)) {
+        /* `m.f` must always mean the module's f (D-063). */
+        nc_diag_error(NC_DIAG(sm), span, "E3030", "'%s' is the name of an imported module", nc_sema_sym(sm, name));
+        nc_diag_help(NC_DIAG(sm), "rename the variable, or import the module under another name: `import a.%s as x;`",
+                     nc_sema_sym(sm, name));
+    }
     size_t start = sm->marks.len ? sm->marks.data[sm->marks.len - 1] : 0;
     for (size_t i = start; i < sm->scope.len; i++) {
         if (sm->scope.data[i].name == name) {
@@ -655,6 +661,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 
     nc_fn_info *fn = nc_arena_alloc(&sm->s->arena, sizeof *fn);
     fn->decl = d;
+    fn->home = sm;
+    fn->module = &sm->path;
     fn->owner = d->u.fn.impl ? sm->self_type : NULL;
     fn->is_c = is_c;
     fn->is_import = is_c && is_import;
@@ -861,7 +869,7 @@ void nc_sema_check_instances(nc_sema *sm)
             continue;
         }
         unsigned errors = sm->s->diag.errors;
-        check_isolated(sm, f);
+        check_isolated(f->home, f); /* in its own module's names (D-063) */
         if (sm->s->diag.errors != errors)
             nc_diag_note(NC_DIAG(sm), f->inst_site, "in the instance '%s' requested here", f->inst_name);
     }
@@ -889,6 +897,18 @@ nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
 {
     for (size_t i = 0; i < sm->methods.len; i++)
         if (sm->methods.data[i]->owner == owner && sm->methods.data[i]->decl->u.fn.name == name) return sm->methods.data[i];
+    /* A type of another module has its methods there (D-063). */
+    for (unsigned k = 0; k < sm->s->nsemas; k++) {
+        nc_sema *other = sm->s->semas[k];
+        if (other == sm) continue;
+        for (size_t i = 0; i < other->methods.len; i++) {
+            nc_fn_info *f = other->methods.data[i];
+            /* In an instance, the methods called are those its bounds
+             * promise, which the generic's definition checked. */
+            bool in_instance = sm->cur_fn && sm->cur_fn->generic;
+            if (f->owner == owner && f->decl->u.fn.name == name && (f->decl->is_public || in_instance)) return f;
+        }
+    }
     return NULL;
 }
 
@@ -1042,63 +1062,100 @@ static void check_symbols(nc_sema *sm)
     nc_vec_free(&spans);
 }
 
+/* The module path: declared, or the file stem (NOVAC_SPEC.md §3). */
+static void module_path(nc_sema *sm)
+{
+    if (sm->m->has_module_decl) {
+        sm->path = sm->m->name;
+        return;
+    }
+    const char *path = nc_source_get(&sm->s->sources, sm->m->file)->name;
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *dot = strrchr(base, '.');
+    size_t len = dot ? (size_t)(dot - base) : strlen(base);
+    sm->path.count = 1;
+    sm->path.parts = nc_arena_alloc(&sm->s->arena, sizeof *sm->path.parts);
+    sm->path.parts[0] = nc_intern(&sm->s->strtab, base, len);
+    sm->path.span = NC_NO_SPAN;
+}
+
 bool nc_sema_check(nc_session *s, nc_module_ast *m)
 {
-    nc_sema sm;
-    memset(&sm, 0, sizeof sm);
-    sm.s = s;
-    sm.m = m;
+    nc_sema *sm = nc_xcalloc(1, sizeof *sm);
+    sm->s = s;
+    sm->m = m;
+    nc_sema_register(sm);
     unsigned errors_before = s->diag.errors;
+    void *outer_unit = s->unit;
+    s->unit = sm;
+    module_path(sm);
 
-    sm.attr_overflow = 0;
-    nc_sema_attrs(&sm, m->attrs, m->nattrs, NC_ATTR_MODE | NC_ATTR_OVERFLOW);
-    sm.module_wrap = overflow_policy(&sm, m->name.span, false);
-    if ((unsigned)sm.mode > s->max_mode) {
+    sm->attr_overflow = 0;
+    nc_sema_attrs(sm, m->attrs, m->nattrs, NC_ATTR_MODE | NC_ATTR_OVERFLOW);
+    sm->module_wrap = overflow_policy(sm, m->name.span, false);
+    if ((unsigned)sm->mode > s->max_mode) {
         static const char *const names[] = {"safe", "controlled", "kernel"};
-        nc_diag_error(&s->diag, m->name.span, "E6004", "module mode '%s' exceeds the limit --max-mode=%s", names[sm.mode],
+        nc_diag_error(&s->diag, m->name.span, "E6004", "module mode '%s' exceeds the limit --max-mode=%s", names[sm->mode],
                       names[s->max_mode]);
     }
-    nc_sema_collect(&sm);
-    nc_sema_check_ifaces(&sm);
+    if (!nc_sema_imports(sm)) { /* the imported modules' errors are reported */
+        s->unit = outer_unit;
+        sm->checked = true;
+        return false;
+    }
+    nc_sema_collect(sm);
+    nc_sema_check_ifaces(sm);
 
     /* Signatures first, so that every function can be called from anywhere;
      * then every other declaration, so that errors in unused ones are
      * reported; then the bodies. */
     fn_vec to_check = {0};
-    for (size_t i = 0; i < sm.msyms.len; i++) {
-        if (sm.msyms.data[i].kind != NC_MSYM_FN) continue;
-        nc_fn_info *fn = declare_function(&sm, sm.msyms.data[i].decl);
-        sm.msyms.data[i].info = fn;
+    for (size_t i = 0; i < sm->msyms.len; i++) {
+        if (sm->msyms.data[i].kind != NC_MSYM_FN) continue;
+        nc_fn_info *fn = declare_function(sm, sm->msyms.data[i].decl);
+        sm->msyms.data[i].info = fn;
         if (fn->decl->u.fn.body) nc_vec_push(&to_check, fn);
     }
     for (uint32_t i = 0; i < m->ndecls; i++)
-        if (m->decls[i]->kind == NC_D_IMPL) declare_impl(&sm, m->decls[i], &to_check);
-    nc_sema_resolve_decls(&sm);
-    check_union_fields(&sm);
-    check_symbols(&sm);
-    for (size_t i = 0; i < to_check.len; i++) check_function(&sm, to_check.data[i]);
-    nc_sema_check_instances(&sm);
-    if (sm.inst_decls.len) { /* lowered with the module's own functions */
-        nc_decl **all = nc_arena_alloc(&s->arena, (m->ndecls + sm.inst_decls.len) * sizeof *all);
+        if (m->decls[i]->kind == NC_D_IMPL) declare_impl(sm, m->decls[i], &to_check);
+    nc_sema_resolve_decls(sm);
+    check_union_fields(sm);
+    check_symbols(sm);
+    for (size_t i = 0; i < to_check.len; i++) check_function(sm, to_check.data[i]);
+    nc_sema_check_instances(sm);
+    if (sm->inst_decls.len) { /* lowered with the module's own functions */
+        nc_decl **all = nc_arena_alloc(&s->arena, (m->ndecls + sm->inst_decls.len) * sizeof *all);
         memcpy(all, m->decls, m->ndecls * sizeof *all);
-        memcpy(all + m->ndecls, sm.inst_decls.data, sm.inst_decls.len * sizeof *all);
+        memcpy(all + m->ndecls, sm->inst_decls.data, sm->inst_decls.len * sizeof *all);
         m->decls = all;
-        m->ndecls += (uint32_t)sm.inst_decls.len;
+        m->ndecls += (uint32_t)sm->inst_decls.len;
     }
-    if (s->c_header_out && s->diag.errors == errors_before) nc_sema_emit_c_header(&sm, s->c_header_out);
+    /* The header is the input's, not an imported module's. */
+    if (s->c_header_out && !outer_unit && s->diag.errors == errors_before) nc_sema_emit_c_header(sm, s->c_header_out);
 
     nc_vec_free(&to_check);
-    for (size_t i = 0; i < sm.fns.len; i++) nc_vec_free(&sm.fns.data[i]->instances);
-    nc_vec_free(&sm.instances);
-    nc_vec_free(&sm.inst_decls);
-    for (size_t i = 0; i < sm.msyms.len; i++)
-        if (sm.msyms.data[i].kind == NC_MSYM_IFACE) nc_vec_free(&((nc_iface *)sm.msyms.data[i].info)->impls);
-        else if (sm.msyms.data[i].kind == NC_MSYM_AGGREGATE) nc_vec_free(&((nc_aggregate *)sm.msyms.data[i].info)->instances);
-    nc_vec_free(&sm.fns);
-    nc_vec_free(&sm.methods);
-    nc_vec_free(&sm.msyms);
-    nc_vec_free(&sm.scope);
-    nc_vec_free(&sm.marks);
-    nc_vec_free(&sm.loops);
+    sm->checked = true;
+    s->unit = outer_unit;
     return s->diag.errors == errors_before;
+}
+
+/* Frees what a module's semantic state owns (the AST and types live in
+ * the session's arena). */
+void nc_sema_free(nc_sema *sm)
+{
+    for (size_t i = 0; i < sm->fns.len; i++) nc_vec_free(&sm->fns.data[i]->instances);
+    nc_vec_free(&sm->instances);
+    nc_vec_free(&sm->inst_decls);
+    for (size_t i = 0; i < sm->msyms.len; i++)
+        if (sm->msyms.data[i].kind == NC_MSYM_IFACE) nc_vec_free(&((nc_iface *)sm->msyms.data[i].info)->impls);
+        else if (sm->msyms.data[i].kind == NC_MSYM_AGGREGATE) nc_vec_free(&((nc_aggregate *)sm->msyms.data[i].info)->instances);
+    nc_vec_free(&sm->fns);
+    nc_vec_free(&sm->methods);
+    nc_vec_free(&sm->msyms);
+    nc_vec_free(&sm->scope);
+    nc_vec_free(&sm->marks);
+    nc_vec_free(&sm->loops);
+    nc_vec_free(&sm->imports);
+    free(sm);
 }

@@ -114,19 +114,36 @@ i32 helper() { ... }       // private to net.tcp
 ```
 
 - `import a.b;` binds the module name `b`; members are accessed as
-  `b.member`. `as` renames. `.{x, y}` imports members unqualified.
-- Importing a name that collides with a local declaration is E3030.
-- Import cycles are E3031 (version 1).
+  `b.member`, types as `b.Type`, enumerators as `b.Enum.ITEM`. `as`
+  renames (`import a.b as x;`). `.{x, y as z}` imports members
+  unqualified, each optionally renamed. Imports come before the module's
+  other declarations (E2001).
+- A name bound by an import that collides with a declaration of the
+  module, with another import, or with a local variable (for a module's
+  name) is E3030; `b.f` therefore always means the module's `f`.
+- Using a member that is not `public` is E3032; one that does not exist,
+  or a module that was not imported, is E3001.
+- Import cycles are E3031 (version 1). A module cannot import itself.
 - A module's **mode** is declared on its `module` declaration
-  (NOVAC_MEMORY_MODEL.md §2).
-- Module lookup: `--module-path DIR` (repeatable); `a.b.c` is found at
-  `DIR/a/b/c.nc` or as a precompiled interface `DIR/a/b/c.nci`.
+  (NOVAC_MEMORY_MODEL.md §2); importing does not change either module's.
+- Module lookup: `--module-path DIR` (repeatable; `-IDIR` for short) and
+  the source root of each input (its directory, less one directory per
+  leading component of its module path); `a.b.c` is found at
+  `DIR/a/b/c.nc` (E3034 if nowhere). A file found as `a.b.c` must declare
+  `module a.b.c;` (E3033); only a one-component module may rely on its
+  file name. Precompiled interfaces (`DIR/a/b/c.nci`) are planned (F-512).
+- Linking an executable compiles every imported module whose source was
+  found; `-c` compiles only the inputs, and each module's object is linked
+  separately (`ncc main.o geo.o -o prog`).
 
 ### 5.2 Visibility
 
 Declarations are private to their module unless marked `public`. Struct
 fields are private unless marked `public`, so a module can maintain
-invariants that unsafe code relies on.
+invariants that unsafe code relies on: another module can neither read
+nor write a private field, nor initialise the type with braces (which
+sets every field), E3032. Methods follow the same rule; the methods of an
+`impl I for T` are reached through the interface wherever `T: I` holds.
 
 ### 5.3 Program entry
 
@@ -455,8 +472,11 @@ here:
 | E3006 | a name used as a type does not name a type |
 | E3011 | C type name (`char`, `long`, `short`, `unsigned`, …) used (D-031) |
 | E3020 | user declaration of a reserved `__` identifier |
-| E3030 | imported name collides with a declaration |
-| E3031 | import cycle |
+| E3030 | imported name collides with a declaration, another import or (a module's name) a local |
+| E3031 | import cycle, or a module importing itself |
+| E3032 | use of an item, field or method that is private to another module |
+| E3033 | a module file declares another module path than the import names, or has no module declaration though its path has several components |
+| E3034 | imported module not found |
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |

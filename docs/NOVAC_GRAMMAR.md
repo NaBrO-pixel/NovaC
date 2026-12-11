@@ -144,8 +144,9 @@ parser combines a joint `>` with a following `>` into the shift operator
 module_file   = [ module_decl ] { import_decl } { top_decl } EOF ;            (* [P2]: module_decl, top_decl *)
 module_decl   = attribute_list "module" path ";" ;                            (* [P2] *)
 path          = IDENT { "." IDENT } ;                                         (* [P2] *)
-import_decl   = "import" path [ "as" IDENT ] ";"
-              | "import" path "." "{" IDENT { "," IDENT } [ "," ] "}" ";" ;
+import_decl   = "import" path [ "as" IDENT ] ";"                                 (* [P6] D-063 *)
+              | "import" path "." "{" import_item { "," import_item } [ "," ] "}" ";" ;
+import_item   = IDENT [ "as" IDENT ] ;
 
 top_decl      = attribute_list [ "public" ]
                 ( function_decl | struct_decl | union_decl | enum_decl

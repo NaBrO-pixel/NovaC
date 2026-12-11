@@ -29,6 +29,15 @@ typedef struct nc_loop_ctx {
 
 typedef enum nc_mode { NC_MODE_SAFE, NC_MODE_CONTROLLED, NC_MODE_KERNEL } nc_mode;
 
+/* A name an `import` binds (D-063): a module (`import a.b;` binds `b`), or
+ * one item of it (`import a.b.{f};` binds `f`). */
+typedef struct nc_import_binding {
+    nc_sym name;
+    struct nc_sema *module;
+    struct nc_module_sym *item; /* NULL for a module */
+    nc_span span;
+} nc_import_binding;
+
 typedef struct nc_sema {
     nc_session *s;
     nc_module_ast *m;
@@ -71,6 +80,10 @@ typedef struct nc_sema {
     const nc_type *const *pending_targs; /* declare_function: instantiate with these */
     NC_VEC(nc_fn_info *) instances; /* every instance, in creation order, for checking */
     NC_VEC(nc_decl *) inst_decls;  /* their declarations, appended to the module at the end */
+    /* Modules (D-063). */
+    nc_path path;                  /* the module path (from the file stem when undeclared) */
+    NC_VEC(nc_import_binding) imports;
+    bool checked;                  /* nc_sema_check has finished with it */
 } nc_sema;
 
 /* ---- constexpr functions (D-059, constfn.c) ---- */
@@ -103,6 +116,25 @@ void nc_sema_check_ifaces(nc_sema *sm);
 /* `Pair<A, B>`: the instance of a generic struct or union named by te (D-062). */
 const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_expr *te);
 void nc_sema_check_generic_agg(nc_sema *sm, nc_aggregate *g);
+
+/* ---- modules (D-063, imports.c) ---- */
+/* Loads every imported module and binds the names; false if one failed. */
+bool nc_sema_imports(nc_sema *sm);
+/* The module `name` stands for (`import a.b;` or `import a.b as name;`), or NULL. */
+nc_sema *nc_sema_module_alias(nc_sema *sm, nc_sym name);
+/* An item bound by `import a.b.{name};`, or NULL. */
+nc_module_sym *nc_sema_imported_item(nc_sema *sm, nc_sym name);
+/* `name` in module `mod`: NULL after E3001 (none) or E3032 (not public) at
+ * span when `report`, silently otherwise. */
+nc_module_sym *nc_sema_lookup_in(nc_sema *sm, nc_sema *mod, nc_sym name, nc_span span, bool report);
+/* The module item a NAME expression denotes: qualified (e->module) or not. */
+nc_module_sym *nc_sema_expr_msym(nc_sema *sm, const nc_expr *e, bool report);
+/* The module item a type path names (`T` or `m.T`), or NULL after E3001. */
+nc_module_sym *nc_sema_path_msym(nc_sema *sm, const nc_path *p, bool report);
+/* "a.b" for messages. */
+const char *nc_sema_module_name(nc_sema *sm);
+/* Records sm in the session; freed with it. */
+void nc_sema_register(nc_sema *sm);
 
 /* ---- diagnostics helpers ---- */
 #define NC_DIAG(sm) (&(sm)->s->diag)

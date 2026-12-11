@@ -7,6 +7,10 @@
 #include "ast/ast.h"
 
 bool nc_sema_check(nc_session *s, nc_module_ast *m);
+/* The semantic state of a checked module (struct nc_sema), kept by the
+ * session until it is freed: importers look names up in it (D-063). */
+struct nc_sema;
+void nc_sema_free(struct nc_sema *sm);
 
 /* `@cfg` (D-056): removes the declarations, fields and statements whose
  * condition is false. Runs before nc_sema_check; reports E3045. */

@@ -21,7 +21,7 @@ Last updated: Phase 5 (step 5a-1).
 | --- | --- | --- | --- | --- |
 | F-001 | Phase 1 specification documents | Implemented | 1 | `docs/` |
 | F-002 | Documentation consistency checker (also checks the implementation's keywords and diagnostic codes against the docs) | Implemented | 1 | `tools/check_docs.py`, `make check-docs` |
-| F-100 | `ncc` driver: `--check`, `--dump-tokens`, `--dump-ast`, `--emit=typed`, `-Werror`, `--error-limit`, `--max-mode=` (Phase 4b), `-l`/`-L` and object or library inputs passed to the linker (Phase 4c); later-phase options rejected (E9002) | Implemented | 2 | `tests/driver/`, `DRIVER_CASES` in `tests/run_tests.py` |
+| F-100 | `ncc` driver: `--check`, `--dump-tokens`, `--dump-ast`, `--emit=typed`, `-Werror`, `--error-limit`, `--max-mode=` (Phase 4b), `-l`/`-L` and object or library inputs passed to the linker (Phase 4c), linking objects alone and `--module-path`/`-I` (Phase 6); later-phase options rejected (E9002) | Implemented | 2 | `tests/driver/`, `DRIVER_CASES` in `tests/run_tests.py` |
 | F-101 | Diagnostics engine with codes, source excerpts, notes, help, error limit | Implemented | 2 | `tests/unit/test_diag.c`, every test in `tests/diag/` |
 | F-102 | Lexer for the complete token set, `--dump-tokens` | Implemented | 2 | `tests/lex/`, `tests/diag/lex_*.nc`, `tests/unit/test_lexer.c` |
 | F-103 | Parser and AST for the [P2] subset with error recovery, `--dump-ast`; the full expression and type grammar is parsed; later-phase declarations and statements are recognised and rejected (E9001) | Implemented | 2 | `tests/parse/`, `tests/diag/parse_*.nc` |
@@ -73,6 +73,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-802 | C header generation for exports (`--emit=c-header`, D-060) | Implemented | 6 | `tests/run/c_header.{nc,c}` (`// C-HEADER:`), `DRIVER_CASES` |
 | F-501 | Generic functions (type parameters with interface bounds, inference, `f::<T>`, monomorphised instances) and interfaces (`interface`, `impl I for T`, `Copy` bound), checked at the definition (D-061; E4100–E4104) | Implemented | 6 | `tests/run/generics.nc`, `tests/diag/generics.nc`, `tests/diag/generics_moves.nc` |
 | F-509 | Generic structs and unions: type parameters with bounds, instances as distinct aggregates, inference through instances, instances in C headers (D-062; E4100, E4101, E4104) | Implemented | 6 | `tests/run/generic_structs.nc`, `tests/diag/generic_structs.nc` |
+| F-500 | Modules and imports from source (D-019, D-063): `import a.b;`, `as`, `.{x, y as z}`, qualified types, values, enumerators, interfaces and generics of other modules, private items and fields (E3030–E3034), `--module-path`/`-I`, compiling imported modules into an executable, separate compilation with `-c` and linking objects | Implemented | 6 | `tests/run/modules.nc`, `tests/diag/modules.nc`, `tests/diag/modules_use.nc`, `tests/diag/parse_imports.nc`, `tests/parse/imports.nc`, module cases in `tests/run_tests.py` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -82,7 +83,7 @@ and RISC-V 64 Linux.
 
 Known limitations (each is a later phase's feature, not a defect):
 
-- Single-file programs only; `import` is rejected (F-500).
+- Imports need the imported module's source; `.nci` interfaces are planned (F-512).
 - Pointers made with `&x` carry no lifetime (D-044). References cannot be
   stored in fields, arrays or pointers until explicit lifetimes (Phase 5b).
 - Generic structs, `static` locals, constexprs of aggregate type, and
@@ -96,7 +97,7 @@ Known limitations (each is a later phase's feature, not a defect):
 | ID | Feature | Status | Phase | Reference |
 | --- | --- | --- | --- | --- |
 | F-312 | Pointers to unsafe functions and methods, variadic function types (nullable ones: F-502) | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
-| F-500 | Modules, imports, `.nci` interfaces, separate compilation | Planned | 6 | D-019 |
+| F-512 | `.nci` interface files (importing a module without its source), the interface hash and E8010, `public import` re-exports, `linkonce_odr` instances shared between objects | Planned | 6 | NOVAC_COMPILER_ARCHITECTURE.md §8 |
 | F-510 | Constant generic parameters, generic methods and `impl` blocks over all instances, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core`, `alloc`, `std` libraries (initial) | Planned | 6 | D-021 |
 | F-508 | Compile-time-checked formatting | Planned | 6 | NOVAC_SPEC.md §13.1 |

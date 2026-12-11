@@ -22,12 +22,9 @@ static nc_iface copy_iface = {.is_copy = true, .display = "Copy"};
 
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
 {
-    const char *name = nc_sema_sym(sm, p->parts[0]);
-    if (p->count > 1) {
-        nc_diag_error(NC_DIAG(sm), p->span, "E9001", "interfaces from other modules are not implemented in this version (Phase 6)");
-        return NULL;
-    }
-    nc_module_sym *ms = nc_sema_find_module_sym(sm, p->parts[0]);
+    const char *name = nc_sema_sym(sm, p->parts[p->count - 1]);
+    nc_module_sym *ms = nc_sema_path_msym(sm, p, p->count > 1); /* `m.I` (D-063) */
+    if (!ms && p->count > 1) return NULL;
     if (ms && ms->kind == NC_MSYM_IFACE) return ms->info;
     if (ms) {
         nc_diag_error(NC_DIAG(sm), p->span, "E4104", "'%s' is not an interface; a bound must name one", name);
@@ -209,10 +206,17 @@ static void code(sbuf *b, const nc_type *t)
 
 /* ---- instances ----------------------------------------------------------------------------- */
 
-static nc_fn_info *instantiate(nc_sema *sm, nc_fn_info *g, const nc_type **targs, nc_span site)
+static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **targs, nc_span site)
 {
+    /* An instance is declared and checked in the generic's own module, so
+     * its body sees that module's names, but it belongs to the object of
+     * the module being compiled (session.unit), as do the instances it
+     * requests (D-063). */
+    nc_sema *sm = g->home;
+    nc_sema *unit = sm->s->unit ? sm->s->unit : caller;
     for (size_t i = 0; i < g->instances.len; i++) {
         nc_fn_info *f = g->instances.data[i];
+        if (f->inst_unit != unit) continue;
         bool same = true;
         for (uint32_t k = 0; k < g->ntparams && same; k++) same = f->targs[k] == targs[k];
         if (same) return f;
@@ -227,7 +231,7 @@ static nc_fn_info *instantiate(nc_sema *sm, nc_fn_info *g, const nc_type **targs
     }
     put(&name, ">");
     put(&mcode, "E");
-    uint32_t depth = sm->cur_fn && sm->cur_fn->generic ? sm->cur_fn->inst_depth + 1 : 1;
+    uint32_t depth = caller->cur_fn && caller->cur_fn->generic ? caller->cur_fn->inst_depth + 1 : 1;
     if (depth > MAX_INST_DEPTH) {
         nc_diag_error(NC_DIAG(sm), site, "E4103", "instantiating '%s' nests generic instances more than %d deep", name.p,
                       MAX_INST_DEPTH);
@@ -267,9 +271,10 @@ static nc_fn_info *instantiate(nc_sema *sm, nc_fn_info *g, const nc_type **targs
     free(mcode.p);
     if (sm->s->diag.errors != errors)
         nc_diag_note(NC_DIAG(sm), site, "in the instance '%s' requested here", f->inst_name);
+    f->inst_unit = unit;
     nc_vec_push(&g->instances, f);
-    nc_vec_push(&sm->instances, f);
-    nc_vec_push(&sm->inst_decls, d);
+    nc_vec_push(&unit->instances, f);
+    nc_vec_push(&unit->inst_decls, d);
     return f;
 }
 
@@ -585,6 +590,7 @@ static const nc_type *agg_instance(nc_sema *sm, nc_aggregate *g, const nc_type *
     a->tnames = g->tnames;
     a->targs = nc_arena_memdup(&sm->s->arena, targs, g->ntparams * sizeof *targs);
     a->generic = g;
+    a->home = g->home;
     nc_type *t = nc_ty_new_aggregate(sm->s, a);
     sbuf name = {0};
     put(&name, "%s<", nc_sema_sym(sm, g->name));

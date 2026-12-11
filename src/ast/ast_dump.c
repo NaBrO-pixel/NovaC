@@ -585,6 +585,18 @@ static void decl(dumper *d, const nc_decl *dc)
         }
         fputc(')', d->out);
         return;
+    case NC_D_IMPORT:
+        fputs("(import ", d->out);
+        path(d, &dc->u.import.path);
+        if (dc->u.import.alias) fprintf(d->out, " as %s", nc_sym_str(&d->s->strtab, dc->u.import.alias));
+        for (uint32_t i = 0; i < dc->u.import.nitems; i++) {
+            const nc_import_item *it = &dc->u.import.items[i];
+            fprintf(d->out, " (item %s", nc_sym_str(&d->s->strtab, it->name));
+            if (it->alias) fprintf(d->out, " as %s", nc_sym_str(&d->s->strtab, it->alias));
+            fputc(')', d->out);
+        }
+        fputc(')', d->out);
+        return;
     case NC_D_INTERFACE:
         fprintf(d->out, "(interface %s", nc_sym_str(&d->s->strtab, dc->u.iface.name));
         if (dc->u.iface.gen.n) {

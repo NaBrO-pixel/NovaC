@@ -211,6 +211,8 @@ typedef struct nc_nir_fn {
     bool is_c;                 /* the C calling convention, symbol info->symbol */
     bool is_import;            /* defined in C: no blocks */
     const char *owner;         /* a method's impl type, for the symbol, or NULL */
+    const nc_path *module;     /* its module path, for the symbol (D-063) */
+    bool hidden;               /* private, but used from other objects: hidden visibility */
     const nc_type *ret;
     nc_nir_local *locals;   /* parameters first, in order */
     uint32_t nlocals, cap_locals;
@@ -231,7 +233,9 @@ typedef struct nc_nir_static {
     nc_sym export_symbol;   /* @export: the unmangled symbol, or 0 */
     uint64_t align;         /* @align(N), or 0 */
     bool is_import;         /* defined in C: a declaration with no initialiser (D-051) */
-    nc_sym symbol;          /* is_import: the C symbol */
+    nc_sym symbol;          /* is_import: the C symbol, or 0 for another module's static */
+    const nc_path *module;  /* its module path, for the symbol (D-063) */
+    bool hidden;            /* private, but used from other objects: hidden visibility */
 } nc_nir_static;
 
 typedef struct nc_nir_module {
@@ -242,6 +246,12 @@ typedef struct nc_nir_module {
     nc_nir_static *statics;
     uint32_t nstatics;
 } nc_nir_module;
+
+/* The NIR function for `info`: one of the module's, or a declaration of
+ * a function defined in another module's object, added on first use (D-063). */
+nc_nir_fn *nc_nir_fn_for(nc_nir_module *m, struct nc_fn_info *info);
+/* The index of the NIR static for `st`, likewise. */
+uint32_t nc_nir_static_for(nc_nir_module *m, struct nc_static_info *st);
 
 /* The type of a place's base (a local's or a static's type). */
 const nc_type *nc_nir_place_base_type(const nc_nir_module *m, const nc_nir_fn *f, const nc_place *p);

@@ -16,10 +16,17 @@ void nc_session_init(nc_session *s, FILE *diag_out)
     s->target = NULL;
     s->c_void = NULL;
     s->c_header_out = NULL; /* only --emit=c-header sets it */
+    s->load_module = NULL;  /* no loader: `import` reports E3030 */
+    s->loader = NULL;
+    s->semas = NULL;
+    s->nsemas = s->cap_semas = 0;
+    s->unit = NULL;
+    s->free_semas = NULL;
 }
 
 void nc_session_free(nc_session *s)
 {
+    if (s->free_semas) s->free_semas(s);
     nc_arena_free(&s->arena);
     nc_strtab_free(&s->strtab);
     nc_source_free(&s->sources);

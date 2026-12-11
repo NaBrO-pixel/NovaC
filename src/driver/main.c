@@ -43,13 +43,23 @@ static bool compile(nc_session *s, const nc_options *o)
         nc_diag_help(&s->diag, "compile with -c and add the object to the kernel's build (NOVAC_ABI.md §10.2)");
         return false;
     }
-    char **temps = nc_xcalloc((size_t)o->ninputs + 1, sizeof *temps);
+    char **temps = NULL;
     int ntemps = 0;
     bool ok = true;
     bool any_main = false;
+    nc_frontend_init_modules(s, o->import_dirs, o->nimport_dirs);
 
-    for (int i = 0; i < o->ninputs; i++) {
+    /* The inputs; then, for an executable, every module they import whose
+     * source was found (D-063). */
+    for (int i = 0;; i++) {
         uint32_t file;
+        const char *input;
+        if (i >= o->ninputs) {
+            if (o->action != NC_ACT_EXE || !ok || !nc_frontend_next_pending(s, &file)) break;
+            input = nc_source_get(&s->sources, file)->name;
+            goto loaded;
+        }
+        input = o->inputs[i];
         nc_load_result r = nc_source_load(&s->sources, o->inputs[i], &file);
         if (r != NC_LOAD_OK) {
             if (r == NC_LOAD_TOO_LARGE)
@@ -59,6 +69,7 @@ static bool compile(nc_session *s, const nc_options *o)
             ok = false;
             continue;
         }
+    loaded:;
         bool codegen = o->action == NC_ACT_EXE || o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM ||
                        o->action == NC_ACT_LLVM_IR || o->action == NC_ACT_LLVM_BC;
         nc_nir_module *nm = NULL;
@@ -101,14 +112,14 @@ static bool compile(nc_session *s, const nc_options *o)
             break;
         case NC_ACT_LLVM_BC:
             kind = NC_OUT_LLVM_BC;
-            path = o->output ? strdup(o->output) : derived_name(o->inputs[i], "bc");
+            path = o->output ? strdup(o->output) : derived_name(input, "bc");
             break;
         case NC_ACT_ASM:
             kind = NC_OUT_ASM;
-            path = o->output ? strdup(o->output) : derived_name(o->inputs[i], "s");
+            path = o->output ? strdup(o->output) : derived_name(input, "s");
             break;
         case NC_ACT_OBJ:
-            path = o->output ? strdup(o->output) : derived_name(o->inputs[i], "o");
+            path = o->output ? strdup(o->output) : derived_name(input, "o");
             break;
         default: { /* NC_ACT_EXE: a temporary object */
             const char *dir = getenv("TMPDIR");
@@ -123,6 +134,7 @@ static bool compile(nc_session *s, const nc_options *o)
                 ok = false;
             } else {
                 close(fd);
+                temps = nc_xrealloc(temps, (size_t)(ntemps + 1) * sizeof *temps);
                 temps[ntemps++] = path;
             }
             break;
@@ -134,7 +146,7 @@ static bool compile(nc_session *s, const nc_options *o)
     }
 
     if (ok && o->action == NC_ACT_EXE) {
-        if (!any_main) {
+        if (!any_main && o->nlink_args == 0) { /* main may come from a linked object */
             nc_diag_error(&s->diag, NC_NO_SPAN, "E8004", "no `main` function: an executable needs `i32 main()`");
             nc_diag_help(&s->diag, "to compile a module without `main`, use -c");
             ok = false;
@@ -148,6 +160,7 @@ static bool compile(nc_session *s, const nc_options *o)
         free(temps[i]);
     }
     free(temps);
+    nc_frontend_free_modules(s);
     return ok;
 }
 
@@ -184,6 +197,7 @@ int main(int argc, char **argv)
     free(opts.link_args);
     free(opts.defines);
     free(opts.cfg_features);
+    free(opts.import_dirs);
     nc_session_free(&s);
     return status;
 }

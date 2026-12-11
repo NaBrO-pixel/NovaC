@@ -265,9 +265,7 @@ static nc_place project(elab *e, const nc_place *base, nc_proj pr)
 
 static nc_nir_fn *fn_of(elab *e, const nc_fn_info *info)
 {
-    for (uint32_t i = 0; i < e->m->nfns; i++)
-        if (e->m->fns[i]->info == info) return e->m->fns[i];
-    nc_ice("drop elaboration", "destructor without NIR");
+    return nc_nir_fn_for(e->m, (nc_fn_info *)info);
 }
 
 /* Emits the destruction of the value in place p into block *cur (which is

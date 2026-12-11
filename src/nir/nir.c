@@ -7,6 +7,46 @@
 #include <string.h>
 #include <stdlib.h>
 
+nc_nir_fn *nc_nir_fn_for(nc_nir_module *m, nc_fn_info *info)
+{
+    for (uint32_t i = 0; i < m->nfns; i++)
+        if (m->fns[i]->info == info) return m->fns[i];
+    /* Defined in another module's object (D-063). */
+    nc_nir_fn *f = nc_xcalloc(1, sizeof *f);
+    f->info = info;
+    f->name = info->decl->u.fn.name;
+    f->span = info->decl->u.fn.name_span;
+    f->is_public = true;
+    f->ret = info->ret;
+    f->nparams = info->nparams;
+    f->is_c = info->is_c;
+    f->is_import = true;
+    f->owner = info->owner ? info->owner->name : NULL;
+    f->module = info->module;
+    m->fns = nc_xrealloc(m->fns, (m->nfns + 1) * sizeof *m->fns);
+    m->fns[m->nfns++] = f;
+    return f;
+}
+
+uint32_t nc_nir_static_for(nc_nir_module *m, nc_static_info *st)
+{
+    for (uint32_t i = 0; i < m->nstatics; i++)
+        if (m->statics[i].info == st) return i;
+    m->statics = nc_xrealloc(m->statics, (m->nstatics + 1) * sizeof *m->statics);
+    nc_nir_static *ns = &m->statics[m->nstatics];
+    memset(ns, 0, sizeof *ns);
+    ns->info = st;
+    ns->name = st->name;
+    ns->span = st->span;
+    ns->type = st->type;
+    ns->is_const = st->is_const;
+    ns->is_public = true;
+    ns->is_import = true;
+    ns->symbol = st->is_import ? st->symbol : st->export_symbol; /* 0: mangled in its module */
+    ns->module = st->module;
+    return m->nstatics++;
+}
+
 static void free_fn(nc_nir_fn *f)
 {
     for (uint32_t b = 0; b < f->nblocks; b++) {

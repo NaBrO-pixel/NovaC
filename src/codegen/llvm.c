@@ -160,17 +160,23 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
 }
 
 /* NOVAC_ABI.md §7: _NC <module path> M <item>, each component length-prefixed. */
-static void mangle(cg *g, nc_sym name, char *buf, size_t n)
+static void mangle_in(cg *g, const nc_path *mod, nc_sym name, char *buf, size_t n)
 {
+    if (!mod) mod = &g->m->name;
     size_t k = (size_t)snprintf(buf, n, "_NC");
-    for (uint32_t i = 0; i < g->m->name.count && k < n; i++) {
-        const char *p = nc_sym_str(&g->s->strtab, g->m->name.parts[i]);
+    for (uint32_t i = 0; i < mod->count && k < n; i++) {
+        const char *p = nc_sym_str(&g->s->strtab, mod->parts[i]);
         k += (size_t)snprintf(buf + k, n - k, "%zu%s", strlen(p), p);
     }
     if (k < n) {
         const char *p = nc_sym_str(&g->s->strtab, name);
         snprintf(buf + k, n - k, "M%zu%s", strlen(p), p);
     }
+}
+
+static void mangle(cg *g, nc_sym name, char *buf, size_t n)
+{
+    mangle_in(g, NULL, name, buf, n);
 }
 
 static void add_attr(cg *g, LLVMValueRef fn, const char *name)
@@ -1408,8 +1414,12 @@ static void gen_statics(cg *g)
     for (uint32_t i = 0; i < g->m->nstatics; i++) {
         const nc_nir_static *st = &g->m->statics[i];
         if (st->is_import) {
-            /* Defined in C (D-051): an external declaration, no initialiser. */
-            LLVMValueRef gv = LLVMAddGlobal(g->mod, llvm_type(g, st->type), nc_sym_str(&g->s->strtab, st->symbol));
+            /* Defined in C (D-051) or in another module's object (D-063): an
+             * external declaration, no initialiser. */
+            char iname[512];
+            if (st->symbol) snprintf(iname, sizeof iname, "%s", nc_sym_str(&g->s->strtab, st->symbol));
+            else mangle_in(g, st->module, st->name, iname, sizeof iname);
+            LLVMValueRef gv = LLVMAddGlobal(g->mod, llvm_type(g, st->type), iname);
             LLVMSetGlobalConstant(gv, st->is_const);
             LLVMSetLinkage(gv, LLVMExternalLinkage);
             LLVMSetAlignment(gv, (unsigned)nc_ty_align(st->type));
@@ -1430,11 +1440,12 @@ static void gen_statics(cg *g)
         }
         char name[512];
         if (st->export_symbol) snprintf(name, sizeof name, "%s", nc_sym_str(&g->s->strtab, st->export_symbol));
-        else mangle(g, st->name, name, sizeof name);
+        else mangle_in(g, st->module, st->name, name, sizeof name);
         LLVMValueRef gv = LLVMAddGlobal(g->mod, LLVMTypeOf(init), name);
         LLVMSetInitializer(gv, init);
         LLVMSetGlobalConstant(gv, st->is_const);
-        LLVMSetLinkage(gv, st->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
+        LLVMSetLinkage(gv, st->is_public || st->hidden ? LLVMExternalLinkage : LLVMInternalLinkage);
+        if (st->hidden) LLVMSetVisibility(gv, LLVMHiddenVisibility);
         uint64_t align = nc_ty_align(st->type);
         if (st->align > align) align = st->align; /* @align(N) only raises it */
         LLVMSetAlignment(gv, (unsigned)align);
@@ -1571,7 +1582,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         fn_shape sh = shape_of_fn(f);
         g.fn_tys[i] = nova_fn_type(&g, &sh);
         char name[512];
-        mangle(&g, f->name, name, sizeof name);
+        mangle_in(&g, f->module, f->name, name, sizeof name);
         if (f->owner) { /* _NC<module>M<Type><method>: replace the item path after the 'M' */
             const char *meth = nc_sym_str(&s->strtab, f->name);
             char item[300];
@@ -1584,7 +1595,8 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             snprintf(name + k, sizeof name - k, "%s", f->info->inst_code);
         }
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
-        LLVMSetLinkage(g.fn_vals[i], f->is_public ? LLVMExternalLinkage : LLVMInternalLinkage);
+        LLVMSetLinkage(g.fn_vals[i], f->is_public || f->hidden || f->is_import ? LLVMExternalLinkage : LLVMInternalLinkage);
+        if (f->hidden) LLVMSetVisibility(g.fn_vals[i], LLVMHiddenVisibility);
         common_fn_attrs(&g, g.fn_vals[i]);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }

@@ -45,6 +45,8 @@ void nc_print_help(FILE *out)
           "                        x86_64-novaris (static, against LibNovaC)\n"
           "  -mcpu=<cpu>, -mattr=<features>   CPU and features beyond the baseline\n"
           "  --linker=<command>    linker driver (default: cc, or <triple>-gcc when cross-compiling)\n"
+          "  --module-path <dir>, -I<dir>\n"
+          "                        also look for imported modules in <dir> (as <dir>/a/b.nc for `import a.b;`)\n"
           "  -l<lib>, -L<dir>, file.o, file.a   passed to the linker, in order\n"
           "  --libnovac=<dir>      LibNovaC build directory (crt0.o, libNovaC.a) for x86_64-novaris;\n"
           "                        default: $NOVAC_LIBNOVAC\n"
@@ -124,7 +126,8 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     o->link_args = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->link_args);
     o->defines = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->defines);
     o->cfg_features = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->cfg_features);
-    if (!o->inputs || !o->link_args || !o->defines || !o->cfg_features) return false;
+    o->import_dirs = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->import_dirs);
+    if (!o->inputs || !o->link_args || !o->defines || !o->cfg_features || !o->import_dirs) return false;
     bool ok = true;
     bool conflict = false;
     bool explicit_action = false;
@@ -144,6 +147,19 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
                 ok = false;
             } else {
                 o->defines[o->ndefines++] = def;
+            }
+            continue;
+        }
+        if (a[1] == 'I' || strncmp(a, "--module-path", 13) == 0) {
+            /* --module-path DIR, --module-path=DIR, -IDIR, -I DIR: where
+             * imported modules are found (NOVAC_SPEC.md §5.1, D-063) */
+            const char *dir = a[1] == 'I' ? (a[2] ? a + 2 : NULL) : a[13] == '=' ? a + 14 : a[13] ? "" : NULL;
+            if (!dir && i + 1 < argc) dir = argv[++i];
+            if (!dir || !*dir) {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "%s needs a directory", a[1] == 'I' ? "-I" : "--module-path");
+                ok = false;
+            } else {
+                o->import_dirs[o->nimport_dirs++] = dir;
             }
             continue;
         }
@@ -274,7 +290,9 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
                       "conflicting output options; give only one of --check, --dump-*, --emit=, -c, -S");
         ok = false;
     }
-    if (ok && !o->help && !o->version && o->ninputs == 0) {
+    /* Linking objects alone (`ncc a.o b.o -o prog`) needs no source. */
+    bool link_only = o->action == NC_ACT_EXE && o->nlink_args > 0;
+    if (ok && !o->help && !o->version && o->ninputs == 0 && !link_only) {
         nc_diag_error(d, NC_NO_SPAN, "E0004", "no input files");
         ok = false;
     }

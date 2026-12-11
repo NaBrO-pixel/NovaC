@@ -58,6 +58,77 @@ void nc_p_parse_attrs(nc_parser *p, nc_attr **out, uint32_t *n)
     store_attrs(p, &v, out, n);
 }
 
+static bool parse_path(nc_parser *p, nc_path *path);
+
+/* `import a.b;` | `import a.b as x;` | `import a.b.{f, g as h};` (D-063) */
+static void parse_import(nc_parser *p, nc_decl *d)
+{
+    nc_p_advance(p);
+    d->kind = NC_D_IMPORT;
+    NC_VEC(nc_sym) parts = {0};
+    nc_path *path = &d->u.import.path;
+    path->span = nc_p_cur_span(p);
+    for (;;) {
+        if (!nc_p_at(p, NC_T_IDENT)) {
+            nc_p_expected(p, "a module name");
+            break;
+        }
+        nc_vec_push(&parts, nc_p_advance(p)->v.sym);
+        if (!nc_p_at(p, NC_T_DOT) || nc_p_peek(p, 1)->kind == NC_T_LBRACE) break;
+        nc_p_advance(p);
+    }
+    path->count = (uint32_t)parts.len;
+    path->parts = parts.len ? nc_arena_memdup(&p->s->arena, parts.data, parts.len * sizeof *parts.data) : NULL;
+    path->span = nc_span_join(path->span, nc_p_prev(p)->span);
+    nc_vec_free(&parts);
+    if (p->panic) return;
+    if (nc_p_at(p, NC_T_DOT)) {
+        nc_p_advance(p);
+        nc_p_advance(p); /* '{' */
+        d->u.import.has_items = true;
+        NC_VEC(nc_import_item) items = {0};
+        while (!nc_p_at(p, NC_T_RBRACE) && !nc_p_at(p, NC_T_EOF)) {
+            if (!nc_p_at(p, NC_T_IDENT)) {
+                nc_p_expected(p, "a name to import");
+                break;
+            }
+            const nc_token *id = nc_p_advance(p);
+            nc_import_item it = {id->v.sym, 0, id->span};
+            if (nc_p_accept(p, NC_T_KW_AS)) {
+                if (nc_p_at(p, NC_T_IDENT)) {
+                    it.alias = nc_p_advance(p)->v.sym;
+                    it.span = nc_span_join(it.span, nc_p_prev(p)->span);
+                } else {
+                    nc_p_expected(p, "a name after `as`");
+                    break;
+                }
+            }
+            nc_vec_push(&items, it);
+            if (!nc_p_accept(p, NC_T_COMMA)) break;
+        }
+        d->u.import.nitems = (uint32_t)items.len;
+        d->u.import.items = items.len ? nc_arena_memdup(&p->s->arena, items.data, items.len * sizeof *items.data) : NULL;
+        nc_vec_free(&items);
+        if (!p->panic) nc_p_expect(p, NC_T_RBRACE, "'}' after the imported names");
+        if (p->panic) { /* leave the `;` to the declaration-level recovery */
+            while (!nc_p_at(p, NC_T_RBRACE) && !nc_p_at(p, NC_T_SEMI) && !nc_p_at(p, NC_T_EOF)) nc_p_advance(p);
+            nc_p_accept(p, NC_T_RBRACE);
+            return;
+        }
+        if (!d->u.import.nitems) nc_p_recoverable(p, nc_p_prev(p)->span, "E2001", "an import list names at least one item");
+    } else if (nc_p_accept(p, NC_T_KW_AS)) {
+        if (nc_p_at(p, NC_T_IDENT)) {
+            const nc_token *id = nc_p_advance(p);
+            d->u.import.alias = id->v.sym;
+            d->u.import.alias_span = id->span;
+        } else {
+            nc_p_expected(p, "a name after `as`");
+            return;
+        }
+    }
+    nc_p_expect(p, NC_T_SEMI, "';' after the import");
+}
+
 static bool parse_path(nc_parser *p, nc_path *path)
 {
     NC_VEC(nc_sym) parts = {0};
@@ -388,16 +459,6 @@ static void parse_items(nc_parser *p, nc_decl *d, nc_decl ***out, uint32_t *n, c
     nc_vec_free(&items);
 }
 
-static nc_decl *unsupported_decl(nc_parser *p, nc_decl *d, const char *what, int phase)
-{
-    d->kind = NC_D_UNSUPPORTED;
-    d->u.unsupported = what;
-    nc_p_recoverable(p, nc_p_cur_span(p), "E9001", "%s declarations are not implemented in this version (Phase %d)",
-                     what, phase);
-    nc_p_skip_decl(p);
-    return d;
-}
-
 static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
 {
     nc_decl *d = nc_p_alloc(p, sizeof *d);
@@ -426,7 +487,7 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
     }
     case NC_T_KW_IMPL: parse_impl(p, d); break;
     case NC_T_KW_INTERFACE: parse_interface(p, d); break;
-    case NC_T_KW_IMPORT: unsupported_decl(p, d, "import", 6); break;
+    case NC_T_KW_IMPORT: parse_import(p, d); break;
     case NC_T_KW_EXTERN: parse_function(p, d); break;
     case NC_T_KW_MODULE:
         nc_p_error(p, t->span, "E2001", "the module declaration must be the first declaration in the file");
@@ -529,6 +590,7 @@ nc_module_ast *nc_parse(nc_session *s, uint32_t file, nc_token_list toks)
     }
 
     decl_vec decls = {0};
+    bool other_decls = false;
     while (!nc_p_at(&p, NC_T_EOF)) {
         uint32_t before = p.pos;
         if (!attrs.len) parse_attrs(&p, &attrs);
@@ -542,6 +604,10 @@ nc_module_ast *nc_parse(nc_session *s, uint32_t file, nc_token_list toks)
             parse_extern_block(&p, &attrs, &decls);
             continue;
         }
+        bool is_import = nc_p_at(&p, NC_T_KW_IMPORT);
+        if (is_import && other_decls)
+            nc_p_recoverable(&p, nc_p_cur_span(&p), "E2001", "imports come before the module's other declarations");
+        other_decls |= !is_import;
         nc_decl *d = parse_top_decl(&p, &attrs);
         nc_vec_push(&decls, d);
         if (p.panic) {

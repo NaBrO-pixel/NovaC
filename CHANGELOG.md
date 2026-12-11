@@ -6,6 +6,17 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — modules and imports (Phase 6, D-063)
+
+- `import a.b;`, `import a.b as x;` and `import a.b.{f, g as h};`, with
+  qualified functions, types, enumerators, constants, statics, interfaces,
+  methods and generic functions and types of other modules.
+- Private items and fields (E3032), name collisions (E3030), cycles
+  (E3031), module files that name another module (E3033) and missing
+  modules (E3034).
+- `--module-path <dir>` / `-I<dir>`; linking compiles every imported
+  module found as source; `ncc a.o b.o -o prog` links objects alone.
+
 ### Added — generic structs and unions (Phase 6, D-062)
 
 - `struct Pair<A, B> { A first; B second; }` and generic unions, with

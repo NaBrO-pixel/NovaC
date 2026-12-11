@@ -214,11 +214,18 @@ bool nc_sema_check_ffi(nc_sema *sm, const nc_type *t, nc_span span, const char *
 
 /* ---- the module namespace ---------------------------------------------------------- */
 
-nc_module_sym *nc_sema_find_module_sym(nc_sema *sm, nc_sym name)
+static nc_module_sym *find_local(nc_sema *sm, nc_sym name)
 {
     for (size_t i = 0; i < sm->msyms.len; i++)
         if (sm->msyms.data[i].name == name) return &sm->msyms.data[i];
     return NULL;
+}
+
+/* The module's own items, then the items its imports bind (D-063). */
+nc_module_sym *nc_sema_find_module_sym(nc_sema *sm, nc_sym name)
+{
+    nc_module_sym *ms = find_local(sm, name);
+    return ms ? ms : nc_sema_imported_item(sm, name);
 }
 
 static nc_sym decl_name(const nc_decl *d, nc_span *span)
@@ -233,6 +240,7 @@ static nc_sym decl_name(const nc_decl *d, nc_span *span)
     case NC_D_CONSTEXPR: *span = d->u.var.name_span; return d->u.var.name;
     case NC_D_INTERFACE: *span = d->u.iface.name_span; return d->u.iface.name;
     case NC_D_IMPL:
+    case NC_D_IMPORT:
     case NC_D_UNSUPPORTED: break;
     }
     return 0;
@@ -248,7 +256,15 @@ void nc_sema_collect(nc_sema *sm)
         nc_span span;
         nc_sym name = decl_name(d, &span);
         if (!name) continue;
-        nc_module_sym *prev = nc_sema_find_module_sym(sm, name);
+        nc_module_sym *prev = find_local(sm, name);
+        bool imported = false;
+        for (size_t k = 0; !prev && k < sm->imports.len && !imported; k++)
+            if (sm->imports.data[k].name == name) {
+                nc_diag_error(NC_DIAG(sm), span, "E3030", "'%s' is already the name of an import", nc_sema_sym(sm, name));
+                nc_diag_note(NC_DIAG(sm), sm->imports.data[k].span, "it is imported here");
+                imported = true;
+            }
+        if (imported) continue;
         if (prev) {
             nc_span pspan;
             decl_name(prev->decl, &pspan);
@@ -266,6 +282,7 @@ void nc_sema_collect(nc_sema *sm)
             agg->span = span;
             agg->decl = d;
             agg->is_union = d->kind == NC_D_UNION;
+            agg->home = sm;
             agg->opaque = d->u.agg.opaque;
             for (uint32_t k = 0; k < d->u.agg.gen.n; k++) agg->ntparams += d->u.agg.gen.params[k].kind == NC_GP_TYPE;
             if (agg->ntparams) { /* D-062 */
@@ -300,6 +317,8 @@ void nc_sema_collect(nc_sema *sm)
             st->name = name;
             st->span = span;
             st->is_public = d->is_public;
+            st->module = &sm->path;
+            st->home = sm;
             ms.kind = NC_MSYM_STATIC;
             ms.info = st;
             break;
@@ -322,6 +341,7 @@ void nc_sema_collect(nc_sema *sm)
             break;
         }
         case NC_D_IMPL:
+        case NC_D_IMPORT:
         case NC_D_UNSUPPORTED: continue;
         }
         d->sema = ms.info;
@@ -590,8 +610,6 @@ static const nc_type *variant_type(nc_sema *sm, const nc_type_expr *te, bool is_
 const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     *is_const = te->is_const;
-    const char *what = NULL;
-    int phase = 0;
     switch (te->kind) {
     case NC_TE_PRIM:
         if ((te->u.prim == NC_PRIM_F32 || te->u.prim == NC_PRIM_F64) && !nc_sema_fp_allowed(sm, te->span))
@@ -648,10 +666,29 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
     case NC_TE_PATH: {
         const nc_path *p = &te->u.path.path;
         const char *first = nc_sema_sym(sm, p->parts[0]);
-        if (p->count > 1) {
-            what = "types from other modules are";
-            phase = 6;
-            break;
+        if (p->count > 1) { /* `m.T`: a type of an imported module (D-063) */
+            nc_module_sym *qms = nc_sema_path_msym(sm, p, true);
+            if (!qms) return nc_ty_error();
+            if (qms->kind == NC_MSYM_AGGREGATE && ((nc_aggregate *)qms->info)->is_generic) {
+                if (!te->u.path.nargs) {
+                    nc_diag_error(NC_DIAG(sm), te->span, "E4101", "the generic type '%s' needs type arguments: `%s<...>`",
+                                  nc_sema_sym(sm, p->parts[1]), nc_sema_sym(sm, p->parts[1]));
+                    return nc_ty_error();
+                }
+                return nc_sema_generic_type(sm, qms->info, te);
+            }
+            const nc_type *qt = nc_sema_msym_type(sm, qms);
+            if (!qt) {
+                nc_diag_error(NC_DIAG(sm), te->span, "E3006", "'%s' is not a type", nc_sema_sym(sm, p->parts[1]));
+                return nc_ty_error();
+            }
+            for (uint32_t i = 0; i < te->u.path.nargs; i++)
+                if (!te->u.path.args[i].lifetime) {
+                    nc_diag_error(NC_DIAG(sm), te->span, "E4101", "'%s' is not generic, so it takes no type arguments",
+                                  nc_sema_sym(sm, p->parts[1]));
+                    return nc_ty_error();
+                }
+            return lifetime_args(sm, te, qt) ? qt : nc_ty_error();
         }
         if ((strcmp(first, "slice") == 0 || strcmp(first, "str") == 0) && !nc_sema_find_module_sym(sm, p->parts[0]))
             return slice_type(sm, te, strcmp(first, "str") == 0);
@@ -703,7 +740,6 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         return nc_ty_error();
     }
     }
-    nc_diag_error(NC_DIAG(sm), te->span, "E9001", "%s not implemented in this version (Phase %d)", what, phase);
     return nc_ty_error();
 }
 
@@ -928,7 +964,9 @@ bool nc_sema_complete(nc_sema *sm, const nc_type *t, nc_span span)
         agg->state = NC_LAYOUT_FAILED;
         return false;
     case NC_LAYOUT_NONE:
-        complete_aggregate(sm, agg);
+        /* An instance of another module's generic type is laid out with
+         * that module's names (D-063). */
+        complete_aggregate(agg->home ? agg->home : sm, agg);
         return agg->state == NC_LAYOUT_DONE;
     }
     return false;

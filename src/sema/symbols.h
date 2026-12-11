@@ -65,6 +65,10 @@ typedef struct nc_fn_info {
     const char *inst_code;        /* instance: its mangled type arguments, "I3i32E" (NOVAC_ABI.md §7) */
     nc_span inst_site;            /* instance: where it was first requested */
     uint32_t inst_depth;          /* instance: nesting of instantiations that requested it */
+    /* Modules (D-063). */
+    void *home;                   /* the module that declares it (struct nc_sema *) */
+    const nc_path *module;        /* its module path, for the mangled symbol */
+    void *inst_unit;              /* instance: the module whose object holds it */
 } nc_fn_info;
 
 /* An interface (D-033, D-061): methods a bound promises. `Copy` is built
@@ -93,6 +97,8 @@ typedef struct nc_static_info {
     nc_sym symbol;        /* is_import: the C symbol (its name, or @link_name) */
     uint64_t align;       /* @align(N), or 0: at least this alignment */
     nc_layout_state state;
+    const nc_path *module;   /* its module path, for the mangled symbol (D-063) */
+    void *home;              /* the module that declares it (struct nc_sema *) */
 } nc_static_info;
 
 /* A `constexpr`: a compile-time constant without storage. */

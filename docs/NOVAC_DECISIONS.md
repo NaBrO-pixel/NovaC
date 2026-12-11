@@ -1428,6 +1428,46 @@ collide in C if a user names a struct `Pair_i32_u8` as well; accepted.
 
 ---
 
+## D-063 — Modules: checked once per session, instances in the importer's object
+
+**Status:** Accepted (Phase 6); implements D-019 except `.nci` files.
+
+**Context.** D-019 fixes the module system's shape and asks for separate
+compilation through `.nci` interface files. Semantic analysis annotates
+one module's AST and keeps its state in a per-module `nc_sema`; NIR and
+code generation work on one module at a time.
+
+**Options.** (1) The loader parses and checks each imported module in the
+same session, first, and keeps its semantic state so importers use its
+results directly; `.nci` files come later as the source with the bodies
+of non-generic functions removed, parsed by the same parser. (2) Serialise
+each module's checked interface into a new binary or text format first:
+a second representation of every declaration kind before anything could
+import anything. (3) Check the whole program as one module with name
+prefixes: modes, privacy and error locations would all become special
+cases.
+
+**Decision.** (1). Imports are resolved before the module's own names are
+collected; a failed import stops the importer's checking so its uses do
+not cascade. `m.f` is rewritten to a NAME looked up in `m`, which a local
+cannot shadow (E3030). An item keeps the module that declares it (`home`):
+generic instances and lazy layouts always run there, while instances
+belong to the object being compiled, deduplicated per object. Lowering
+declares other modules' functions and statics on first use, and every
+symbol is mangled with its own module path. A module with public generic
+functions makes its private functions and statics hidden instead of
+internal. Linking an executable compiles each imported module found as
+source; `-c` compiles only the inputs. A nested module must declare its
+path, so a separately compiled object agrees with its importers.
+
+**Consequences.** Each module is checked once per `ncc` run, but once per
+run that imports it, so separate builds repeat the work for shared
+modules until `.nci` files exist. Instances are duplicated across objects
+(internal linkage) until `linkonce_odr` (F-512). `@cfg` and `-D` apply to
+an imported module as to the input.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

@@ -251,6 +251,24 @@ tests:
 - `.nci` is a versioned text format (Phase 6) so it can be diffed and
   golden-tested. It is not an ABI promise across compiler versions.
 
+**Implemented (Phase 6, D-063): modules from source.** The driver installs
+a loader (`src/driver/frontend.c`) that sema calls for each `import`: it
+finds `a/b.nc` under the inputs' source roots and `--module-path`
+directories, parses it, and checks it in the same session before the
+importer continues (a module being checked when its own import is reached
+is a cycle, E3031). Each module's semantic state (`struct nc_sema`) lives
+until the session ends, so importers use its resolved signatures,
+layouts, constants and methods; `src/sema/imports.c` binds the names and
+looks them up (privacy, E3030–E3034). `m.f` is rewritten in place to a
+NAME looked up in `m`. Functions, statics and aggregates record the module
+that declares them: an instance of another module's generic function or
+type is declared, laid out and checked with that module's names, but
+belongs to the object being compiled (`session.unit`). Lowering adds a
+declaration for each function or static of another module on first use;
+code generation mangles every symbol with its own module's path. `.nci`
+files and the interface hash (E8010) are planned (F-512): today an
+importer needs the imported module's source.
+
 ## 9. Middle and back end
 
 ### 9.1 NIR (NovaC Intermediate Representation)
@@ -374,7 +392,7 @@ ncc [options] <file.nc>...
   -g | -g0
   --target=<name>  -mcpu=<cpu>  -mattr=<features>
   --freestanding  --max-mode=<safe|controlled|kernel>
-  --module-path=<dir>     (repeatable)
+  --module-path=<dir>, --module-path <dir>, -I<dir>   (repeatable; D-063)
   --feature=<name>        (repeatable; for @cfg)
   --linker=<lld|ld|cc>  -T <script>  -L <dir>  -l <lib>
   -flto=<thin|full>  -fprofile-generate  -fprofile-use=<file>

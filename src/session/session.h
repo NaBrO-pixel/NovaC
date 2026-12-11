@@ -10,6 +10,8 @@
 #include "support/source.h"
 #include "support/strtab.h"
 
+struct nc_path;
+
 typedef struct nc_session {
     nc_source_map sources;
     nc_strtab strtab;
@@ -25,6 +27,15 @@ typedef struct nc_session {
     const struct nc_target *target; /* --target; NULL: the host (target/target.h) */
     const struct nc_type *c_void;   /* core.ffi.c_void, created on first use */
     FILE *c_header_out;             /* --emit=c-header: sema writes the header here (D-060) */
+    /* Modules (D-063). The driver's loader finds, parses and checks the
+     * module `path` imported at `from` and returns its semantic state
+     * (struct nc_sema), or NULL after reporting why. */
+    void *(*load_module)(struct nc_session *s, const struct nc_path *path, nc_span from);
+    void *loader;                   /* the loader's own state */
+    void **semas;                   /* every module checked in this session (struct nc_sema *) */
+    unsigned nsemas, cap_semas;
+    void *unit;                     /* the module whose object is being produced (struct nc_sema *) */
+    void (*free_semas)(struct nc_session *s);
 } nc_session;
 
 /* `diag_out` may be NULL to count diagnostics without printing them. */

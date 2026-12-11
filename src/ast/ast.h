@@ -248,6 +248,7 @@ struct nc_expr {
     nc_cval cval;         /* set by sema for constant expressions */
     nc_binding_kind binding_kind;
     void *binding;        /* NAME: struct nc_var* or struct nc_fn_info* (sema/symbols.h) */
+    void *module;         /* NAME: the imported module it is looked up in (`m.f`, D-063), or NULL */
     union {
         struct {
             uint64_t value;
@@ -463,6 +464,13 @@ typedef struct nc_enumerator_decl {
     nc_span span;
 } nc_enumerator_decl;
 
+/* One name of `import a.b.{f, g as h};`. */
+typedef struct nc_import_item {
+    nc_sym name;
+    nc_sym alias; /* `as h`, or 0 */
+    nc_span span;
+} nc_import_item;
+
 typedef enum nc_decl_kind {
     NC_D_FUNCTION,
     NC_D_STRUCT,
@@ -473,6 +481,7 @@ typedef enum nc_decl_kind {
     NC_D_CONSTEXPR,
     NC_D_IMPL,
     NC_D_INTERFACE, /* `interface Name { R m(...); ... }` (D-033, D-061) */
+    NC_D_IMPORT,    /* `import a.b;`, `import a.b as x;`, `import a.b.{f, g as h};` (D-019, D-063) */
     NC_D_UNSUPPORTED,
 } nc_decl_kind;
 
@@ -537,6 +546,15 @@ struct nc_decl {
             nc_decl **items;       /* FUNCTION declarations without bodies */
             uint32_t nitems;
         } iface;
+        struct {
+            nc_path path;            /* the module */
+            nc_sym alias;            /* `as x`, or 0: the module's last component */
+            nc_span alias_span;
+            bool has_items;          /* `.{...}`: these names, unqualified */
+            nc_import_item *items;
+            uint32_t nitems;
+            void *module;            /* sema: the imported module (nc_sema *) */
+        } import;
         const char *unsupported; /* "import", ... */
     } u;
     void *sema; /* the symbol semantic analysis created for this declaration */

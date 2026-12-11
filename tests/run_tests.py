@@ -368,6 +368,21 @@ DRIVER_CASES = [
     (["--check", "--error-limit=2", "tests/driver/many_errors.nc"], 1, ["E3001", "E3001"], ""),
     (["--check", "-Werror", "tests/driver/warning.nc"], 1, ["W4001"], ""),
     (["--check", "tests/driver/warning.nc"], 0, ["W4001"], ""),
+    # Modules (D-063): cycles, a file naming another module, one without a
+    # declaration, -I, and separate compilation linked from objects alone.
+    (["--check", "tests/driver/import_cycle.nc"], 1, ["E3031"], ""),
+    (["--check", "tests/driver/import_wrong.nc"], 1, ["E3033"], ""),
+    (["--check", "tests/driver/import_nodecl.nc"], 1, ["E3033"], ""),
+    (["--check", "tests/driver/import_dir.nc"], 1, ["E3034"], ""),
+    (["--check", "--module-path", "tests/run", "tests/driver/import_dir.nc"], 0, [], ""),
+    (["--check", "--module-path=tests/run", "tests/driver/import_dir.nc"], 0, [], ""),
+    (["--check", "--module-path"], 2, ["E0003"], ""),
+    (["--check", "-Itests/run", "tests/driver/import_dir.nc"], 0, [], ""),
+    (["-I", "tests/run", "tests/driver/import_dir.nc", "-o", "{tmp}/imp"], 0, [], ""),
+    (["-c", "-Itests/run", "tests/driver/import_dir.nc", "-o", "{tmp}/imp.o"], 0, [], ""),
+    (["-c", "tests/run/mods/util/num.nc", "-o", "{tmp}/num.o"], 0, [], ""),
+    (["{tmp}/imp.o", "{tmp}/num.o", "-o", "{tmp}/imp2"], 0, [], ""),
+    (["{tmp}/imp.o", "-o", "{tmp}/imp3"], 1, ["E8002"], ""),
 ]
 
 
