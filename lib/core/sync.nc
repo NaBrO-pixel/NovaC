@@ -471,3 +471,45 @@ impl spin_lock {
         unsafe { return atomic_load::<u8>(&self->held, relaxed) != 0; }
     }
 }
+
+// A spin lock owning the data it protects (D-078), for kernels and
+// freestanding code: lock() spins, and the guard it returns reaches the
+// data and unlocks when dropped. `T` must be `Send`; the lock is then
+// `Sync`. `= {}` zeroes the data, so `static const spin_mutex<u64> ticks
+// = {};` works; `spin_mutex::<T>.init(v)` starts from v. Not Copy.
+// Interrupt-safe locking (masking interrupts while holding it) is the
+// kernel's to build around it (NOVAC_MEMORY_MODEL.md §8.4).
+@unsafe_impl(Sync)
+@nocopy
+public struct spin_mutex<T: Send> {
+    spin_lock lk;
+    T data;
+}
+
+impl<T: Send> spin_mutex<T> {
+    public Self init(T data) { return Self{.data = data}; }
+    // Acquires the lock, spinning until it is free.
+    public spin_guard<T> lock(const Self& self) {
+        self->lk.lock();
+        return spin_guard<T>{.m = self};
+    }
+    // Whether some holder has the lock (a relaxed snapshot).
+    public bool is_locked(const Self& self) { return self->lk.is_locked(); }
+    // The data, through exclusive access to the lock itself.
+    public T& get_mut(Self& self) { return &mut self->data; }
+}
+
+// Proof that its holder locked a spin_mutex<T>. Not Copy: it unlocks once.
+public struct spin_guard<'a, T: Send> {
+    const spin_mutex<T>&'a m;
+}
+
+impl<'a, T: Send> spin_guard<'a, T> {
+    // The protected data, for as long as the guard is borrowed.
+    public T& get(Self& self) {
+        unsafe { return &mut *ptr_cast_mut::<T*>(&self->m->data); }
+    }
+    // The protected data, read-only.
+    public const T& peek(const Self& self) { return &self->m->data; }
+    public void drop(Self& self) { self->m->lk.unlock(); }
+}

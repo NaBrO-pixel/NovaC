@@ -2,14 +2,14 @@
 // targets, on futex system calls. Kernel code uses core.sync instead
 // (NOVAC_MEMORY_MODEL.md §8.4).
 //
-//     import std.sync.{mutex, condvar};
-//     static const mutex m = {};
-//     m.lock();  ...  m.unlock();
+//     import std.sync.{mutex, mutex_guard};
+//     static const mutex<u64> total = {};
+//     { mutex_guard<u64> g = total.lock(); *g.get() += 1; }  // unlocks here
 //
-// Both types are interior-mutable (they hold core.sync atomics), `Sync`,
-// and valid when zero, so `= {}` initialises them. mutex<T>, owning the data
-// it protects behind a guard, needs lifetime parameters on generic types
-// (planned); rwlock and once are planned.
+// mutex<T> owns the data it protects; a guard reaches it and unlocks when
+// dropped (D-078). raw_mutex and condvar guard no data. All of them are
+// interior-mutable (they hold core.sync atomics), `Sync`, and valid when
+// zero, so `= {}` initialises them. rwlock and once are planned.
 @mode(controlled) module std.sync;
 import core.sync.{atomic, Ordering};
 
@@ -34,12 +34,13 @@ void futex_wake(const atomic<u32>& a, c_int n) {
 
 // A mutual-exclusion lock guarding no data (U. Drepper, "Futexes Are
 // Tricky", mutex 2): 0 unlocked, 1 locked, 2 locked with sleepers. It is
-// not recursive: locking it twice from one thread deadlocks.
-public struct mutex {
+// not recursive: locking it twice from one thread deadlocks. mutex<T> is
+// the one to use for data; this one is for protocols of the caller's own.
+public struct raw_mutex {
     atomic<u32> state;
 }
 
-impl mutex {
+impl raw_mutex {
     // Acquires the lock, sleeping while another thread holds it.
     public void lock(const Self& self) {
         u32 c = 0;
@@ -74,7 +75,7 @@ public struct condvar {
 
 impl condvar {
     // Unlocks m (which the caller holds), sleeps until a notify, relocks m.
-    public void wait(const Self& self, const mutex& m) {
+    public void wait(const Self& self, const raw_mutex& m) {
         u32 s = self->seq.load(Ordering.relaxed);
         m->unlock();
         futex_wait(&self->seq, s);
@@ -90,4 +91,53 @@ impl condvar {
         self->seq.fetch_add(1, Ordering.release);
         futex_wake(&self->seq, 2147483647);
     }
+}
+
+// A lock owning the data it protects (D-078): the data is reached only
+// through the guard that lock() returns, and the guard's destructor
+// unlocks. `T` must be `Send`, as whichever thread holds the lock reaches
+// the data; the mutex is then `Sync`. `= {}` zeroes the data too. It is
+// not Copy: a copy would duplicate the data, and the lock state with it.
+@unsafe_impl(Sync)
+@nocopy
+public struct mutex<T: Send> {
+    raw_mutex raw;
+    T data;
+}
+
+impl<T: Send> mutex<T> {
+    // An unlocked mutex owning `data`: `mutex::<Job>.init(j)`. (`= {}`
+    // makes one with zeroed data, where the caller could zero a T itself.)
+    public Self init(T data) { return Self{.data = data}; }
+    // Acquires the lock, sleeping while another thread holds it. The guard
+    // borrows the mutex and unlocks it when dropped.
+    public mutex_guard<T> lock(const Self& self) {
+        self->raw.lock();
+        return mutex_guard<T>{.m = self};
+    }
+    // The data, through exclusive access to the mutex itself: nothing else
+    // can reach it, so no locking is needed.
+    public T& get_mut(Self& self) { return &mut self->data; }
+}
+
+// Proof that its holder locked a mutex<T>. Not Copy: it unlocks once.
+public struct mutex_guard<'a, T: Send> {
+    const mutex<T>&'a m;
+}
+
+impl<'a, T: Send> mutex_guard<'a, T> {
+    // The protected data, for as long as the guard is borrowed.
+    public T& get(Self& self) {
+        unsafe { return &mut *ptr_cast_mut::<T*>(&self->m->data); }
+    }
+    // The protected data, read-only.
+    public const T& peek(const Self& self) { return &self->m->data; }
+    public void drop(Self& self) { self->m->raw.unlock(); }
+}
+
+// Unlocks g's mutex, sleeps until cv is notified, and relocks it; g stays
+// valid. Wake-ups may be spurious, so wait in a loop that re-tests the
+// condition.
+public void wait<'a, T: Send>(const condvar& cv, mutex_guard<'a, T>& g) {
+    cv->wait(&g->m->raw);
 }

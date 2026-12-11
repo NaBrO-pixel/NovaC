@@ -1974,6 +1974,56 @@ used is E5020 even when the data outlives `v`. Tests:
 
 ---
 
+## D-078 — `mutex<T>` and `spin_mutex<T>` own their data behind a guard
+
+**Status:** Accepted (Phase 6, completing items deferred from Phase 8).
+
+**Context.** D-070 and D-072 shipped `spin_lock` and `mutex` without data:
+the protected data was a separate `static` reached in `unsafe` code. Since
+D-077 a generic guard can borrow its lock.
+
+**Alternatives.** (1) Keep the name `mutex` for the data-less lock and
+call the data-owning one something else. (2) Rename the data-less lock
+`raw_mutex` and make `mutex<T>` the data-owning one, as most languages
+name them. A module cannot declare both `mutex` and `mutex<T>`.
+(3) Expose the guarded lock to callers so a condvar can take it: safe
+code could then unlock it while holding a `T&` into the data, which is a
+data race.
+
+**Decision.** (2) for `std.sync`. `core.sync.spin_lock` keeps its name and
+`spin_mutex<T>` is added beside it.
+- `mutex<T: Send>` / `spin_mutex<T: Send>` hold the lock and a private
+  `T`. They are `@unsafe_impl(Sync)`: whichever thread holds the lock
+  reaches the data, so `Send` data suffices, as in Rust. They are
+  `@nocopy` (a copy would duplicate the data and the lock state).
+- `lock(const Self&)` returns `mutex_guard<'a, T>` / `spin_guard<'a, T>`,
+  borrowing the lock. Its `get(Self&)` gives `T&` and `peek(const Self&)`
+  gives `const T&`, each for as long as the guard is borrowed. Its `drop`
+  unlocks, so leaving the scope releases the lock. The guard is not Copy.
+- `get_mut(Self&)` reaches the data without locking, through exclusive
+  access to the lock itself.
+- `std.sync.wait(cv, &mut g)` waits on a condvar with a guard. The raw
+  lock is never exposed. (A method `cv.wait(g)` would need methods with
+  their own type parameters, F-510.)
+- `= {}` makes one with zeroed data where the caller could zero the data
+  itself: scalars, raw pointers, and structs whose fields the caller can
+  see (or that are zero-valid by construction). Otherwise it is E3032;
+  `mutex::<T>.init(v)` starts from a value. The compiler knows these two
+  types, as it knows core.sync's atomics (D-070).
+
+**Consequences.** Locked data is borrow-checked: a reference into it cannot
+outlive the guard (E5020, E5021), and the lock cannot be moved or
+accessed exclusively while a guard exists (E5010, E5011). Code using the
+data-less `mutex` must rename it to `raw_mutex` (`tests/run/threads.nc`).
+Still planned: `try_lock` returning an optional guard (an optional of a
+type with a destructor is E9001), `rwlock`, `once`, and sharing a
+non-static lock with a spawned thread (type arguments holding references,
+F-510). Tests: `tests/run/mutex_data.nc`, `tests/run/spin_mutex.nc`,
+`tests/codegen/spin_mutex_kernel.nc`, `tests/diag/mutex_data*.nc`,
+`tests/diag/spin_mutex.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

@@ -84,6 +84,7 @@ struct nc_aggregate {
     uint32_t nlifetimes; /* lifetime parameters (D-055) */
     bool has_refs;   /* a field holds a reference (D-055) */
     bool interior;   /* interior-mutable: core.sync's atomic types, or holds one by value (D-070) */
+    bool lock_wrapper; /* std.sync.mutex<T> or core.sync.spin_mutex<T>: `{}` with the caller's view of T (D-078) */
     bool sync_prim;  /* one of core.sync's atomic types or spin_lock itself (D-070) */
     bool unsafe_send, unsafe_sync; /* @unsafe_impl(Send) / (Sync): asserted, not inferred (D-071) */
     uint8_t thread_state;          /* nc_ty_is_send/sync memo: 1 computing, 2 known, 8 Send, 16 Sync */

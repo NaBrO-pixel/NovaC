@@ -28,9 +28,9 @@ kernels and drivers. It has no garbage collector and requires no runtime.
 | Phase 3 back end: NIR with explicit checks, initialisation analysis, LLVM code generation, linking, cross-compilation, debug line tables | [src/nir/](src/nir/), [src/codegen/](src/codegen/) |
 | Phase 4: aggregates, enums, `switch`, raw pointers, modes and `unsafe`, `extern "C"` with per-target C ABI lowering, the `x86_64-novaris` target | [src/target/abi.c](src/target/abi.c), conformance tests in [tests/abi/](tests/abi/) |
 | Phase 5: references, ownership, destructors, the non-lexical borrow checker, explicit lifetimes, `@overflow` | [docs/NOVAC_MEMORY_MODEL.md](docs/NOVAC_MEMORY_MODEL.md) |
-| Phase 6 (in part): `defer`, `@cfg`, slices and `str`, `optional`/`result`, generics, modules and `.nci` interfaces, the first `core`/`std` modules, checked formatting, C headers | [lib/](lib/) |
+| Phase 6 (in part): `defer`, `@cfg`, slices and `str`, `optional`/`result`, generics (with lifetime parameters), modules and `.nci` interfaces, the first `core`/`std` modules, checked formatting, C headers | [lib/](lib/) |
 | Phase 7: freestanding targets, `@interrupt`, `@naked`, `asm`, `@section`, `mmio<T>`, stack probes; 33 NovarisOS kernel modules in NovaC | [tests/novarisos/](tests/novarisos/) |
-| Phase 8: atomics and `core.sync`, `Send`/`Sync`, `std.thread`/`std.sync`, LTO and PGO, `noalias`, `i128`/`u128`, the benchmark suite | [bench/](bench/) |
+| Phase 8: atomics and `core.sync`, `Send`/`Sync`, `std.thread`/`std.sync` (locks owning their data), LTO and PGO, `noalias`, `i128`/`u128`, the benchmark suite | [bench/](bench/) |
 | Documentation consistency checker | `tools/check_docs.py` (`make check-docs`) |
 
 Not implemented yet: what [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md)

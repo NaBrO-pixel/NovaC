@@ -386,14 +386,18 @@ libNova-Sys):
   `thread`, which is not Copy, so `join(t)` waits for it at most once
   (E5001 on a second join). `spawn` panics if the C library cannot start
   a thread; also `yield_now()` and `sleep_ms(ms)`.
-- `std.sync`: `mutex` (lock, try_lock, unlock) and `condvar` (wait,
-  notify_one, notify_all) on `futex` system calls. Both are
-  interior-mutable, `Sync`, and valid when zero: `static const mutex m =
-  {};`.
+- `std.sync`: `mutex<T>` owns the data it protects (D-078). `lock()`
+  returns a `mutex_guard<'a, T>` whose `get()`/`peek()` reach the data
+  and whose destructor unlocks; references into the data cannot outlive
+  the guard. `T` must be `Send`, and the mutex is then `Sync`. It is not
+  Copy. `static const mutex<u64> total = {};` makes one with zeroed data,
+  `mutex::<T>.init(v)` with a value. `wait(cv, &mut g)` waits on a
+  `condvar` with a guard.
+- `raw_mutex` (lock, try_lock, unlock) and `condvar` (wait, notify_one,
+  notify_all), on `futex` system calls, guard no data. Both are
+  interior-mutable, `Sync`, and valid when zero.
 
-Planned: `mutex<T>` owning the protected data behind a guard whose
-destructor unlocks (needs lifetime parameters on generic types),
-`rwlock<T>`, `once`, a fallible spawn returning a `result` (needs moves
+Planned: `try_lock` returning an optional guard, `rwlock<T>`, `once`, a fallible spawn returning a `result` (needs moves
 out of `optional`/`result` payloads of non-Copy types), and closures
 (Q-05). None of this exists in `core`, and none of it is used by kernel
 code.
@@ -402,8 +406,8 @@ code.
 
 Kernel code must not use `std.sync`. `core.sync` provides only
 primitives with no OS dependency: `atomic<T>`, fences, and `spin_lock`
-(implemented); `spin_mutex<T>`, owning its data behind a guard, waits for
-lifetime parameters on generic types.
+(implemented), and `spin_mutex<T>`, owning its data behind a
+`spin_guard<'a, T>` that unlocks when dropped (D-078, implemented).
 Interrupt-safe locking (disabling interrupts while holding a lock) and
 per-CPU data are **architecture-specific and belong to the kernel**
 (NovarisOS), built from `core.arch` intrinsics. An interrupt handler is

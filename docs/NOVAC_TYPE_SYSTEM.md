@@ -380,8 +380,10 @@ failure)` (the previous value). Planned: a non-zero constant initial value
 core.sync's `atomic<T>`, `atomic_bool`, `atomic_ptr<T>` and `spin_lock` are
 the only interior-mutable types in version 1 (D-070): they can be modified
 through a `const` reference, and a `const` static holding one by value is
-placed in writable memory. Others (`cell<T>`, `mutex<T>`) are library types
-built on unsafe code (planned).
+placed in writable memory. A struct holding one is interior-mutable too,
+which is how `std.sync.mutex<T>` and `core.sync.spin_mutex<T>` are built
+(D-078). Others (`cell<T>`) are library types built on unsafe code
+(planned).
 
 ### 4.5 `mmio<T>`
 

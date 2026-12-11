@@ -3,11 +3,11 @@
 // to a consumer through a one-slot buffer guarded by a mutex and condvar.
 @mode(controlled) module threads;
 import std.thread;
-import std.sync.{mutex, condvar};
+import std.sync.{raw_mutex, condvar};
 import core.sync.{atomic, Ordering};
 import std.io;
 
-static const mutex m = {};
+static const raw_mutex m = {};
 static u64 counter = 0;            // guarded by m
 
 struct Job { u32 id; u64 times; }
@@ -20,7 +20,7 @@ void add(Job j) {
     }
 }
 
-static const mutex slot_lock = {};
+static const raw_mutex slot_lock = {};
 static const condvar changed = {};
 static i64 slot = 0;               // guarded by slot_lock; 0 is empty
 static const atomic<i64> consumed = {};

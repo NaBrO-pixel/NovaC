@@ -823,6 +823,9 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
             (strcmp(an, "atomic") == 0 || strcmp(an, "atomic_bool") == 0 || strcmp(an, "atomic_ptr") == 0 ||
              strcmp(an, "spin_lock") == 0))
             agg->interior = agg->sync_prim = true;
+        if ((strcmp(nc_sema_module_name(home), "core.sync") == 0 && strcmp(an, "spin_mutex") == 0) ||
+            (strcmp(nc_sema_module_name(home), "std.sync") == 0 && strcmp(an, "mutex") == 0 && (agg->generic || d->u.agg.gen.n)))
+            agg->lock_wrapper = true;
     }
     bool failed = false;
     if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", agg->generic != NULL)) failed = true;

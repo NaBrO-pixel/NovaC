@@ -6,6 +6,16 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — locks owning their data (F-700, F-702, D-078)
+
+- `std.sync.mutex<T>` and `core.sync.spin_mutex<T>`, reached through a
+  guard that unlocks when dropped; `std.sync.wait(cv, &mut guard)`.
+
+### Changed
+
+- `std.sync.mutex` (the lock guarding no data) is renamed `raw_mutex`;
+  `mutex<T>` is the data-owning lock. Rename imports and declarations.
+
 ### Added — lifetime parameters on generic types (Phase 6, F-516, D-077)
 
 - `struct G<'a, T>`, `impl<'a, T> G<'a, T>` and generic functions with

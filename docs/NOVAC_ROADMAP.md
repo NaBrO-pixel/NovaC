@@ -237,7 +237,8 @@ modules and imports from source (D-063), `.nci` interface files and the
 link-time interface check (D-064), generic impl blocks (D-065),
 compile-time-checked formatting with the first library modules `core.fmt`
 and `std.io` (D-066), lifetime parameters on generic types (F-516,
-D-077). Remaining: `public import` (F-512), the rest of the
+D-077), and with them the data-owning `mutex<T>` and `spin_mutex<T>`
+(D-078). Remaining: `public import` (F-512), the rest of the
 generics list (F-510), the rest of `core`, `alloc` and `std` (F-507), and
 formatting of user types (F-515).
 
@@ -270,15 +271,14 @@ size, memory, compile time, check overhead).
 
 **Progress.** Done: atomics, fences and `core.sync` (F-700, D-070);
 `Send` and `Sync` (F-701, D-071); `std.thread` and `std.sync` on Linux
-(F-702, D-072); full LTO and instrumentation PGO (F-703, D-073); `noalias` on reference
+(F-702, D-072); full LTO and instrumentation PGO (F-703, D-073); `core.sync.spin_mutex<T>` and `std.sync.mutex<T>` owning their
+data behind a guard (D-078, completed in Phase 6 after lifetime parameters on
+generic types, D-077); `noalias` on reference
 parameters (F-705, D-074); the benchmark suite (F-704, D-075); `i128` and `u128` (F-805, D-076;
 `f16` and `f128` moved to Phase 9 as F-806).
 
 Phase 8 is complete. Every feature it scheduled is implemented except
 these, which stay planned with the reason recorded:
-- `core.sync.spin_mutex<T>` and `std.sync.mutex<T>`, which own their data
-  behind a guard. They need lifetime parameters on generic types (F-510;
-  D-070, D-072). `spin_lock` and `mutex` without data are implemented.
 - `std.thread` and `std.sync` on NovarisOS, which wait for a threaded C
   library or libNova-Sys (Q-02).
 - ThinLTO (`-flto=thin`, E9002) and sampling PGO (D-073), and `f16` and

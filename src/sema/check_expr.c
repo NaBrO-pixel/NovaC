@@ -1306,12 +1306,33 @@ static bool zero_is_valid(const nc_type *t)
     return true;
 }
 
+/* Whether this module could write `{}` for t itself: zero is a valid
+ * scalar or raw pointer, and every field of a struct is visible here (or
+ * zero-valid by construction). A lock owning its data (mutex<T>,
+ * spin_mutex<T>) is zero-valid when its data is, from here (D-078). */
+static bool zero_here(nc_sema *sm, const nc_type *t)
+{
+    if (nc_ty_is_integer(t) || nc_ty_is_float(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t)) return true;
+    if (nc_ty_is_array(t)) return zero_here(sm, t->elem);
+    if (zero_is_valid(t)) return true;
+    if (!nc_ty_is_struct(t) || t->agg->nfields == 0) return false;
+    for (uint32_t i = 0; i < t->agg->nfields; i++) {
+        const nc_type *ft = t->agg->fields[i].type;
+        if (t->agg->lock_wrapper ? !(zero_is_valid(ft) || zero_here(sm, ft))
+                                 : !field_visible(sm, t->agg, i) || !zero_here(sm, ft))
+            return false;
+    }
+    return true;
+}
+
 static nc_expr *check_list(nc_sema *sm, nc_init *in, const nc_type *t, const char *what)
 {
     if (nc_ty_is_error(t)) return NULL;
     /* A list sets every field, so each must be visible; but `{}` makes the
-     * types whose zero state is valid (zero, false, null, unlocked; D-070). */
-    if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && !(in->nitems == 0 && zero_is_valid(t))) {
+     * types whose zero state is valid (zero, false, null, unlocked; D-070),
+     * and the locks owning data that is (D-078). */
+    if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) &&
+        !(in->nitems == 0 && (zero_is_valid(t) || (t->agg->lock_wrapper && zero_here(sm, t))))) {
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!field_visible(sm, t->agg, i)) {
                 nc_diag_error(NC_DIAG(sm), in->span, "E3032",
