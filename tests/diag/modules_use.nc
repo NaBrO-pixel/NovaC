@@ -21,5 +21,7 @@ void f(void) {
     i32 d = s.shown;
     i32 e = s.secret;                        // ERROR E3032
     lib.Sealed u = {1, 2};                   // ERROR E3032
+    i32 g = p.loud();                        // a public interface's method
+    i32 h = p.hush();                        // ERROR E4084
 }
 int main(void) { return 0; }

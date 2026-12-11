@@ -245,7 +245,20 @@ typedef struct nc_nir_module {
     uint32_t nfns;
     nc_nir_static *statics;
     uint32_t nstatics;
+    /* Interface hashes (D-064), set by the driver: the module's own, which
+     * its object defines, and those of the modules it imports, which it
+     * references, so that linking objects compiled against another
+     * version of an interface fails (E8010). */
+    bool has_iface;
+    uint64_t iface_hash;
+    struct nc_nir_iface_ref *iface_refs;
+    uint32_t niface_refs;
 } nc_nir_module;
+
+typedef struct nc_nir_iface_ref {
+    nc_path module;
+    uint64_t hash;
+} nc_nir_iface_ref;
 
 /* The NIR function for `info`: one of the module's, or a declaration of
  * a function defined in another module's object, added on first use (D-063). */

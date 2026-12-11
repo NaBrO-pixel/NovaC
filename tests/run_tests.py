@@ -383,15 +383,39 @@ DRIVER_CASES = [
     (["-c", "tests/run/mods/util/num.nc", "-o", "{tmp}/num.o"], 0, [], ""),
     (["{tmp}/imp.o", "{tmp}/num.o", "-o", "{tmp}/imp2"], 0, [], ""),
     (["{tmp}/imp.o", "-o", "{tmp}/imp3"], 1, ["E8002"], ""),
+    # Interface files (D-064): nci_main.nc imports nlib.shapes from its .nci
+    # alone; a module recompiled with another interface is E8010 at link,
+    # one not linked at all E8002. ["!run", prog] runs a program built here.
+    (["--emit=nci", "tests/driver/nci_src/nlib/shapes.nc", "-o", "{tmp}/ifc/nlib/shapes.nci"], 0, [], ""),
+    (["--emit=nci", "tests/driver/nci_src/nlib/shapes.nc"], 0, [], "i32 bias();\npublic T pick"),
+    (["--emit=nci", "tests/driver/nci_src/nlib/shapes.nc"], 0, [], "!return p.x * p.y"),
+    (["--emit=nci", "tests/driver/nci_src/nlib/shapes.nc"], 0, [], "!hidden"),
+    (["--emit=nci", "-o", "{tmp}/x.nci", "tests/driver/ok.nc", "tests/driver/ok2.nc"], 2, ["E0003"], ""),
+    (["--check", "tests/driver/nci_main.nc"], 1, ["E3034", "E3034"], ""),
+    (["--check", "-Itests/driver/nci_bad", "tests/driver/nci_main.nc"], 1, ["E3035"], ""),
+    (["--check", "{tmp}/ifc/nlib/shapes.nci"], 1, ["E3035"], ""),
+    (["-c", "tests/driver/nci_src/nlib/shapes.nc", "-o", "{tmp}/shapes.o"], 0, [], ""),
+    (["-c", "-I{tmp}/ifc", "tests/driver/nci_main.nc", "-o", "{tmp}/nci_main.o"], 0, [], ""),
+    (["{tmp}/nci_main.o", "{tmp}/shapes.o", "-o", "{tmp}/nci_prog"], 0, [], ""),
+    (["!run", "{tmp}/nci_prog"], 0, [], "107 34 8 80 5 7\n"),
+    (["-I{tmp}/ifc", "tests/driver/nci_main.nc", "{tmp}/shapes.o", "-o", "{tmp}/nci_prog2"], 0, [], ""),
+    (["!run", "{tmp}/nci_prog2"], 0, [], "107 34 8 80 5 7\n"),
+    (["-c", "tests/driver/nci_src2/nlib/shapes.nc", "-o", "{tmp}/shapes2.o"], 0, [], ""),
+    (["{tmp}/nci_main.o", "{tmp}/shapes2.o", "-o", "{tmp}/nci_bad"], 1, ["E8010"], ""),
+    (["{tmp}/nci_main.o", "-o", "{tmp}/nci_bad"], 1, ["E8002"], ""),
+    (["-Itests/driver/nci_src", "tests/driver/nci_main.nc", "-o", "{tmp}/nci_prog3"], 0, [], ""),
+    (["!run", "{tmp}/nci_prog3"], 0, [], "107 34 8 80 5 7\n"),
 ]
 
 
 def run_driver_cases(ncc):
     failures = []
     tmp = tempfile.mkdtemp(prefix="ncc-driver-")
+    os.makedirs(os.path.join(tmp, "ifc", "nlib"))
     for args, status, codes, stdout_text in DRIVER_CASES:
         args = [a.replace("{tmp}", tmp) for a in args]
-        proc = subprocess.run([ncc] + args, cwd=ROOT, capture_output=True, text=True, timeout=120)
+        cmd = args[1:] if args and args[0] == "!run" else [ncc] + args
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
         name = "ncc " + " ".join(args)
         problems = []
         if SANITIZER_RE.search(proc.stderr):

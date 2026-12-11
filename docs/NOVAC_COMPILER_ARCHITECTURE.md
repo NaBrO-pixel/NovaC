@@ -250,6 +250,8 @@ tests:
   same interface (E8010), which is the "interface checking" requirement.
 - `.nci` is a versioned text format (Phase 6) so it can be diffed and
   golden-tested. It is not an ABI promise across compiler versions.
+  (As implemented, D-064, it holds every declaration, private ones
+  included, rather than only the public ones: see below.)
 
 **Implemented (Phase 6, D-063): modules from source.** The driver installs
 a loader (`src/driver/frontend.c`) that sema calls for each `import`: it
@@ -259,15 +261,32 @@ importer continues (a module being checked when its own import is reached
 is a cycle, E3031). Each module's semantic state (`struct nc_sema`) lives
 until the session ends, so importers use its resolved signatures,
 layouts, constants and methods; `src/sema/imports.c` binds the names and
-looks them up (privacy, E3030–E3034). `m.f` is rewritten in place to a
+looks them up (privacy, E3030–E3035). `m.f` is rewritten in place to a
 NAME looked up in `m`. Functions, statics and aggregates record the module
 that declares them: an instance of another module's generic function or
 type is declared, laid out and checked with that module's names, but
 belongs to the object being compiled (`session.unit`). Lowering adds a
 declaration for each function or static of another module on first use;
-code generation mangles every symbol with its own module's path. `.nci`
-files and the interface hash (E8010) are planned (F-512): today an
-importer needs the imported module's source.
+code generation mangles every symbol with its own module's path.
+
+**Implemented (Phase 6, D-064): interface files.** `--emit=nci`
+(`src/driver/interface.c`) prints the checked module's declarations as
+written (after `@cfg`), each declaration's source text with the bodies of
+non-generic, non-`constexpr` functions and methods replaced by `;`, after
+the header line `// NovaC interface 1`. Private declarations are kept:
+generic bodies may use them. The loader looks for `a/b.nc`, then
+`a/b.nci`, in each directory; a `.nci` unit is parsed and checked like a
+source (sema accepts functions without bodies in it) but never compiled.
+The interface hash is FNV-1a 64 of that text: computed from the source for
+a module checked here, from the file after its header for a `.nci`. The
+driver records the module's own hash and its direct imports' in the NIR
+module; code generation defines `__nova_iface_<path>_<hash>` and
+`__nova_module_<path>` (weak) and references both of each import through a
+private array kept by `llvm.used`. `src/driver/link.c` captures the
+linker's messages: an unresolved `__nova_iface_` symbol whose
+`__nova_module_` one is resolved is E8010; otherwise the messages are
+printed and a failure is E8002. Still planned (F-512): `public import`
+re-exports and `linkonce_odr` instances.
 
 ## 9. Middle and back end
 
@@ -385,7 +404,7 @@ ncc [options] <file.nc>...
 
   -o <file>               output file
   -c | -S                 stop after object | assembly
-  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe|c-header
+  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe|c-header|nci
   --dump-tokens | --dump-ast | --dump-nir     (aliases of --emit to stdout)
   --check                 front end only: diagnostics, no output
   -O0 -O1 -O2 -O3 -Os -Oz -Ofast
@@ -407,7 +426,7 @@ Exit status: 0 success; 1 compilation errors; 2 command-line errors;
 The default action compiles and links an executable (`a.out`). The
 default optimisation level is `-O0`. Without `-o`, `-c`, `-S` and
 `--emit=llvm-bc` write `<stem>.o`, `.s` and `.bc` in the current
-directory, and `--emit=llvm-ir` and `--emit=c-header` write to standard output. Executables are
+directory, and `--emit=llvm-ir`, `--emit=c-header` and `--emit=nci` write to standard output. Executables are
 linked by the target's C compiler driver: `cc` for the host, and
 `<triple>-gcc` when cross-compiling (`--linker=` overrides it). Options are introduced in the phase that
 implements them; an option that exists in this list but is not yet

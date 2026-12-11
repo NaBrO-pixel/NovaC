@@ -573,6 +573,10 @@ typedef struct nc_module_ast {
     uint32_t nattrs;
     nc_decl **decls;
     uint32_t ndecls;
+    uint32_t nsource_decls; /* decls from the source; sema appends instances after them */
+    bool is_interface;      /* parsed from a .nci file: never compiled (D-064) */
+    bool has_iface_hash;    /* the driver computed iface_hash (D-064) */
+    uint64_t iface_hash;
 } nc_module_ast;
 
 /* ---- dump (NOVAC_COMPILER_ARCHITECTURE.md §7.3) ----------------------------------- */

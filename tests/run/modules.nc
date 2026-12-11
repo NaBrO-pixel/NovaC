@@ -27,6 +27,8 @@ int main(void) {
     i64 big = shapes.pick(false, i64(1), i64(2));
     Local l = {77};
     unsafe { printf(c"%d %lld %d %d %d\n", pr.first + i32(pr.second), big, shapes.pick(true, 8, 9), shapes.shown(&p), shapes.shown(&l)); }  // STDOUT: 11 2 8 -296 77
+    // A method of `impl Show for Point` is as visible as the public interface.
+    unsafe { printf(c"%d\n", p.show()); }  // STDOUT: -296
 
     {
         shapes.Handle h1 = {10};

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "analysis/analysis.h"
+#include "driver/interface.h"
 #include "lex/lexer.h"
 #include "parse/parser.h"
 #include "sema/sema.h"
@@ -123,6 +124,13 @@ static bool check_unit(nc_session *s, unit *u)
     u->state = UNIT_LOADING;
     bool ok = nc_sema_check(s, u->m);
     u->sema = idx < s->nsemas ? s->semas[idx] : NULL;
+    if (ok && !u->m->is_interface) { /* an interface's hash is its file's (load_module) */
+        size_t len;
+        char *text = nc_interface_text(s, u->m, &len);
+        u->m->iface_hash = nc_interface_hash(text, len);
+        u->m->has_iface_hash = true;
+        free(text);
+    }
     u->state = ok ? UNIT_OK : UNIT_FAILED;
     return ok;
 }
@@ -148,18 +156,28 @@ static void *load_module(nc_session *s, const nc_path *path, nc_span from)
         }
         return u->state == UNIT_OK ? u->sema : NULL;
     }
+    /* In each directory the source, else its interface (D-064). */
     char rel[PATH_MAX], full[PATH_MAX + 256];
-    path_text(s, path, '/', rel, sizeof rel - 4);
+    path_text(s, path, '/', rel, sizeof rel - 5);
     strcat(rel, ".nc");
     const char *found = NULL;
+    bool interface = false;
     for (size_t i = 0; i < L->roots.len && !found; i++) {
         snprintf(full, sizeof full, "%s/%s", L->roots.data[i], rel);
-        if (access(full, R_OK) == 0) found = full;
+        if (access(full, R_OK) == 0) {
+            found = full;
+            break;
+        }
+        snprintf(full, sizeof full, "%s/%si", L->roots.data[i], rel);
+        if (access(full, R_OK) == 0) {
+            found = full;
+            interface = true;
+        }
     }
     if (!found) {
         nc_diag_error(&s->diag, from, "E3034", "cannot find module '%s'", name);
         if (L->roots.len) {
-            nc_diag_help(&s->diag, "looked for '%s' in %zu director%s, the first '%s'; add one with --module-path <dir> (-I<dir>)", rel,
+            nc_diag_help(&s->diag, "looked for '%s' and '%si' in %zu director%s, the first '%s'; add one with --module-path <dir> (-I<dir>)", rel, rel,
                          L->roots.len, L->roots.len == 1 ? "y" : "ies", L->roots.data[0]);
         }
         return NULL;
@@ -185,8 +203,27 @@ static void *load_module(nc_session *s, const nc_path *path, nc_span from)
     u->imported = true;
     u->state = UNIT_FAILED;
     nc_vec_push(&L->units, u);
+    uint64_t hash = 0;
+    if (interface) {
+        const nc_source_file *sf = nc_source_get(&s->sources, file);
+        size_t body_len;
+        const char *body = nc_interface_body(sf->data, sf->len, &body_len);
+        if (!body) {
+            nc_diag_error(&s->diag, from, "E3035", "'%s' is not an interface file of this compiler (it must begin with `%s`)",
+                          found, NC_INTERFACE_HEADER);
+            nc_diag_help(&s->diag, "write it again with `ncc --emit=nci` from the module's source");
+            return NULL;
+        }
+        hash = nc_interface_hash(body, body_len);
+        u->compiled = true; /* its object comes from elsewhere */
+    }
     u->m = parse_file(s, file);
     if (!u->m) return NULL;
+    if (interface) {
+        u->m->is_interface = true;
+        u->m->iface_hash = hash;
+        u->m->has_iface_hash = true;
+    }
     if (u->m->has_module_decl && !path_eq(&u->m->name, path)) {
         char other[256];
         path_text(s, &u->m->name, '.', other, sizeof other);
@@ -297,6 +334,13 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
     /* Semantic analysis runs only on syntactically valid modules, so it never
      * sees the parser's recovery artefacts. --emit=c-header: sema writes the
      * header into memory; it reaches `out` only if every later check passes. */
+    const char *fname = nc_source_get(&s->sources, file)->name;
+    size_t flen = strlen(fname);
+    if (flen > 4 && strcmp(fname + flen - 4, ".nci") == 0) {
+        nc_diag_error(&s->diag, NC_NO_SPAN, "E3035", "'%s' is an interface file: it cannot be compiled", fname);
+        nc_diag_help(&s->diag, "compile the module's source; importers find the interface with --module-path");
+        return false;
+    }
     char *hbuf = NULL;
     size_t hlen = 0;
     if (action == NC_ACT_C_HEADER) {
@@ -313,6 +357,7 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
         free(hbuf);
         return false;
     }
+
     if (action == NC_ACT_TYPED) {
         if (out) nc_ast_dump(s, m, nc_sema_print_type, out);
         return s->diag.errors == errors_before;
@@ -337,6 +382,29 @@ bool nc_frontend_run(nc_session *s, uint32_t file, nc_action action, FILE *out, 
     }
     if (ok && action == NC_ACT_NIR && out) nc_nir_dump(s, nm, out);
     if (ok && hbuf && out && s->diag.errors == errors_before) fwrite(hbuf, 1, hlen, out);
+    if (ok && action == NC_ACT_NCI && out && s->diag.errors == errors_before) {
+        size_t len;
+        char *text = nc_interface_text(s, m, &len);
+        fprintf(out, "%s; generated by ncc from %s; edits break the interface hash\n", NC_INTERFACE_HEADER,
+                nc_source_get(&s->sources, file)->name);
+        fwrite(text, 1, len, out);
+        free(text);
+    }
+    if (ok && u && m->has_iface_hash) { /* D-064 */
+        nm->has_iface = true;
+        nm->iface_hash = m->iface_hash;
+        uint32_t n = nc_sema_imported_modules(u->sema, NULL, 0);
+        const struct nc_sema **imp = nc_xcalloc(n ? n : 1, sizeof *imp);
+        nc_sema_imported_modules(u->sema, imp, n);
+        nm->iface_refs = nc_xcalloc(n ? n : 1, sizeof *nm->iface_refs);
+        for (uint32_t i = 0; i < n; i++) {
+            const nc_module_ast *im = nc_sema_ast(imp[i]);
+            if (!im->has_iface_hash) continue;
+            nc_nir_iface_ref r = {*nc_sema_module_path(imp[i]), im->iface_hash};
+            nm->iface_refs[nm->niface_refs++] = r;
+        }
+        free(imp);
+    }
     free(hbuf);
     if (ok && nir) *nir = nm;
     else nc_nir_free(nm);

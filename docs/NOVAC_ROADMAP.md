@@ -233,9 +233,10 @@ compile-time-checked formatting.
 (D-057), `optional`, `result`, `is` and `try` (D-058), `constexpr`
 functions (D-059), C header generation for exports (D-060), generic
 functions and interfaces (D-061), generic structs and unions (D-062),
-modules and imports from source (D-063). Remaining: `.nci` interfaces
-(F-512), the rest of the generics list (F-510), the libraries and
-formatting.
+modules and imports from source (D-063), `.nci` interface files and the
+link-time interface check (D-064). Remaining: `public import` and shared
+instances (F-512), the rest of the generics list (F-510), the libraries
+and formatting.
 
 ## Phase 7 — Systems programming
 

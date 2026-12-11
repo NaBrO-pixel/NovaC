@@ -83,6 +83,7 @@ void nc_nir_free(nc_nir_module *m)
     }
     free(m->fns);
     free(m->statics);
+    free(m->iface_refs);
     free(m);
 }
 

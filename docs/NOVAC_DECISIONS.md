@@ -1468,6 +1468,45 @@ an imported module as to the input.
 
 ---
 
+## D-064 — Interface files: the source with bodies removed, checked by a link-time hash
+
+**Context.** F-512: a module must be importable without its source, and
+objects compiled against an old version of a module must not link with a
+new one (NOVAC_COMPILER_ARCHITECTURE.md §8, E8010).
+
+**Alternatives.** (1) A structured format (signatures, layouts and
+constants serialised from sema): exact, but a second reader and writer
+for every declaration kind, and generic bodies still need source. (2)
+Source text with bodies removed: the parser and checker already read it,
+generic and `constexpr` bodies stay as written, and the file is diffable.
+(3) Only public declarations: smaller, but a public generic body may call
+private functions and name private types, so these must be visible to the
+importer's instances. For the check: (a) a hash compared by the driver
+when it links, which misses links done by other tools; (b) symbols whose
+names carry the hash, so any linker refuses the mismatch.
+
+**Decision.** (2) with every declaration kept, and (b). `--emit=nci`
+writes `// NovaC interface 1` and the text of each declaration (after
+`@cfg`), with non-generic, non-`constexpr` function and method bodies
+replaced by `;`. The loader prefers `a/b.nc` to `a/b.nci` in each
+directory. The hash is FNV-1a 64 of the text after the header, computed
+the same way from a source module, so importing the source or its
+interface gives the same hash. Each object defines weak
+`__nova_iface_<path>_<hash>` and `__nova_module_<path>` and references
+both for each direct import; `ncc` reports E8010 when only the hash
+symbol is missing (another interface) and E8002 when both are (object not
+linked). Methods of `impl I for T` are visible in other modules when a
+public interface `I` declares them.
+
+**Consequences.** Any change to a declaration's text, comments inside it
+included, or to a generic or `constexpr` body changes the hash and needs
+importers recompiled; changing another body does not. Private items'
+signatures are visible in the `.nci` (not callable: privacy is still
+checked). Only direct imports are checked. `public import` and shared
+`linkonce_odr` instances remain planned (F-512).
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

@@ -129,9 +129,20 @@ i32 helper() { ... }       // private to net.tcp
 - Module lookup: `--module-path DIR` (repeatable; `-IDIR` for short) and
   the source root of each input (its directory, less one directory per
   leading component of its module path); `a.b.c` is found at
-  `DIR/a/b/c.nc` (E3034 if nowhere). A file found as `a.b.c` must declare
+  `DIR/a/b/c.nc`, else its interface `DIR/a/b/c.nci`, trying each
+  directory in turn (E3034 if nowhere). A file found as `a.b.c` must declare
   `module a.b.c;` (E3033); only a one-component module may rely on its
-  file name. Precompiled interfaces (`DIR/a/b/c.nci`) are planned (F-512).
+  file name.
+- **Interface files** (D-064): `ncc --emit=nci a/b/c.nc -o DIR/a/b/c.nci`
+  writes the module's declarations as written, with the bodies of
+  functions and methods replaced by `;` except those of generic and
+  `constexpr` functions, which importers instantiate or evaluate. A `.nci`
+  starts with the line `// NovaC interface 1`; any other file is E3035, as
+  is a `.nci` given as an input. An importer that finds only the interface
+  compiles against it; the module's object is linked separately.
+- Every object records the interface hash of each module it imports. Linking
+  objects compiled against another version of a module's interface than the
+  one linked is E8010; a module whose object is missing is E8002.
 - Linking an executable compiles every imported module whose source was
   found; `-c` compiles only the inputs, and each module's object is linked
   separately (`ncc main.o geo.o -o prog`).
@@ -477,6 +488,7 @@ here:
 | E3032 | use of an item, field or method that is private to another module |
 | E3033 | a module file declares another module path than the import names, or has no module declaration though its path has several components |
 | E3034 | imported module not found |
+| E3035 | an imported `.nci` file without this compiler's interface header, or a `.nci` file given as an input |
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
 | E3042 | `@panic_handler` with the wrong signature, or a second one in the module |

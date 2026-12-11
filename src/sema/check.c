@@ -655,7 +655,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
                       "only C functions declared with `extern \"C\"` can be variadic; NovaC cannot define one");
         nc_diag_help(NC_DIAG(sm), "pass a pointer and a count, or a slice once they exist (Phase 6)");
     }
-    if (!d->u.fn.body && !d->u.fn.has_extern && !sm->declaring_sig)
+    /* An interface (.nci) declares what another object defines (D-064). */
+    if (!d->u.fn.body && !d->u.fn.has_extern && !sm->declaring_sig && !sm->m->is_interface)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E9001",
                       "function declarations without a body are not implemented in this version (Phase 4)");
 
@@ -893,6 +894,28 @@ void nc_sema_check_instances(nc_sema *sm)
     }
 }
 
+/* A method of an `impl I for T` in `home`: as visible as a public interface
+ * I of any module that T implements and that declares the method. */
+static bool via_public_iface(const nc_sema *sm, const nc_fn_info *f)
+{
+    const nc_decl *impl = f->decl->u.fn.impl;
+    if (!impl || impl->kind != NC_D_IMPL || !impl->u.impl.iface) return false;
+    for (unsigned k = 0; k < sm->s->nsemas; k++) {
+        const nc_sema *mod = sm->s->semas[k];
+        for (size_t i = 0; i < mod->msyms.len; i++) {
+            if (mod->msyms.data[i].kind != NC_MSYM_IFACE) continue;
+            const nc_iface *ifc = mod->msyms.data[i].info;
+            if (!ifc || !ifc->decl || !ifc->decl->is_public) continue;
+            bool has = false;
+            for (uint32_t m = 0; m < ifc->decl->u.iface.nitems && !has; m++)
+                has = ifc->decl->u.iface.items[m]->u.fn.name == f->decl->u.fn.name;
+            for (size_t t = 0; has && t < ifc->impls.len; t++)
+                if (ifc->impls.data[t] == f->owner) return true;
+        }
+    }
+    return false;
+}
+
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
 {
     for (size_t i = 0; i < sm->methods.len; i++)
@@ -906,7 +929,9 @@ nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
             /* In an instance, the methods called are those its bounds
              * promise, which the generic's definition checked. */
             bool in_instance = sm->cur_fn && sm->cur_fn->generic;
-            if (f->owner == owner && f->decl->u.fn.name == name && (f->decl->is_public || in_instance)) return f;
+            if (f->owner == owner && f->decl->u.fn.name == name &&
+                (f->decl->is_public || in_instance || via_public_iface(sm, f)))
+                return f;
         }
     }
     return NULL;
@@ -1085,6 +1110,7 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     nc_sema *sm = nc_xcalloc(1, sizeof *sm);
     sm->s = s;
     sm->m = m;
+    if (!m->nsource_decls) m->nsource_decls = m->ndecls;
     nc_sema_register(sm);
     unsigned errors_before = s->diag.errors;
     void *outer_unit = s->unit;
@@ -1138,6 +1164,23 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     sm->checked = true;
     s->unit = outer_unit;
     return s->diag.errors == errors_before;
+}
+
+nc_module_ast *nc_sema_ast(const nc_sema *sm) { return sm->m; }
+const nc_path *nc_sema_module_path(const nc_sema *sm) { return &sm->path; }
+
+uint32_t nc_sema_imported_modules(const nc_sema *sm, const nc_sema **out, uint32_t max)
+{
+    uint32_t n = 0;
+    for (size_t i = 0; i < sm->imports.len; i++) {
+        const nc_sema *mod = sm->imports.data[i].module;
+        bool seen = false;
+        for (size_t k = 0; k < i && !seen; k++) seen = sm->imports.data[k].module == mod;
+        if (seen) continue;
+        if (n < max) out[n] = mod;
+        n++;
+    }
+    return n;
 }
 
 /* Frees what a module's semantic state owns (the AST and types live in

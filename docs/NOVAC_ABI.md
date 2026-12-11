@@ -239,6 +239,12 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   visibility.
 - Generic instantiations and inline functions emitted in more than one
   object use `linkonce_odr` linkage in a COMDAT group.
+- Interface symbols (D-064): an object compiled by `ncc` defines the weak
+  1-byte constants `__nova_module_<path>` and `__nova_iface_<path>_<hash>`
+  (path components length-prefixed as above, the hash 16 lowercase hex
+  digits) and references both symbols of each module it imports, so the
+  link fails (E8010) when an imported module's object was compiled from
+  another interface: `__nova_iface_3geo6shapes_095ce2ca6dd87fac`.
 - Prefixes reserved by D-020: `_NC` and `__nova_` for NovaC; `novac_` and
   `NOVAC_` belong to LibNovaC and are never emitted by NovaC.
 

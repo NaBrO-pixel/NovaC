@@ -1453,6 +1453,74 @@ static void gen_statics(cg *g)
     }
 }
 
+/* __nova_iface_<module path>_<hash>, or (has_hash false) __nova_module_<module
+ * path> (NOVAC_ABI.md §7, D-064). */
+static void iface_symbol(cg *g, const nc_path *mod, bool has_hash, uint64_t hash, char *buf, size_t n)
+{
+    size_t k = (size_t)snprintf(buf, n, has_hash ? "__nova_iface_" : "__nova_module_");
+    for (uint32_t i = 0; i < mod->count && k < n; i++) {
+        const char *p = nc_sym_str(&g->s->strtab, mod->parts[i]);
+        k += (size_t)snprintf(buf + k, n - k, "%zu%s", strlen(p), p);
+    }
+    if (has_hash && k < n) snprintf(buf + k, n - k, "_%016llx", (unsigned long long)hash);
+}
+
+static LLVMValueRef iface_global(cg *g, const char *name, bool define)
+{
+    LLVMTypeRef i8 = LLVMInt8TypeInContext(g->ctx);
+    LLVMValueRef gv = LLVMGetNamedGlobal(g->mod, name);
+    if (!gv) {
+        gv = LLVMAddGlobal(g->mod, i8, name);
+        LLVMSetGlobalConstant(gv, 1);
+        LLVMSetLinkage(gv, LLVMExternalLinkage);
+    }
+    if (define) {
+        LLVMSetInitializer(gv, LLVMConstInt(i8, 0, 0));
+        /* Weak: objects of two modules that share a path (two programs'
+         * `main` stems) still link; only a missing symbol fails. */
+        LLVMSetLinkage(gv, LLVMWeakAnyLinkage);
+    }
+    return gv;
+}
+
+/* The module's own interface symbol, and a reference that the linker must
+ * resolve to each imported module's: an object compiled against another
+ * version of an interface does not link (E8010). */
+static void gen_iface_symbols(cg *g)
+{
+    if (!g->m->has_iface) return;
+    char name[600];
+    iface_symbol(g, &g->m->name, true, g->m->iface_hash, name, sizeof name);
+    iface_global(g, name, true);
+    iface_symbol(g, &g->m->name, false, 0, name, sizeof name);
+    iface_global(g, name, true);
+    if (!g->m->niface_refs) return;
+    /* Both symbols of each import: when only the hash's is missing, the
+     * module's object was compiled from another interface (E8010); when
+     * both are, it was not linked. */
+    uint32_t n = 2 * g->m->niface_refs;
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMValueRef *refs = nc_xcalloc(n, sizeof *refs);
+    for (uint32_t i = 0; i < g->m->niface_refs; i++) {
+        const nc_nir_iface_ref *r = &g->m->iface_refs[i];
+        iface_symbol(g, &r->module, true, r->hash, name, sizeof name);
+        refs[2 * i] = iface_global(g, name, false);
+        iface_symbol(g, &r->module, false, 0, name, sizeof name);
+        refs[2 * i + 1] = iface_global(g, name, false);
+    }
+    /* Kept by llvm.used, so the relocations reach the object file. */
+    LLVMValueRef holder = LLVMAddGlobal(g->mod, LLVMArrayType2(ptr, n), "nova.iface.refs");
+    LLVMSetInitializer(holder, LLVMConstArray2(ptr, refs, n));
+    LLVMSetGlobalConstant(holder, 1);
+    LLVMSetLinkage(holder, LLVMPrivateLinkage);
+    LLVMValueRef used_elems[1] = {holder};
+    LLVMValueRef used = LLVMAddGlobal(g->mod, LLVMArrayType2(ptr, 1), "llvm.used");
+    LLVMSetInitializer(used, LLVMConstArray2(ptr, used_elems, 1));
+    LLVMSetLinkage(used, LLVMAppendingLinkage);
+    LLVMSetSection(used, "llvm.metadata");
+    free(refs);
+}
+
 /* int main(int argc, char **argv, char **envp) { return <NovaC main>(); }
  * (NOVAC_ABI.md §7). */
 static bool gen_main_wrapper(cg *g)
@@ -1601,6 +1669,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
     gen_statics(&g); /* after the functions: an initialiser may take one's address */
+    gen_iface_symbols(&g);
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
     if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));

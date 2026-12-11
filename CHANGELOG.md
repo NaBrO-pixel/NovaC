@@ -6,6 +6,21 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — interface files (Phase 6, D-064)
+
+- `ncc --emit=nci` writes a module's interface: its declarations with the
+  bodies of non-generic, non-`constexpr` functions removed. An import finds
+  `a/b.nci` where `a/b.nc` is absent; a file without the interface header is
+  E3035.
+- Objects define and reference interface-hash symbols, so linking an object
+  compiled against another version of a module's interface fails with E8010
+  (a module whose object is missing is E8002, with the linker's messages).
+
+### Fixed
+
+- Methods of `impl I for T` could not be called from another module even
+  when the interface `I` is public.
+
 ### Added — modules and imports (Phase 6, D-063)
 
 - `import a.b;`, `import a.b as x;` and `import a.b.{f, g as h};`, with

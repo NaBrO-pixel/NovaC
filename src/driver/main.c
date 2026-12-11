@@ -73,7 +73,7 @@ static bool compile(nc_session *s, const nc_options *o)
         bool codegen = o->action == NC_ACT_EXE || o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM ||
                        o->action == NC_ACT_LLVM_IR || o->action == NC_ACT_LLVM_BC;
         nc_nir_module *nm = NULL;
-        if (o->action == NC_ACT_C_HEADER && o->output) {
+        if ((o->action == NC_ACT_C_HEADER || o->action == NC_ACT_NCI) && o->output) {
             /* The file is written only when the module checks cleanly. */
             char *buf = NULL;
             size_t len = 0;
