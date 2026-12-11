@@ -384,7 +384,15 @@ bool nc_ty_has_ref(const nc_type *t)
     case NC_TY_OPTIONAL: return nc_ty_has_ref(t->elem);
     case NC_TY_RESULT: return nc_ty_has_ref(t->elem) || nc_ty_has_ref(t->err);
     case NC_TY_STRUCT:
-    case NC_TY_UNION: return t->agg->has_refs;
+    case NC_TY_UNION:
+        /* A type holding references declares lifetime parameters (E5023),
+         * known before its fields are: an instance used as a type argument
+         * may not be complete yet (D-077). */
+        if (t->agg->has_refs) return true;
+        if (t->agg->decl && t->agg->decl->kind != NC_D_TYPEDEF)
+            for (uint32_t i = 0; i < t->agg->decl->u.agg.gen.n; i++)
+                if (t->agg->decl->u.agg.gen.params[i].kind == NC_GP_LIFETIME) return true;
+        return false;
     default: return false;
     }
 }

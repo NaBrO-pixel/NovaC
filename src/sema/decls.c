@@ -826,15 +826,6 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     }
     bool failed = false;
     if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", agg->generic != NULL)) failed = true;
-    if (agg->generic) {
-        for (uint32_t i = 0; i < d->u.agg.gen.n; i++)
-            if (d->u.agg.gen.params[i].kind == NC_GP_LIFETIME) {
-                nc_diag_error(NC_DIAG(sm), d->u.agg.gen.params[i].span, "E9001",
-                              "generic types with lifetime parameters are not implemented in this version (Phase 6)");
-                failed = true;
-                break;
-            }
-    }
     /* Unimplemented type parameters stand for the error type, so that their
      * uses are not reported again. */
     const nc_sym *outer_tn = sm->tp_names;
@@ -881,13 +872,13 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
         sm->lt_used = 0;
         const nc_type *t = nc_sema_resolve_type(sm, fd->type, &c);
         sm->lt_in_field = false;
-        if (!nc_ty_is_error(t) && nc_ty_has_ref(t)) agg->has_refs = true;
         if (!nc_ty_is_error(t) && nc_ty_is_void(t)) {
             nc_diag_error(NC_DIAG(sm), fd->span, "E4005", "field '%s' cannot have type 'void'", nc_sema_sym(sm, fd->name));
             t = nc_ty_error();
         }
         if (!nc_ty_is_error(t) && !nc_sema_complete(sm, t, fd->span)) t = nc_ty_error();
         if (!nc_ty_is_error(t) && nc_ty_is_interior(t)) agg->interior = true; /* known once t is complete */
+        if (!nc_ty_is_error(t) && nc_ty_has_ref(t)) agg->has_refs = true; /* so is this, for an instance */
         if (nc_ty_is_error(t)) failed = true;
         f->type = t;
     }

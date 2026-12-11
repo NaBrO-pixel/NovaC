@@ -768,6 +768,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->targs = tps;
     fn->is_generic = ntp && !targs && !tp_error;
     fn->in_generic_impl = impl_ntp > 0;
+    fn->self_lts = sm->self_lts;
+    fn->self_elided = sm->self_elided;
     if (fn->is_generic) fn->pristine = nc_ast_clone_decl(&sm->s->arena, d);
     fn->analysis_only = fn->is_generic || (fn->owner && fn->owner->kind == NC_TY_PARAM);
     if (is_c) {

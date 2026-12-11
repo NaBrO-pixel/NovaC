@@ -236,7 +236,8 @@ functions and interfaces (D-061), generic structs and unions (D-062),
 modules and imports from source (D-063), `.nci` interface files and the
 link-time interface check (D-064), generic impl blocks (D-065),
 compile-time-checked formatting with the first library modules `core.fmt`
-and `std.io` (D-066). Remaining: `public import` (F-512), the rest of the
+and `std.io` (D-066), lifetime parameters on generic types (F-516,
+D-077). Remaining: `public import` (F-512), the rest of the
 generics list (F-510), the rest of `core`, `alloc` and `std` (F-507), and
 formatting of user types (F-515).
 

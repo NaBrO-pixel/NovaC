@@ -55,6 +55,8 @@ typedef struct nc_fn_info {
     bool is_generic;
     const char *owner_code;       /* a method: its owner's code for the symbol ("4PairI3i32E") */
     bool in_generic_impl;
+    bool self_elided;   /* of a generic impl's method: its target elides lifetimes */
+    uint64_t self_lts;  /* of a generic impl's method: the lifetimes its target names */
     nc_sym section;               /* @section("name"), or 0 */
     bool used;                    /* @used: kept though unreferenced */
     bool naked;                   /* @naked: no prologue or epilogue; the body is assembly (F-606) */

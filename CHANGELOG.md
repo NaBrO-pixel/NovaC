@@ -6,6 +6,17 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — lifetime parameters on generic types (Phase 6, F-516, D-077)
+
+- `struct G<'a, T>`, `impl<'a, T> G<'a, T>` and generic functions with
+  both lifetime and type parameters, borrow-checked through instances.
+
+### Fixed
+
+- A struct whose field's type was completed only after the struct (a
+  generic instance, or a type declared further down) was not marked as
+  holding references, so borrows it held went unchecked.
+
 ### Added — `i128` and `u128` (Phase 8, F-805, D-076)
 
 - 128-bit integer types with literals up to 2¹²⁸−1, the `i128`/`u128`

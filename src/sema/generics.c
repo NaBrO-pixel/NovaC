@@ -262,8 +262,8 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
     nc_sema saved = *sm;
     sm->self_type = self;
     sm->impl_gen = self ? &g->decl->u.fn.impl->u.impl.gen : NULL;
-    sm->self_lts = 0;
-    sm->self_elided = false;
+    sm->self_lts = self ? g->self_lts : 0;
+    sm->self_elided = self && g->self_elided;
     sm->impl_tnames = self ? g->tnames : NULL;
     sm->impl_tps = self ? g->targs : NULL;
     sm->impl_ntp = self ? g->ntparams : 0;
@@ -712,10 +712,35 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
     const nc_type **targs = nc_xcalloc(g->ntparams ? g->ntparams : 1, sizeof *targs);
     uint32_t k = 0;
     bool ok = true;
-    for (uint32_t i = 0; i < te->u.path.nargs; i++) {
+    /* Lifetime arguments come first, as the declaration's lifetime
+     * parameters do; all of them may be elided outside fields (D-077).
+     * They are checked, not kept: types stay lifetime-free (D-055). */
+    uint32_t want_lts = 0;
+    for (uint32_t i = 0; i < g->decl->u.agg.gen.n; i++) want_lts += g->decl->u.agg.gen.params[i].kind == NC_GP_LIFETIME;
+    uint32_t nlts = 0, anylts = 0;
+    while (nlts < te->u.path.nargs && !te->u.path.args[nlts].type) nlts++;
+    for (uint32_t i = 0; i < te->u.path.nargs; i++) anylts += !te->u.path.args[i].type;
+    if (anylts > nlts) {
+        ok = false; /* reported below, as misplaced */
+    } else if (nlts == 0 && want_lts) {
+        if (sm->lt_in_field) {
+            nc_diag_error(NC_DIAG(sm), te->span, "E5023", "'%s' holds references: a field of this type needs its lifetimes", gname);
+            nc_diag_help(NC_DIAG(sm), "write them first, as in `%s<'a, ...>`", gname);
+            ok = false;
+        }
+        sm->lt_elided = true;
+    } else if (nlts != want_lts) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4096", "'%s' takes %u lifetime argument%s, not %u", gname, want_lts,
+                      want_lts == 1 ? "" : "s", nlts);
+        ok = false;
+    } else {
+        for (uint32_t i = 0; i < nlts; i++)
+            if (!nc_sema_lifetime(sm, te->u.path.args[i].lifetime, te->u.path.args[i].span)) ok = false;
+    }
+    for (uint32_t i = nlts; i < te->u.path.nargs; i++) {
         const nc_generic_arg *a = &te->u.path.args[i];
         if (!a->type) {
-            nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments only", gname);
+            nc_diag_error(NC_DIAG(sm), a->span, "E4101", "lifetime arguments of '%s' come before its type arguments", gname);
             ok = false;
             continue;
         }

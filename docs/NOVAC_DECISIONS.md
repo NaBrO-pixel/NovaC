@@ -1924,6 +1924,56 @@ and unit tests of the 128-bit constant evaluator.
 
 ---
 
+## D-077 — Lifetime parameters on generic types are checked, not part of instances
+
+**Status:** Accepted (Phase 6).
+
+**Context.** `std.sync.mutex<T>` and `core.sync.spin_mutex<T>` own their
+data and hand it out through a guard that borrows the lock: a
+`struct guard<'a, T>`. Generic structs (D-062) rejected lifetime
+parameters with E9001, and D-055 keeps types lifetime-free.
+
+**Alternatives.** (1) Lifetime arguments as part of an instance's
+identity, so `G<'a, i32>` and `G<'b, i32>` are different types: this is
+D-055's rejected option 1 again, and would make instances multiply per
+call site. (2) Lifetime arguments checked where they are written and then
+dropped: an instance is keyed by its type arguments alone, and the borrow
+checker sees through it as it sees through any struct holding references.
+(3) Keep rejecting them and give the lock types raw pointers: their guards
+would not be borrow-checked against the lock.
+
+**Decision.** (2). `struct G<'a, T>`, `impl<'a, T> G<'a, T>` and generic
+functions such as `G<'a, T> make<'a, T>(Cell<T>&'a c)` follow D-055's
+rules:
+- Lifetime arguments come first, in the order of the parameters:
+  `G<'a, i32>`. Their number is checked (E4096), each must be declared
+  (E3044), and one after a type argument is E4101.
+- A local, parameter or result may omit all of them (`G<i32>`); a field
+  must write them (E5023), as for non-generic types.
+- `G<i32>` is one instance whatever its lifetimes. It holds references,
+  so a call returning one borrows from the arguments its lifetimes name,
+  and a local of it is borrow-checked like any reference local (D-055).
+- A method of a generic impl keeps the lifetimes its target names, so a
+  result of type `const T&'a` borrows from `self` as it would in a
+  non-generic impl.
+- A type that declares lifetime parameters counts as holding references
+  even before its fields are resolved, so an instance used as a type
+  argument is still rejected (type arguments holding references stay
+  planned, F-510, E9001).
+
+**Consequences.** Guards and views over generic data are borrow-checked.
+This also fixes a struct whose field is a ref-holding type completed only
+later (a fresh instance, or a type declared further down). Before, that
+struct was not marked as holding references, so a borrow it held went
+unchecked. As in D-055, a result naming the impl's lifetime `'a` borrows
+from the `self` argument, not only from what `'a` refers to. That is
+conservative: `r = v.item()` with `v` going out of scope before `r` is
+used is E5020 even when the data outlives `v`. Tests:
+`tests/run/generic_lifetimes.nc`, `tests/diag/generic_lifetimes.nc`,
+`tests/diag/generic_lifetimes_flow.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

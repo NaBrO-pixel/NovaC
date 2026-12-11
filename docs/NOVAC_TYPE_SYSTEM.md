@@ -540,8 +540,15 @@ is never Copy and runs its own instance of `drop`. A method name may be
 declared once across the generic and concrete impls of a type (E3002).
 Instances of generic functions and methods have `linkonce_odr` linkage.
 
-Planned: lifetime parameters on generic types (`struct View<'a, T>`,
-E9001), constant parameters (`constexpr usize N`, E9001), methods with
+A generic type may have lifetime parameters before its type parameters
+(D-077): `struct Guard<'a, T> { Cell<T>&'a c; }`, `impl<'a, T> Guard<'a,
+T>`, `Guard<'a, T> lock<'a, T>(Cell<T>&'a c)`. Lifetime arguments come
+first (`Guard<'a, i32>`, E4101 otherwise); a local, parameter or result
+may omit them all (`Guard<i32>`), a field may not (E5023). They are
+checked and then dropped: `Guard<i32>` is one instance, borrow-checked as
+a struct holding references (D-055).
+
+Planned: constant parameters (`constexpr usize N`, E9001), methods with
 type parameters of their own, the impl targets above, operator
 interfaces, type arguments holding references.
 
