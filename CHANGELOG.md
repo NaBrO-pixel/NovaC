@@ -6,6 +6,11 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — generic methods (Phase 6, F-517, D-080)
+
+- Methods with type parameters of their own, on concrete and generic
+  impls: `b.map(x)`, `b.map::<u8>(1)`, `Acc.from(&x)`.
+
 ### Added — `public import` re-exports (Phase 6, F-512, D-079)
 
 - `public import a.b.{f}` and `public import a.b as x` make items and

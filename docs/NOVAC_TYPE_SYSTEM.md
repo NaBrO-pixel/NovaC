@@ -550,9 +550,13 @@ may omit them all (`Guard<i32>`), a field may not (E5023). They are
 checked and then dropped: `Guard<i32>` is one instance, borrow-checked as
 a struct holding references (D-055).
 
-Planned: constant parameters (`constexpr usize N`, E9001), methods with
-type parameters of their own, the impl targets above, operator
-interfaces, type arguments holding references.
+A method may have type parameters of its own (D-080), after the impl's:
+`impl<T> Box<T> { Box<U> map<U>(const Self& self, U u) { ... } }`. The
+impl's arguments come from the receiver; the method's own are inferred
+from the arguments or written `b.map::<u8>(1)`.
+
+Planned: constant parameters (`constexpr usize N`, E9001), the impl
+targets above, operator interfaces, type arguments holding references.
 
 ### 7.1 Interfaces (Provisional, D-033)
 

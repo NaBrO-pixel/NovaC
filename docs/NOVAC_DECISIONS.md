@@ -2066,6 +2066,39 @@ a change to any of them is detected at link. Tests: `tests/run/reexports.nc`,
 
 ---
 
+## D-080 — A method's own type parameters follow its impl's
+
+**Status:** Accepted (Phase 6, part of F-510).
+
+**Context.** `impl<T> Box<T> { Box<U> map<U>(...) }` and
+`impl Acc { void add<T: Score>(...) }` were E9001. Converting methods,
+visitors and `condvar`-style APIs that take a guard of any `T` need them.
+
+**Alternatives.** (1) A method is a generic function over the impl's
+parameters followed by its own. The impl's come from the receiver's type,
+and its own are inferred from the arguments or written `x.m::<U>(...)`.
+(2) Write the impl's and the method's parameters together at the call
+(`x.m::<T, U>`). That repeats what the receiver already says. (3) Free
+functions only: this leaves dot syntax and method visibility unavailable
+for them.
+
+**Decision.** (1). The instance's name is `Box<i32>.map<u8>`, and its
+symbol is the owner's code, the method's name and `I...E` for its own
+arguments. Explicit arguments name only the method's own parameters
+(E4101 for the wrong number, or for a method that has none), and bounds
+are checked per call (E4100). The method is instantiated, and its
+receiver coerced, at each call; `Type.f(...)` calls an associated
+function the same way. Interfaces (`.nci`) keep the bodies of these
+methods, as of any generic function.
+
+**Consequences.** Generic methods cost what generic functions cost: one
+instance per distinct argument list per object. A conversion to a type
+parameter (`U(x)`) is still not supported, for methods as for functions.
+Tests: `tests/run/generic_methods.nc`, `tests/diag/generic_methods.nc`, and
+the imported `rebox` in `tests/run/mods/geo/shapes.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

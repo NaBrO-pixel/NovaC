@@ -2499,12 +2499,22 @@ static const nc_type *check_is(nc_sema *sm, nc_expr *e, bool bind_ok)
     return set_type(e, nc_ty_prim(NC_PRIM_BOOL));
 }
 
-static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first)
+static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *first, const nc_type **mowner, nc_expr **mgen)
 {
     nc_expr *callee = e->u.call.callee;
+    /* `x.m::<U>(...)`: a method's own type arguments (D-080). */
+    nc_expr *gen = NULL;
+    if (callee->kind == NC_E_GENERIC &&
+        (callee->u.generic.base->kind == NC_E_MEMBER || callee->u.generic.base->kind == NC_E_ARROW) &&
+        !expr_module(sm, callee->u.generic.base->u.member.base)) {
+        gen = callee;
+        e->u.call.callee = callee = callee->u.generic.base;
+    }
     if (callee->kind != NC_E_MEMBER && callee->kind != NC_E_ARROW) return false;
     *out = NULL;
     *first = 0;
+    *mowner = NULL;
+    *mgen = gen;
     nc_sym name = callee->u.member.name;
     const char *mname = nc_sema_sym(sm, name);
     bool arrow = callee->kind == NC_E_ARROW;
@@ -2533,6 +2543,7 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         callee->binding = fn;
         callee->type = nc_ty_error();
         *out = fn;
+        *mowner = tt;
         return true;
     }
     lvalue lv = {0};
@@ -2663,7 +2674,9 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         return true;
     }
     *out = fn;
-    nc_coerce(sm, &e->u.call.args[0], fn->params[0], "the receiver");
+    *mowner = owner;
+    /* A generic method's receiver is coerced once its instance is known. */
+    if (!(fn->is_generic && fn->nown)) nc_coerce(sm, &e->u.call.args[0], fn->params[0], "the receiver");
     return true;
 }
 
@@ -2936,10 +2949,28 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
     nc_fn_info *fn = NULL;
     uint32_t first = 0;
     bool is_method = false;
-    if (method_call(sm, e, &fn, &first)) {
+    const nc_type *mowner = NULL;
+    nc_expr *mgen = NULL;
+    if (method_call(sm, e, &fn, &first, &mowner, &mgen)) {
         if (first == UINT32_MAX) return e->type; /* through a function pointer field */
         if (!fn) return fail(e);
         is_method = first == 1;
+        if (fn->is_generic && fn->nown) { /* D-080 */
+            const nc_type **params = NULL;
+            const nc_type *gret = NULL;
+            nc_span site = mgen ? mgen->span : e->u.call.callee->span;
+            fn = nc_sema_generic_method_call(sm, fn, e, mowner, mgen ? mgen->u.generic.args : NULL,
+                                             mgen ? mgen->u.generic.nargs : 0, mgen != NULL, site, first, &params, &gret);
+            if (!fn) return fail(e);
+            set_type(e, gret);
+            goto generic_checked;
+        }
+        if (mgen) {
+            nc_diag_error(NC_DIAG(sm), mgen->span, "E4101", "'%s' has no type parameters of its own",
+                          nc_sema_sym(sm, fn->decl->u.fn.name));
+            check_args_unbound(sm, e);
+            return fail(e);
+        }
         goto arguments;
     }
     const nc_type *bt = check_builtin_call(sm, e);
@@ -3023,6 +3054,11 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
         const nc_type **params = NULL;
         fn = nc_sema_generic_call(sm, fn, e, &params, &ret);
         if (!fn) return fail(e);
+        goto checked;
+    }
+    if (0) {
+    generic_checked:
+        ret = e->type;
         goto checked;
     }
 

@@ -34,7 +34,7 @@ extern "C" void c_generic<T>(T a) { }                   // ERROR E4104
 void const_param<constexpr usize N>() { }               // ERROR E9001
 struct Box<constexpr usize N> { i32 v; }                 // ERROR E9001
 impl P {
-    void method<T>(const Self& self, T x) { }           // ERROR E9001
+    void method<T>(const Self& self, T x) { }           // valid since D-080
 }
 
 int main(void) {

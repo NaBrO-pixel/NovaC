@@ -116,6 +116,9 @@ void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, cons
  * inside a generic body) with the parameter and result types substituted
  * (out: params, ret); NULL on error. */
 nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret);
+nc_fn_info *nc_sema_generic_method_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type *owner,
+                                        const nc_generic_arg *gargs, uint32_t ngargs, bool explicit_args, nc_span site,
+                                        uint32_t nchecked, const nc_type ***params, const nc_type **ret);
 /* `f::<T...>` used as a value (D-072): the instance (or, inside a generic
  * body, f itself) and its function pointer type in *type; NULL after
  * reporting. */

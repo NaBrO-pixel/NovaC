@@ -235,8 +235,20 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
     /* A method of a generic impl (D-065): `Pair<i32>.first`, mangled
      * through its owner's code alone. */
     const nc_type *self = g->in_generic_impl ? nc_sema_subst(sm, g->owner, g->targs, targs, g->ntparams) : NULL;
-    if (self) {
-        put(&name, "%s.%s", nc_type_name(self), nc_sema_sym(sm, g->decl->u.fn.name));
+    if (self || g->owner) {
+        /* A method; its own type arguments (D-080) follow its name. */
+        uint32_t first = g->ntparams - g->nown;
+        put(&name, "%s.%s", nc_type_name(self ? self : g->owner), nc_sema_sym(sm, g->decl->u.fn.name));
+        if (g->nown) {
+            put(&name, "<");
+            put(&mcode, "I");
+            for (uint32_t k = first; k < g->ntparams; k++) {
+                put(&name, "%s%s", k > first ? ", " : "", nc_type_name(targs[k]));
+                code(&mcode, targs[k]);
+            }
+            put(&name, ">");
+            put(&mcode, "E");
+        }
     } else {
         put(&name, "%s<", nc_sema_sym(sm, g->decl->u.fn.name));
         put(&mcode, "I");
@@ -260,13 +272,15 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
     nc_decl *d = nc_ast_clone_decl(&sm->s->arena, g->pristine);
     /* Declare it as a free function, whatever is being checked now. */
     nc_sema saved = *sm;
-    sm->self_type = self;
-    sm->impl_gen = self ? &g->decl->u.fn.impl->u.impl.gen : NULL;
-    sm->self_lts = self ? g->self_lts : 0;
-    sm->self_elided = self && g->self_elided;
+    /* A method, of a generic impl or with type parameters of its own (D-080). */
+    bool method = self || g->owner;
+    sm->self_type = self ? self : g->owner;
+    sm->impl_gen = method ? &g->decl->u.fn.impl->u.impl.gen : NULL;
+    sm->self_lts = method ? g->self_lts : 0;
+    sm->self_elided = method && g->self_elided;
     sm->impl_tnames = self ? g->tnames : NULL;
     sm->impl_tps = self ? g->targs : NULL;
-    sm->impl_ntp = self ? g->ntparams : 0;
+    sm->impl_ntp = self ? g->ntparams - g->nown : 0;
     sm->lt_scope = NULL;
     sm->declaring_sig = false;
     sm->no_register = true;
@@ -332,17 +346,24 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
     return ok;
 }
 
-nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret)
+/* A call of the generic g (D-061): `fixed` gives its first `nfixed` type
+ * arguments (a generic impl's, from the receiver, D-080); `gargs` the
+ * rest, when explicit; otherwise they are inferred from the arguments.
+ * The first `nchecked` arguments are checked already (a receiver). */
+static nc_fn_info *generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type *const *fixed, uint32_t nfixed,
+                                const nc_generic_arg *gargs, uint32_t ngargs, bool explicit_args, nc_span site,
+                                uint32_t nchecked, const nc_type ***params, const nc_type **ret)
 {
     nc_expr *callee = e->u.call.callee;
     const char *fname = nc_sema_sym(sm, g->decl->u.fn.name);
     uint32_t n = g->ntparams;
-    const nc_type **targs = nc_xcalloc(n, sizeof *targs);
-    bool ok = true, explicit_args = callee->kind == NC_E_GENERIC;
+    const nc_type **targs = nc_xcalloc(n ? n : 1, sizeof *targs);
+    for (uint32_t k = 0; k < nfixed; k++) targs[k] = fixed[k];
+    bool ok = true;
     if (explicit_args) {
-        uint32_t k = 0;
-        for (uint32_t i = 0; i < callee->u.generic.nargs; i++) {
-            nc_generic_arg *a = &callee->u.generic.args[i];
+        uint32_t k = nfixed;
+        for (uint32_t i = 0; i < ngargs; i++) {
+            const nc_generic_arg *a = &gargs[i];
             if (a->lifetime) continue; /* lifetimes are inferred */
             if (!a->type) {
                 nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments, not values", fname);
@@ -356,23 +377,24 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
             k++;
         }
         if (k != n) {
-            nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "'%s' takes %u type argument%s, but %u %s given", fname, n,
-                          n == 1 ? "" : "s", k, k == 1 ? "was" : "were");
+            nc_diag_error(NC_DIAG(sm), site, "E4101", "'%s' takes %u type argument%s, but %u %s given", fname, n - nfixed,
+                          n - nfixed == 1 ? "" : "s", k - nfixed, k - nfixed == 1 ? "was" : "were");
             ok = false;
         }
-        e->u.call.callee = callee = callee->u.generic.base;
     }
     if (e->u.call.nargs != g->nparams) {
-        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %u argument%s, but %u %s given", fname, g->nparams,
-                      g->nparams == 1 ? "" : "s", e->u.call.nargs, e->u.call.nargs == 1 ? "was" : "were");
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %u argument%s, but %u %s given", fname,
+                      g->nparams - nchecked, g->nparams - nchecked == 1 ? "" : "s", e->u.call.nargs - nchecked,
+                      e->u.call.nargs - nchecked == 1 ? "was" : "were");
         nc_diag_note(NC_DIAG(sm), g->decl->u.fn.name_span, "'%s' is declared here", fname);
         ok = false;
     }
     /* The arguments: against the parameter type where it is known. */
-    for (uint32_t i = 0; i < e->u.call.nargs; i++) {
+    for (uint32_t i = nchecked; i < e->u.call.nargs; i++) {
         const nc_type *pt = i < g->nparams ? g->params[i] : NULL;
         if (pt && explicit_args && ok) pt = nc_sema_subst(sm, pt, g->targs, targs, n);
-        else if (pt && nc_ty_has_param(pt)) pt = NULL;
+        else if (pt && nc_ty_has_param(pt)) pt = nfixed ? nc_sema_subst(sm, pt, g->targs, targs, nfixed) : NULL;
+        if (pt && nc_ty_has_param(pt) && !explicit_args) pt = NULL;
         nc_check_value(sm, &e->u.call.args[i], pt);
     }
     if (!explicit_args) {
@@ -381,13 +403,14 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
                 unify(g->params[i], e->u.call.args[i]->type, g->targs, targs, n, pass == 1);
         for (uint32_t k = 0; k < n && ok; k++)
             if (!targs[k]) {
-                nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "cannot infer the type argument '%s' of '%s'",
+                nc_diag_error(NC_DIAG(sm), site, "E4101", "cannot infer the type argument '%s' of '%s'",
                               nc_sema_sym(sm, g->tnames[k]), fname);
-                nc_diag_help(NC_DIAG(sm), "give it explicitly: `%s::<...>(...)`", fname);
+                nc_diag_help(NC_DIAG(sm), g->owner ? "give it explicitly: `x.%s::<...>(...)`" : "give it explicitly: `%s::<...>(...)`",
+                             fname);
                 ok = false;
             }
     }
-    for (uint32_t k = 0; k < n && ok; k++) ok = check_targ(sm, g, k, targs[k], callee->span);
+    for (uint32_t k = nfixed; k < n && ok; k++) ok = check_targ(sm, g, k, targs[k], site);
     nc_fn_info *f = NULL;
     if (ok) {
         bool in_generic = false;
@@ -400,8 +423,8 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
             *params = ps;
             *ret = nc_sema_subst(sm, g->ret, g->targs, targs, n);
         } else {
-            const nc_type **kept = nc_arena_memdup(&sm->s->arena, targs, n * sizeof *targs);
-            f = instantiate(sm, g, kept, callee->span);
+            const nc_type **kept = nc_arena_memdup(&sm->s->arena, targs, (n ? n : 1) * sizeof *targs);
+            f = instantiate(sm, g, kept, site);
             if (f) {
                 *params = f->params;
                 *ret = f->ret;
@@ -412,7 +435,8 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
     if (f) {
         for (uint32_t i = 0; i < e->u.call.nargs; i++) {
             char what[96];
-            snprintf(what, sizeof what, "argument %u of '%s'", i + 1, f->inst_name ? f->inst_name : fname);
+            if (i == 0 && nchecked) snprintf(what, sizeof what, "the receiver");
+            else snprintf(what, sizeof what, "argument %u of '%s'", i + 1 - nchecked, f->inst_name ? f->inst_name : fname);
             nc_coerce(sm, &e->u.call.args[i], (*params)[i], what);
         }
         callee->binding_kind = NC_BIND_FN;
@@ -420,6 +444,29 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
         callee->type = nc_ty_error(); /* as for any function name */
     }
     return f;
+}
+
+nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret)
+{
+    nc_expr *callee = e->u.call.callee;
+    if (callee->kind == NC_E_GENERIC) {
+        nc_expr *gen = callee;
+        e->u.call.callee = gen->u.generic.base;
+        return generic_call(sm, g, e, NULL, 0, gen->u.generic.args, gen->u.generic.nargs, true, gen->span, 0, params, ret);
+    }
+    return generic_call(sm, g, e, NULL, 0, NULL, 0, false, callee->span, 0, params, ret);
+}
+
+/* A method with type parameters of its own (D-080): `x.m(...)` or
+ * `x.m::<U>(...)`, its receiver already in the arguments; `owner` gives a
+ * generic impl's type arguments. */
+nc_fn_info *nc_sema_generic_method_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type *owner,
+                                        const nc_generic_arg *gargs, uint32_t ngargs, bool explicit_args, nc_span site,
+                                        uint32_t nchecked, const nc_type ***params, const nc_type **ret)
+{
+    uint32_t nfixed = g->ntparams - g->nown;
+    const nc_type *const *fixed = nfixed ? owner->agg->targs : NULL;
+    return generic_call(sm, g, e, fixed, nfixed, gargs, ngargs, explicit_args, site, nchecked, params, ret);
 }
 
 nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *callee, const nc_type **type)
@@ -484,9 +531,13 @@ const char *nc_sema_type_code(nc_sema *sm, const nc_type *t)
  * the impl requires. */
 nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site)
 {
-    const nc_type **targs = nc_arena_memdup(&sm->s->arena, owner->agg->targs, g->ntparams * sizeof *targs);
-    for (uint32_t k = 0; k < g->ntparams; k++)
+    uint32_t n = g->ntparams - g->nown;
+    const nc_type **targs = nc_arena_memdup(&sm->s->arena, owner->agg->targs, (n ? n : 1) * sizeof *targs);
+    for (uint32_t k = 0; k < n; k++)
         if (!check_targ(sm, g, k, targs[k], site)) return NULL;
+    /* A method with type parameters of its own is instantiated at the
+     * call, once those are known (D-080). */
+    if (g->nown) return g;
     return instantiate(sm, g, targs, site);
 }
 

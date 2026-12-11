@@ -676,61 +676,38 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E6001", "`unsafe` functions are not allowed in a safe module");
         nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
     }
-    bool gen_ok = nc_sema_check_generics(sm, &d->u.fn.gen, d->u.fn.impl ? "generic methods" : "generic functions",
-                                         !d->u.fn.impl);
+    bool gen_ok = nc_sema_check_generics(sm, &d->u.fn.gen, d->u.fn.impl ? "generic methods" : "generic functions", true);
     /* Type parameters (D-061): NC_TY_PARAM types for the generic function,
-     * the type arguments for an instance. */
+     * the type arguments for an instance. A method of a generic impl is
+     * generic in the impl's parameters (D-065), followed by its own
+     * (D-080). */
     const nc_type *const *targs = sm->pending_targs;
     sm->pending_targs = NULL;
-    uint32_t ntp = 0;
-    for (uint32_t i = 0; i < d->u.fn.gen.n; i++) ntp += d->u.fn.gen.params[i].kind == NC_GP_TYPE;
-    /* Not implemented (generic methods) or invalid: the parameters stand
-     * for the error type, so that their uses are not reported again. */
-    bool tp_error = ntp && (!gen_ok || d->u.fn.impl);
+    uint32_t own = 0;
+    for (uint32_t i = 0; i < d->u.fn.gen.n; i++) own += d->u.fn.gen.params[i].kind == NC_GP_TYPE;
+    /* Invalid: the parameters stand for the error type, so that their uses
+     * are not reported again. */
+    bool tp_error = own && !gen_ok;
+    uint32_t impl_ntp = d->u.fn.impl ? sm->impl_ntp : 0;
+    uint32_t ntp = impl_ntp + own;
     nc_sym *tnames = NULL;
     const nc_type **tps = NULL;
-    uint32_t impl_ntp = d->u.fn.impl ? sm->impl_ntp : 0;
-    if (impl_ntp && !tp_error) {
-        /* A method of a generic impl (D-065): generic in the impl's type
-         * parameters. Its own would come after them: not implemented. */
-        ntp = impl_ntp;
-        tnames = nc_arena_memdup(&sm->s->arena, sm->impl_tnames, ntp * sizeof *tnames);
-        tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
-        for (uint32_t i = 0; i < ntp; i++) tps[i] = targs ? targs[i] : sm->impl_tps[i];
-    } else if (ntp) {
+    if (ntp) {
         tnames = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tnames);
         tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
-        uint32_t k = 0;
+        for (uint32_t i = 0; i < impl_ntp; i++) {
+            tnames[i] = sm->impl_tnames[i];
+            tps[i] = targs ? targs[i] : sm->impl_tps[i];
+        }
+        uint32_t k = impl_ntp;
         for (uint32_t i = 0; i < d->u.fn.gen.n; i++) {
             const nc_generic_param *gp = &d->u.fn.gen.params[i];
             if (gp->kind != NC_GP_TYPE) continue;
             tnames[k] = gp->name;
-            if (tp_error) {
-                tps[k++] = nc_ty_error();
-                continue;
-            }
-            if (targs) {
-                tps[k] = targs[k];
-                k++;
-                continue;
-            }
-            nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
-            if (gp->nbounds) {
-                nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
-                for (uint32_t b = 0; b < gp->nbounds; b++) {
-                    nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
-                    if (!ifc) continue;
-                    if (ifc->is_copy || ifc->is_integer) pt->param_bounds |= NC_PB_COPY;
-                    if (ifc->is_integer) pt->param_bounds |= NC_PB_INTEGER;
-                    if (ifc->is_send) pt->param_bounds |= NC_PB_SEND;
-                    if (ifc->is_sync) pt->param_bounds |= NC_PB_SYNC;
-                    bounds[pt->nbounds++] = ifc;
-                }
-                pt->bounds = bounds;
-            }
-            tps[k++] = pt;
+            tps[k] = tp_error ? nc_ty_error() : targs ? targs[k] : nc_sema_new_param(sm, gp);
+            k++;
         }
-        if (is_c && !tp_error) {
+        if (is_c && own && !tp_error) {
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4104", "a C function cannot be generic");
             nc_diag_help(NC_DIAG(sm), "export a non-generic wrapper that calls an instance");
         }
@@ -768,6 +745,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->targs = tps;
     fn->is_generic = ntp && !targs && !tp_error;
     fn->in_generic_impl = impl_ntp > 0;
+    fn->nown = own;
     fn->self_lts = sm->self_lts;
     fn->self_elided = sm->self_elided;
     if (fn->is_generic) fn->pristine = nc_ast_clone_decl(&sm->s->arena, d);

@@ -67,6 +67,7 @@ typedef struct nc_fn_info {
     bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */
     uint32_t ntparams;
+    uint32_t nown;                /* a method's own type parameters, after its impl's (D-080) */
     nc_sym *tnames;               /* the type parameters' names */
     const nc_type **targs;        /* generic: the NC_TY_PARAM types; instance: the type arguments */
     nc_decl *pristine;            /* generic: its declaration as parsed, to copy */

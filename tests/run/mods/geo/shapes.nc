@@ -40,4 +40,6 @@ impl<T: Copy> Boxed<T> {
     public Boxed<T> of(T v) { return Boxed<T>{v}; }
     public T get(const Self& self) { return scale() == 1 ? self->v : self->v; }
     T hidden_get(const Self& self) { return self->v; }
+    // A method with a type parameter of its own (D-080).
+    public Boxed<U> rebox<U>(const Self& self, U u) { return Boxed<U>{u}; }
 }

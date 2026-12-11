@@ -11,7 +11,7 @@ interface Show { i32 show(const Self& self); }
 impl<T: Copy> Box<T> {
     T get(const Self& self) { return self->v; }
     T bad(const Self& self) { return self->missing; }      // ERROR E4084
-    U conv<U>(const Self& self) { return self->v; }         // ERROR E9001
+    U conv<U>(const Self& self) { return self->v; }         // ERROR E4001
 }
 impl<T> Show for Box<T> { i32 show(const Self& self) { return 1; } }  // ERROR E9001
 impl<A, B> Two<B, A> { void f(const Self& self) {} }         // ERROR E9001
