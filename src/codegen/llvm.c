@@ -14,6 +14,7 @@
 
 #include <llvm-c/Analysis.h>
 #include <llvm-c/BitWriter.h>
+#include <llvm-c/Comdat.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/DebugInfo.h>
 #include <llvm-c/Target.h>
@@ -1651,19 +1652,26 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         g.fn_tys[i] = nova_fn_type(&g, &sh);
         char name[512];
         mangle_in(&g, f->module, f->name, name, sizeof name);
-        if (f->owner) { /* _NC<module>M<Type><method>: replace the item path after the 'M' */
+        if (f->owner_code) { /* _NC<module>M<Type><method>: replace the item path after the 'M' */
             const char *meth = nc_sym_str(&s->strtab, f->name);
             char item[300];
             snprintf(item, sizeof item, "M%zu%s", strlen(meth), meth);
             size_t prefix = strlen(name) - strlen(item);
-            snprintf(name + prefix, sizeof name - prefix, "M%zu%s%zu%s", strlen(f->owner), f->owner, strlen(meth), meth);
+            snprintf(name + prefix, sizeof name - prefix, "M%s%zu%s", f->owner_code, strlen(meth), meth);
         }
         if (f->info->inst_code) { /* an instance of a generic function: _NC...M3maxI3i32E (D-061) */
             size_t k = strlen(name);
             snprintf(name + k, sizeof name - k, "%s", f->info->inst_code);
         }
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
-        LLVMSetLinkage(g.fn_vals[i], f->is_public || f->hidden || f->is_import ? LLVMExternalLinkage : LLVMInternalLinkage);
+        LLVMSetLinkage(g.fn_vals[i], f->is_import                  ? LLVMExternalLinkage
+                                     : f->odr                      ? LLVMLinkOnceODRLinkage
+                                     : f->is_public || f->hidden   ? LLVMExternalLinkage
+                                                                   : LLVMInternalLinkage);
+        if (f->odr && !f->is_import) {
+            LLVMComdatRef cd = LLVMGetOrInsertComdat(g.mod, name);
+            LLVMSetComdat(g.fn_vals[i], cd);
+        }
         if (f->hidden) LLVMSetVisibility(g.fn_vals[i], LLVMHiddenVisibility);
         common_fn_attrs(&g, g.fn_vals[i]);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");

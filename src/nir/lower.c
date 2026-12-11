@@ -1724,8 +1724,16 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         f->is_c = f->info->is_c;
         f->is_import = f->info->is_import || !d->u.fn.body; /* a bound's method has no body (D-061) */
         if (f->is_c) f->is_public = true; /* C symbols are external */
-        if (f->info->generic) f->is_public = false; /* an instance: local to the module for now (D-061) */
-        if (f->info->owner) f->owner = f->info->owner->name; /* mangled as Type.method (NOVAC_ABI.md §7) */
+        /* An instance (D-061): linkonce_odr, so that objects compiled in one
+         * run may share one, e.g. a generic type's destructor (D-065). */
+        if (f->info->generic) {
+            f->is_public = false;
+            f->odr = true;
+        }
+        if (f->info->owner) { /* mangled as Type.method (NOVAC_ABI.md §7) */
+            f->owner = f->info->owner->name;
+            f->owner_code = f->info->owner_code;
+        }
         f->module = f->info->module;
         /* A module with public generic functions lets other objects compile
          * their bodies, which may call its private functions (D-063). */

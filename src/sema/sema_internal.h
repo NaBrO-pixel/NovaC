@@ -62,6 +62,11 @@ typedef struct nc_sema {
     bool lt_elided;
     bool lt_in_field;              /* resolving a field type: no elision */
     const nc_generics *impl_gen;   /* the enclosing `impl<'a> T<'a>`'s parameters */
+    /* `impl<T, U> Pair<T, U>` (D-065): its type parameters, which every
+     * method declared in it takes first; pending_targs binds them. */
+    const nc_sym *impl_tnames;
+    const nc_type *const *impl_tps;
+    uint32_t impl_ntp;
     uint64_t self_lts;             /* the lifetimes `Self` names (bits of impl_gen) */
     bool self_elided;              /* `impl T` for a T with lifetimes: Self's are elided */
     NC_VEC(nc_fn_info *) methods;  /* every method and associated function */
@@ -95,6 +100,10 @@ bool nc_constfn_call(nc_sema *sm, const nc_fn_info *fn, const nc_cval *args, nc_
 
 /* ---- generics (D-061, generics.c) ---- */
 /* The interface named by a bound, or NULL after a diagnostic. */
+/* A type's code in mangled names (NOVAC_ABI.md §7): "5Point", "4PairI3i32E". */
+const char *nc_sema_type_code(nc_sema *sm, const nc_type *t);
+nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site);
+const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp);
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p);
 bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc);
 /* Checks `impl I for T` against I (E4102) and records it. */
@@ -152,6 +161,9 @@ nc_var *nc_scope_declare(nc_sema *sm, nc_sym name, const nc_type *type, bool is_
 nc_fn_info *nc_sema_find_fn(nc_sema *sm, nc_sym name);
 /* A method or associated function of `owner`, or NULL. */
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name);
+/* The same, reporting at `site` a generic impl's bounds that `owner`'s type
+ * arguments do not meet (D-065). */
+nc_fn_info *nc_sema_find_method_at(nc_sema *sm, const nc_type *owner, nc_sym name, nc_span site);
 nc_module_sym *nc_sema_find_module_sym(nc_sema *sm, nc_sym name);
 /* The value of a constexpr, evaluating it on first use (E3005 on cycles). */
 nc_const_info *nc_sema_const(nc_sema *sm, nc_module_sym *ms);

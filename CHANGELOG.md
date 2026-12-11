@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — generic impl blocks (Phase 6, D-065)
+
+- `impl<T: B> Name<T> { ... }`: methods and associated functions of every
+  instance of a generic type, instantiated on use (`c.get()`,
+  `Cell::<i32>.new(5)`), and a generic `drop` that runs for each instance.
+- Instances of generic functions and methods have `linkonce_odr` linkage.
+
 ### Added — interface files (Phase 6, D-064)
 
 - `ncc --emit=nci` writes a module's interface: its declarations with the

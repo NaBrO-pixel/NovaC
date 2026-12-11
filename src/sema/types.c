@@ -332,6 +332,7 @@ bool nc_ty_is_copy(const nc_type *t)
     case NC_TY_STRUCT:
     case NC_TY_UNION:
         if (t->agg->destructor || t->agg->nocopy) return false;
+        if (t->agg->generic && t->agg->generic->destructor) return false; /* impl<T> Name<T> { drop } (D-065) */
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!nc_ty_is_copy(t->agg->fields[i].type)) return false;
         return true;
@@ -397,6 +398,7 @@ bool nc_ty_needs_drop(const nc_type *t)
     case NC_TY_ARRAY: return nc_ty_needs_drop(t->elem);
     case NC_TY_STRUCT:
         if (t->agg->destructor) return true;
+        if (t->agg->generic && t->agg->generic->destructor) return true;
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (nc_ty_needs_drop(t->agg->fields[i].type)) return true;
         return false;

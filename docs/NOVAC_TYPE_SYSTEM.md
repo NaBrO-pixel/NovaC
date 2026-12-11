@@ -491,11 +491,24 @@ fields. Type arguments of a generic function are inferred through them:
 instance (`impl Pair<i32, i32> { ... }`); an instance whose fields are
 FFI-safe may cross `extern "C"` (NOVAC_ABI.md §11.2–11.3).
 
+**Implemented (Phase 6, D-065): generic impl blocks.**
+`impl<A: B1, B> Pair<A, B> { ... }` gives methods to every instance of
+`Pair`. The target names the impl's type parameters once each, in order;
+other targets (`impl<T> Pair<T, i32>`, `impl<A, B> Pair<B, A>`,
+`impl<T> Plain`) are planned (E9001), as are generic `impl I for` blocks.
+Each method is a generic function in the impl's parameters: its body is
+checked once, with `Self` = `Pair<A, B>`, and `p.m()`, `p->m()` or
+`Pair::<i32, u8>.f()` on an instance instantiates it with that
+instance's arguments, which must meet the impl's bounds (E4100). A
+`drop` in a generic impl is the destructor of every instance: an instance
+is never Copy and runs its own instance of `drop`. A method name may be
+declared once across the generic and concrete impls of a type (E3002).
+Instances of generic functions and methods have `linkonce_odr` linkage.
+
 Planned: lifetime parameters on generic types (`struct View<'a, T>`,
-E9001), constant parameters (`constexpr usize N`, E9001), generic methods
-and `impl` blocks over all instances (`impl<T> Pair<T, T>`), operator
-interfaces, type arguments holding references, cross-module instances
-with `linkonce_odr`.
+E9001), constant parameters (`constexpr usize N`, E9001), methods with
+type parameters of their own, the impl targets above, operator
+interfaces, type arguments holding references.
 
 ### 7.1 Interfaces (Provisional, D-033)
 

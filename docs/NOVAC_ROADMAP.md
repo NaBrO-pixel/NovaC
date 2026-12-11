@@ -234,7 +234,7 @@ compile-time-checked formatting.
 functions (D-059), C header generation for exports (D-060), generic
 functions and interfaces (D-061), generic structs and unions (D-062),
 modules and imports from source (D-063), `.nci` interface files and the
-link-time interface check (D-064). Remaining: `public import` and shared
+link-time interface check (D-064), generic impl blocks (D-065). Remaining: `public import` and shared
 instances (F-512), the rest of the generics list (F-510), the libraries
 and formatting.
 

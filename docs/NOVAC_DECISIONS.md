@@ -1507,6 +1507,38 @@ checked). Only direct imports are checked. `public import` and shared
 
 ---
 
+## D-065 — Generic impl blocks: methods are generic functions in the impl's parameters
+
+**Context.** F-510: a library type such as `Cell<T>` or `Vec<T>` needs
+methods for every instance, and generic types need destructors.
+
+**Alternatives.** (1) Instantiate the whole impl block per instance: every
+method is declared and checked even when unused, and an error in one
+method is reported once per instance. (2) Each method is a generic
+function whose type parameters are the impl's, instantiated on first use
+through an instance, with `Self` bound to that instance, exactly as D-061
+instantiates functions. (3) Only allow concrete-instance impls (the D-062
+state): no library containers.
+
+**Decision.** (2). `impl<T...> Name<T...>` requires the target to name the
+impl's type parameters once each, in order, so an instance's type
+arguments are the method's. Method lookup on an instance that has no
+concrete method of that name instantiates the generic impl's (bounds
+checked at the call, E4100). A generic `drop` makes every instance non-Copy
+and is instantiated for each concrete instance after the module's
+instance bodies are checked. Associated functions are called as
+`Name::<T>.f(...)`, the turbofish of generic calls. Instances (of
+functions and methods) become `linkonce_odr` in a COMDAT group: an
+instance's destructor is shared by every module of a run that drops the
+type, and objects compiled separately deduplicate equal instances.
+
+**Consequences.** Generic `impl I for T`, other target shapes, and methods
+with their own type parameters stay planned (E9001). A method of a
+generic impl used only inside another generic body is checked for that
+body's parameters (an analysis-only instance) and never emitted.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

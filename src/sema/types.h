@@ -78,6 +78,7 @@ struct nc_aggregate {
     bool opaque;     /* `struct Name;`: no fields, no size */
     bool packed;     /* @packed */
     bool nocopy;     /* @nocopy: moves even if every field is Copy (D-014) */
+    bool drop_done;  /* instance: its generic impl's destructor instantiated (D-065) */
     uint32_t nlifetimes; /* lifetime parameters (D-055) */
     bool has_refs;   /* a field holds a reference (D-055) */
     struct nc_fn_info *destructor; /* `void drop(Self& self)` in an impl block, or NULL */

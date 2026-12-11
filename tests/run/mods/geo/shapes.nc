@@ -32,3 +32,12 @@ i32 scale() {
 }
 public T pick<T: Copy>(bool first, T a, T b) { return first && scale() == 1 ? a : b; }
 public i32 shown<T: Show>(const T& v) { return v->show() + scale() - 1; }
+
+// A generic impl (D-065): its methods are instantiated in importers'
+// objects; `swap` calls the private `scale`.
+public struct Boxed<T> { public T v; }
+impl<T: Copy> Boxed<T> {
+    public Boxed<T> of(T v) { return Boxed<T>{v}; }
+    public T get(const Self& self) { return scale() == 1 ? self->v : self->v; }
+    T hidden_get(const Self& self) { return self->v; }
+}

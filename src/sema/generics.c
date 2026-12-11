@@ -223,14 +223,21 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
     }
     sbuf name = {0}, mcode = {0};
     sm_strtab = sm->s;
-    put(&name, "%s<", nc_sema_sym(sm, g->decl->u.fn.name));
-    put(&mcode, "I");
-    for (uint32_t k = 0; k < g->ntparams; k++) {
-        put(&name, "%s%s", k ? ", " : "", nc_type_name(targs[k]));
-        code(&mcode, targs[k]);
+    /* A method of a generic impl (D-065): `Pair<i32>.first`, mangled
+     * through its owner's code alone. */
+    const nc_type *self = g->in_generic_impl ? nc_sema_subst(sm, g->owner, g->targs, targs, g->ntparams) : NULL;
+    if (self) {
+        put(&name, "%s.%s", nc_type_name(self), nc_sema_sym(sm, g->decl->u.fn.name));
+    } else {
+        put(&name, "%s<", nc_sema_sym(sm, g->decl->u.fn.name));
+        put(&mcode, "I");
+        for (uint32_t k = 0; k < g->ntparams; k++) {
+            put(&name, "%s%s", k ? ", " : "", nc_type_name(targs[k]));
+            code(&mcode, targs[k]);
+        }
+        put(&name, ">");
+        put(&mcode, "E");
     }
-    put(&name, ">");
-    put(&mcode, "E");
     uint32_t depth = caller->cur_fn && caller->cur_fn->generic ? caller->cur_fn->inst_depth + 1 : 1;
     if (depth > MAX_INST_DEPTH) {
         nc_diag_error(NC_DIAG(sm), site, "E4103", "instantiating '%s' nests generic instances more than %d deep", name.p,
@@ -244,10 +251,13 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
     nc_decl *d = nc_ast_clone_decl(&sm->s->arena, g->pristine);
     /* Declare it as a free function, whatever is being checked now. */
     nc_sema saved = *sm;
-    sm->self_type = NULL;
-    sm->impl_gen = NULL;
+    sm->self_type = self;
+    sm->impl_gen = self ? &g->decl->u.fn.impl->u.impl.gen : NULL;
     sm->self_lts = 0;
     sm->self_elided = false;
+    sm->impl_tnames = self ? g->tnames : NULL;
+    sm->impl_tps = self ? g->targs : NULL;
+    sm->impl_ntp = self ? g->ntparams : 0;
     sm->lt_scope = NULL;
     sm->declaring_sig = false;
     sm->no_register = true;
@@ -264,7 +274,9 @@ static nc_fn_info *instantiate(nc_sema *caller, nc_fn_info *g, const nc_type **t
 
     f->generic = g;
     f->inst_name = nc_arena_strndup(&sm->s->arena, name.p, name.len);
-    f->inst_code = nc_arena_strndup(&sm->s->arena, mcode.p, mcode.len);
+    f->inst_code = mcode.p ? nc_arena_strndup(&sm->s->arena, mcode.p, mcode.len) : NULL;
+    /* Requested by a generic body for its own parameters: checked, never emitted. */
+    for (uint32_t k = 0; k < g->ntparams; k++) f->analysis_only |= nc_ty_has_param(targs[k]);
     f->inst_site = site;
     f->inst_depth = depth;
     free(name.p);
@@ -394,6 +406,27 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
         callee->type = nc_ty_error(); /* as for any function name */
     }
     return f;
+}
+
+const char *nc_sema_type_code(nc_sema *sm, const nc_type *t)
+{
+    sbuf b = {0};
+    sm_strtab = sm->s;
+    code(&b, t);
+    const char *r = nc_arena_strndup(&sm->s->arena, b.p, b.len);
+    free(b.p);
+    return r;
+}
+
+/* The method `g` of `impl<T...> Name<T...>` for `owner`, an instance of
+ * Name (D-065); NULL after reporting a type argument without the bounds
+ * the impl requires. */
+nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site)
+{
+    const nc_type **targs = nc_arena_memdup(&sm->s->arena, owner->agg->targs, g->ntparams * sizeof *targs);
+    for (uint32_t k = 0; k < g->ntparams; k++)
+        if (!check_targ(sm, g, k, targs[k], site)) return NULL;
+    return instantiate(sm, g, targs, site);
 }
 
 /* ---- interface implementations ------------------------------------------------------------- */
@@ -545,6 +578,23 @@ void nc_sema_check_ifaces(nc_sema *sm)
 
 /* ---- generic structs and unions (D-062) ---------------------------------------------------- */
 
+/* A type parameter as an NC_TY_PARAM type with its bounds. */
+const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
+{
+    nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
+    if (gp->nbounds) {
+        nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
+        for (uint32_t b = 0; b < gp->nbounds; b++) {
+            nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
+            if (!ifc) continue;
+            if (ifc->is_copy) pt->param_copy = true;
+            bounds[pt->nbounds++] = ifc;
+        }
+        pt->bounds = bounds;
+    }
+    return pt;
+}
+
 /* The type parameters of a generic aggregate, as NC_TY_PARAM types with
  * their bounds (resolved once every interface is known). */
 static void agg_params(nc_sema *sm, nc_aggregate *g)
@@ -557,19 +607,8 @@ static void agg_params(nc_sema *sm, nc_aggregate *g)
     for (uint32_t i = 0; i < gen->n; i++) {
         const nc_generic_param *gp = &gen->params[i];
         if (gp->kind != NC_GP_TYPE) continue;
-        nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
-        if (gp->nbounds) {
-            nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
-            for (uint32_t b = 0; b < gp->nbounds; b++) {
-                nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
-                if (!ifc) continue;
-                if (ifc->is_copy) pt->param_copy = true;
-                bounds[pt->nbounds++] = ifc;
-            }
-            pt->bounds = bounds;
-        }
         g->tnames[k] = gp->name;
-        g->targs[k++] = pt;
+        g->targs[k++] = nc_sema_new_param(sm, gp);
     }
 }
 

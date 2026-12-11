@@ -595,7 +595,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E6001", "`unsafe` functions are not allowed in a safe module");
         nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
     }
-    bool gen_ok = nc_sema_check_generics(sm, &d->u.fn.gen, "generic functions", !d->u.fn.impl);
+    bool gen_ok = nc_sema_check_generics(sm, &d->u.fn.gen, d->u.fn.impl ? "generic methods" : "generic functions",
+                                         !d->u.fn.impl);
     /* Type parameters (D-061): NC_TY_PARAM types for the generic function,
      * the type arguments for an instance. */
     const nc_type *const *targs = sm->pending_targs;
@@ -607,7 +608,15 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     bool tp_error = ntp && (!gen_ok || d->u.fn.impl);
     nc_sym *tnames = NULL;
     const nc_type **tps = NULL;
-    if (ntp) {
+    uint32_t impl_ntp = d->u.fn.impl ? sm->impl_ntp : 0;
+    if (impl_ntp && !tp_error) {
+        /* A method of a generic impl (D-065): generic in the impl's type
+         * parameters. Its own would come after them: not implemented. */
+        ntp = impl_ntp;
+        tnames = nc_arena_memdup(&sm->s->arena, sm->impl_tnames, ntp * sizeof *tnames);
+        tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
+        for (uint32_t i = 0; i < ntp; i++) tps[i] = targs ? targs[i] : sm->impl_tps[i];
+    } else if (ntp) {
         tnames = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tnames);
         tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
         uint32_t k = 0;
@@ -665,6 +674,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->home = sm;
     fn->module = &sm->path;
     fn->owner = d->u.fn.impl ? sm->self_type : NULL;
+    if (fn->owner && fn->owner->kind != NC_TY_PARAM) fn->owner_code = nc_sema_type_code(sm, fn->owner);
     fn->is_c = is_c;
     fn->is_import = is_c && is_import;
     fn->overflow_wrap = wrap;
@@ -673,6 +683,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     fn->tnames = tnames;
     fn->targs = tps;
     fn->is_generic = ntp && !targs && !tp_error;
+    fn->in_generic_impl = impl_ntp > 0;
     if (fn->is_generic) fn->pristine = nc_ast_clone_decl(&sm->s->arena, d);
     fn->analysis_only = fn->is_generic || (fn->owner && fn->owner->kind == NC_TY_PARAM);
     if (is_c) {
@@ -760,7 +771,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     }
     d->u.fn.info = fn;
     d->sema = fn;
-    if (fn->is_generic) /* what the bounds promise, as methods of the parameters */
+    if (fn->is_generic && !impl_ntp) /* what the bounds promise, as methods of the parameters (declare_impl: the impl's) */
         for (uint32_t i = 0; i < ntp; i++)
             for (uint32_t b = 0; b < tps[i]->nbounds; b++) nc_sema_declare_bound_methods(sm, tps[i], tps[i]->bounds[b]);
     return fn;
@@ -858,7 +869,34 @@ static void check_isolated(nc_sema *sm, nc_fn_info *fn)
     }
 }
 
+static void check_instance_bodies(nc_sema *sm);
+
 void nc_sema_check_instances(nc_sema *sm)
+{
+    for (bool again = true; again;) {
+        again = false;
+        check_instance_bodies(sm);
+        /* The destructor of each instance of a generic type whose generic
+         * impl has one (D-065); instantiating it may create more instances. */
+        for (unsigned m = 0; m < sm->s->nsemas; m++) {
+            nc_sema *mod = sm->s->semas[m];
+            for (size_t i = 0; i < mod->msyms.len; i++) {
+                if (mod->msyms.data[i].kind != NC_MSYM_AGGREGATE) continue;
+                nc_aggregate *g = mod->msyms.data[i].info;
+                if (!g || !g->is_generic || !g->destructor) continue;
+                for (size_t k = 0; k < g->instances.len; k++) {
+                    nc_aggregate *a = g->instances.data[k];
+                    if (a->drop_done || nc_ty_has_param(a->type)) continue;
+                    a->drop_done = true;
+                    a->destructor = nc_sema_impl_method(sm, g->destructor, a->type, a->span);
+                    again = true;
+                }
+            }
+        }
+    }
+}
+
+static void check_instance_bodies(nc_sema *sm)
 {
     for (size_t i = 0; i < sm->instances.len; i++) {
         nc_fn_info *f = sm->instances.data[i];
@@ -916,7 +954,45 @@ static bool via_public_iface(const nc_sema *sm, const nc_fn_info *f)
     return false;
 }
 
+static nc_fn_info *find_concrete_method(nc_sema *sm, const nc_type *owner, nc_sym name);
+
+static bool method_visible(nc_sema *sm, const nc_fn_info *f)
+{
+    if (f->home == sm) return true;
+    /* In an instance, the methods called are those its bounds promise,
+     * which the generic's definition checked. */
+    bool in_instance = sm->cur_fn && sm->cur_fn->generic;
+    return f->decl->is_public || in_instance || via_public_iface(sm, f);
+}
+
 nc_fn_info *nc_sema_find_method(nc_sema *sm, const nc_type *owner, nc_sym name)
+{
+    return nc_sema_find_method_at(sm, owner, name, NC_NO_SPAN);
+}
+
+/* The method `name` of a generic impl of the generic type `g` (D-065). */
+static nc_fn_info *generic_method_named(nc_sema *sm, const nc_aggregate *g, nc_sym name)
+{
+    for (unsigned k = 0; k < sm->s->nsemas; k++) {
+        nc_sema *mod = sm->s->semas[k];
+        for (size_t i = 0; i < mod->methods.len; i++) {
+            nc_fn_info *f = mod->methods.data[i];
+            if (f->in_generic_impl && f->is_generic && f->decl->u.fn.name == name && f->owner->agg->generic == g) return f;
+        }
+    }
+    return NULL;
+}
+
+nc_fn_info *nc_sema_find_method_at(nc_sema *sm, const nc_type *owner, nc_sym name, nc_span site)
+{
+    nc_fn_info *f = find_concrete_method(sm, owner, name);
+    if (f || !(nc_ty_is_struct(owner) || nc_ty_is_union(owner)) || !owner->agg->generic) return f;
+    /* A method of `impl<T> Name<T>`, instantiated for this Name (D-065). */
+    nc_fn_info *g = generic_method_named(sm, owner->agg->generic, name);
+    return g && method_visible(sm, g) ? nc_sema_impl_method(sm, g, owner, site) : NULL;
+}
+
+static nc_fn_info *find_concrete_method(nc_sema *sm, const nc_type *owner, nc_sym name)
 {
     for (size_t i = 0; i < sm->methods.len; i++)
         if (sm->methods.data[i]->owner == owner && sm->methods.data[i]->decl->u.fn.name == name) return sm->methods.data[i];
@@ -974,7 +1050,32 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
             return;
         }
     }
-    if (!nc_sema_check_generics(sm, &d->u.impl.gen, "generic impl blocks", false)) return;
+    if (!nc_sema_check_generics(sm, &d->u.impl.gen, "generic impl blocks", true)) return;
+    /* `impl<T: B> Name<T>` (D-065): the type parameters, in scope for the
+     * target and every method. */
+    uint32_t ntp = 0;
+    for (uint32_t i = 0; i < d->u.impl.gen.n; i++) ntp += d->u.impl.gen.params[i].kind == NC_GP_TYPE;
+    nc_sym *tnames = NULL;
+    const nc_type **tps = NULL;
+    if (ntp) {
+        if (ifc) {
+            nc_diag_error(NC_DIAG(sm), d->u.impl.gen.span, "E9001",
+                          "generic `impl I for T` blocks are not implemented in this version (Phase 6)");
+            return;
+        }
+        tnames = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tnames);
+        tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < d->u.impl.gen.n; i++) {
+            const nc_generic_param *gp = &d->u.impl.gen.params[i];
+            if (gp->kind != NC_GP_TYPE) continue;
+            tnames[k] = gp->name;
+            tps[k++] = nc_sema_new_param(sm, gp);
+        }
+        sm->tp_names = tnames;
+        sm->tp_types = tps;
+        sm->ntp = ntp;
+    }
     bool c;
     sm->lt_scope = &d->u.impl.gen;
     sm->lt_used = 0;
@@ -983,7 +1084,29 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     sm->lt_scope = NULL;
     uint64_t self_lts = sm->lt_used;
     bool self_elided = sm->lt_elided;
+    sm->tp_names = NULL;
+    sm->tp_types = NULL;
+    sm->ntp = 0;
     if (nc_ty_is_error(t)) return;
+    if (ntp) {
+        /* The target names every type parameter once, in order. */
+        bool shape = (nc_ty_is_struct(t) || nc_ty_is_union(t)) && t->agg->generic && t->agg->ntparams == ntp;
+        for (uint32_t i = 0; shape && i < ntp; i++) shape = t->agg->targs[i] == tps[i];
+        if (!shape) {
+            nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E9001",
+                          "a generic impl block must be for a generic type with its type parameters in order "
+                          "(`impl<T, U> Name<T, U>`); others are not implemented in this version (Phase 6)");
+            return;
+        }
+        if (t->agg->home != sm) {
+            nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
+                          "methods can only be given to a struct, union or enum declared in this module, not '%s'",
+                          nc_type_name(t));
+            return;
+        }
+        for (uint32_t i = 0; i < ntp; i++)
+            for (uint32_t b = 0; b < tps[i]->nbounds; b++) nc_sema_declare_bound_methods(sm, tps[i], tps[i]->bounds[b]);
+    }
     if (!nc_ty_is_struct(t) && !nc_ty_is_union(t) && !nc_ty_is_enum(t)) {
         nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
                       "methods can only be given to a struct, union or enum declared in this module, not '%s'",
@@ -998,6 +1121,9 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     sm->impl_gen = &d->u.impl.gen;
     sm->self_lts = self_lts;
     sm->self_elided = self_elided;
+    sm->impl_tnames = tnames;
+    sm->impl_tps = tps;
+    sm->impl_ntp = ntp;
     for (uint32_t i = 0; i < d->u.impl.nitems; i++) {
         nc_decl *m = d->u.impl.items[i];
         if (m->u.fn.has_extern) {
@@ -1005,7 +1131,10 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
                           "extern \"C\" methods are not implemented in this version; declare a free function");
             continue;
         }
-        nc_fn_info *prev = nc_sema_find_method(sm, t, m->u.fn.name);
+        /* Also one of every instance's: a generic impl's (D-065). */
+        nc_fn_info *prev = find_concrete_method(sm, t, m->u.fn.name);
+        if (!prev && (nc_ty_is_struct(t) || nc_ty_is_union(t)) && t->agg->generic)
+            prev = generic_method_named(sm, t->agg->generic, m->u.fn.name);
         if (prev) {
             nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E3002", "'%s' already has a method named '%s'", nc_type_name(t),
                           nc_sema_sym(sm, m->u.fn.name));
@@ -1013,9 +1142,16 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
             continue;
         }
         nc_fn_info *fn = declare_function(sm, m);
-        if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) declare_destructor(sm, t, fn);
+        if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) {
+            declare_destructor(sm, t, fn);
+            /* Every instance of the type has one: an instance of it (D-065). */
+            if (ntp && t->agg->destructor == fn) t->agg->generic->destructor = fn;
+        }
         if (m->u.fn.body) nc_vec_push(to_check, fn);
     }
+    sm->impl_tnames = NULL;
+    sm->impl_tps = NULL;
+    sm->impl_ntp = 0;
     sm->self_type = NULL;
     sm->impl_gen = NULL;
     sm->self_lts = 0;
@@ -1188,6 +1324,7 @@ uint32_t nc_sema_imported_modules(const nc_sema *sm, const nc_sema **out, uint32
 void nc_sema_free(nc_sema *sm)
 {
     for (size_t i = 0; i < sm->fns.len; i++) nc_vec_free(&sm->fns.data[i]->instances);
+    for (size_t i = 0; i < sm->methods.len; i++) nc_vec_free(&sm->methods.data[i]->instances);
     nc_vec_free(&sm->instances);
     nc_vec_free(&sm->inst_decls);
     for (size_t i = 0; i < sm->msyms.len; i++)

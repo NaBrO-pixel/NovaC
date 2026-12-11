@@ -225,14 +225,17 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
   `F` function pointer (`FC` with `@callconv(c)`), its result and
   parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`.
-  Instances have internal linkage until modules exist.
+  Instances have `linkonce_odr` linkage in a COMDAT group of their own
+  name (D-065), so objects that compile the same instance share one. A
+  method of a generic impl's instance is mangled through its owner's code:
+  `Cell<i32>.get` → `_NC6gimplsM4CellI3i32E3get`.
 
 - Implemented (D-063): a module that declares a `public` generic function
   gives its private functions and statics external linkage with `hidden`
   visibility, since instances compiled in importers' objects may call
   them; otherwise they are `internal`. An instance of another module's
-  generic function is compiled into the importer's object with internal
-  linkage and that module's mangled name (`_NC3geo6shapesM4pickI3i32E`).
+  generic function is compiled into the importer's object with
+  `linkonce_odr` linkage and that module's mangled name (`_NC3geo6shapesM4pickI3i32E`).
 - Private (non-`public`) functions get LLVM `internal` linkage, unless
   referenced from a `public` generic or inline body exported through an
   `.nci` file, in which case they get external linkage with hidden

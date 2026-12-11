@@ -75,6 +75,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-509 | Generic structs and unions: type parameters with bounds, instances as distinct aggregates, inference through instances, instances in C headers (D-062; E4100, E4101, E4104) | Implemented | 6 | `tests/run/generic_structs.nc`, `tests/diag/generic_structs.nc` |
 | F-500 | Modules and imports from source (D-019, D-063): `import a.b;`, `as`, `.{x, y as z}`, qualified types, values, enumerators, interfaces and generics of other modules, private items and fields (E3030–E3034), `--module-path`/`-I`, compiling imported modules into an executable, separate compilation with `-c` and linking objects | Implemented | 6 | `tests/run/modules.nc`, `tests/diag/modules.nc`, `tests/diag/modules_use.nc`, `tests/diag/parse_imports.nc`, `tests/parse/imports.nc`, module cases in `tests/run_tests.py` |
 | F-513 | `.nci` interface files (D-064): `--emit=nci`, importing a module from its interface alone (E3035), the interface hash symbols and E8010 at link, interface methods visible with their public interface | Implemented | 6 | `tests/driver/nci_main.nc` and the interface cases in `tests/run_tests.py`, `tests/diag/modules_use.nc`, `tests/run/modules.nc` |
+| F-514 | Generic impl blocks (D-065): `impl<T: B> Name<T>` methods instantiated per instance, `Name::<T>.f()`, generic destructors, `linkonce_odr` instances | Implemented | 6 | `tests/run/generic_impls.nc`, `tests/diag/generic_impls.nc`, `tests/run/modules.nc` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -98,8 +99,8 @@ Known limitations (each is a later phase's feature, not a defect):
 | ID | Feature | Status | Phase | Reference |
 | --- | --- | --- | --- | --- |
 | F-312 | Pointers to unsafe functions and methods, variadic function types (nullable ones: F-502) | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
-| F-512 | `public import` re-exports, `linkonce_odr` instances shared between objects (the `.nci` interfaces and E8010 of the original F-512 are F-513) | Planned | 6 | NOVAC_COMPILER_ARCHITECTURE.md §8 |
-| F-510 | Constant generic parameters, generic methods and `impl` blocks over all instances, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
+| F-512 | `public import` re-exports (the `.nci` interfaces and E8010 of the original F-512 are F-513; `linkonce_odr` instances, F-514) | Planned | 6 | NOVAC_COMPILER_ARCHITECTURE.md §8 |
+| F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core`, `alloc`, `std` libraries (initial) | Planned | 6 | D-021 |
 | F-508 | Compile-time-checked formatting | Planned | 6 | NOVAC_SPEC.md §13.1 |
 | F-600 | Freestanding targets (x86-64, AArch64, RISC-V) | Planned | 7 | NOVAC_ABI.md §2 |

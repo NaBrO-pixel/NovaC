@@ -22,6 +22,7 @@ nc_nir_fn *nc_nir_fn_for(nc_nir_module *m, nc_fn_info *info)
     f->is_c = info->is_c;
     f->is_import = true;
     f->owner = info->owner ? info->owner->name : NULL;
+    f->owner_code = info->owner_code;
     f->module = info->module;
     m->fns = nc_xrealloc(m->fns, (m->nfns + 1) * sizeof *m->fns);
     m->fns[m->nfns++] = f;

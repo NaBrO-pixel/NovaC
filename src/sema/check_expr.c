@@ -687,6 +687,20 @@ static const nc_type *check_name(nc_sema *sm, nc_expr *e)
  * (`Color.Red`, `sizeof(Point)`), else NULL. */
 static const nc_type *name_as_type(nc_sema *sm, nc_expr *e)
 {
+    if (e->kind == NC_E_GENERIC) { /* `Cell::<i32>.new(x)`: an instance of a generic type (D-065) */
+        nc_expr *b = e->u.generic.base;
+        qualify(sm, b);
+        nc_module_sym *ms = NULL;
+        if (b->kind == NC_E_NAME && b->module) ms = nc_sema_expr_msym(sm, b, false);
+        else if (b->kind == NC_E_NAME && !nc_scope_lookup(sm, b->u.name)) ms = nc_sema_find_module_sym(sm, b->u.name);
+        if (!ms || ms->kind != NC_MSYM_AGGREGATE || !ms->info || !((nc_aggregate *)ms->info)->is_generic) return NULL;
+        nc_type_expr te = {0};
+        te.kind = NC_TE_PATH;
+        te.span = e->span;
+        te.u.path.args = e->u.generic.args;
+        te.u.path.nargs = e->u.generic.nargs;
+        return nc_sema_generic_type(sm, ms->info, &te);
+    }
     qualify(sm, e);
     if (e->kind == NC_E_NAME && e->module) {
         nc_module_sym *qms = nc_sema_expr_msym(sm, e, false);
@@ -2098,7 +2112,12 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
     bool arrow = callee->kind == NC_E_ARROW;
     const nc_type *tt = arrow ? NULL : name_as_type(sm, callee->u.member.base);
     if (tt) { /* T.f(...): an associated function, or a method with an explicit receiver */
-        nc_fn_info *fn = nc_sema_find_method(sm, tt, name);
+        unsigned errors = sm->s->diag.errors;
+        nc_fn_info *fn = nc_sema_find_method_at(sm, tt, name, callee->u.member.name_span);
+        if (!fn && sm->s->diag.errors != errors) { /* a generic impl's bounds unmet, reported */
+            check_args_unbound(sm, e);
+            return true;
+        }
         if (!fn) {
             nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no associated function named '%s'",
                           nc_type_name(tt), mname);
@@ -2151,7 +2170,12 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         check_args_unbound(sm, e);
         return true;
     }
-    nc_fn_info *fn = nc_sema_find_method(sm, owner, name);
+    unsigned errors = sm->s->diag.errors;
+    nc_fn_info *fn = nc_sema_find_method_at(sm, owner, name, callee->u.member.name_span);
+    if (!fn && sm->s->diag.errors != errors) { /* a generic impl's bounds unmet, reported */
+        check_args_unbound(sm, e);
+        return true;
+    }
     if (fn && is_destructor(fn)) {
         destructor_call(sm, callee->u.member.name_span, owner);
         check_args_unbound(sm, e);

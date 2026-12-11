@@ -210,7 +210,9 @@ typedef struct nc_nir_fn {
     bool is_public;
     bool is_c;                 /* the C calling convention, symbol info->symbol */
     bool is_import;            /* defined in C: no blocks */
-    const char *owner;         /* a method's impl type, for the symbol, or NULL */
+    const char *owner;         /* a method's impl type, for dumps, or NULL */
+    const char *owner_code;    /* its code in the symbol: "5Point", "4PairI3i32E" (D-065) */
+    bool odr;                  /* an instance: linkonce_odr, shared between objects (D-065) */
     const nc_path *module;     /* its module path, for the symbol (D-063) */
     bool hidden;               /* private, but used from other objects: hidden visibility */
     const nc_type *ret;
