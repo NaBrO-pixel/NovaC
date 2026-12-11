@@ -58,6 +58,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-610 | `@align(N)` on statics (on structs and fields: planned), `@noreturn` on functions and imports (E4061) | Implemented | 5 (D-048) | `tests/codegen/align.nc`, `tests/diag/align.nc`, `tests/run/noreturn.nc`, `tests/codegen/noreturn.nc`, `tests/diag/noreturn.nc` |
 | F-611 | NovarisOS migration harness: kernel modules ported to NovaC are built into NovarisOS, which must pass its own amd64 boot test (`make novarisos-test`) | Implemented | 5 (D-048) | `tests/novarisos/`, docs/NOVARISOS_MIGRATION.md |
 | F-406 | `impl` blocks, methods with `Self` / `const Self&` / `Self&` receivers and auto-referencing, associated functions, `Self` (destructors: F-401) | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/methods.nc`, `tests/parse/impl.nc`, `tests/nir/methods.nc`, `tests/codegen/methods.nc` |
+| F-704 | Benchmark suite: six paired NovaC/C workloads built by ncc, clang and gcc; time, stripped size, peak RSS, compile time, ncc/clang ratio (D-075) | Implemented | 8 | `bench/run.py --smoke` in the driver cases of `tests/run_tests.py`; `bench/RESULTS.md` |
 | F-409 | References `T&` / `const T&` as parameters, `&x` / `&mut x` arguments, `*r`, `r->f`, reference-to-pointer conversion, and the call-site borrow check (E5011, E5012) of D-047; general references follow with F-400 | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/borrow_call.nc` |
 | F-400 | References as locals and results, rebinding, and the non-lexical borrow checker on NIR: loans, reborrows, two-phase receiver borrows, moves and writes while borrowed (E5010, E5011, E5012), locals and temporaries outliving their storage (E5020), returned references to locals (E5021); D-054. Slices: Phase 6 | Implemented | 5 | `tests/run/borrows.nc`, `tests/diag/borrows.nc`, `tests/diag/borrows_flow.nc` |
 | F-403 | Lifetime elision: a returned reference borrows from the one reference parameter (E5022 otherwise) | Implemented | 5 | `tests/diag/borrow_elision.nc` |
@@ -88,6 +89,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-701 | Built-in `Send` and `Sync` bounds inferred structurally; `@unsafe_impl(Send, Sync)`; E4100/E4104/E6001. Planned: `Sync` required of statics and interrupt-handler state | Implemented | 8 | `tests/diag/send_sync.nc`, `tests/diag/unsafe_impl_safe.nc`, `tests/unit/test_types.c` |
 | F-702 | `std.thread` (`spawn` with a `Send` argument, `join`, `yield_now`, `sleep_ms`) and `std.sync` (`mutex`, `condvar` on futexes) on Linux; `ptr_read`/`ptr_write`; `f::<T>` as a function value (D-072). Planned: `mutex<T>` with a guard, `rwlock`, `once`, fallible spawn, NovarisOS | Implemented | 8 | `tests/run/threads.nc`, `tests/run/ptr_read_write.nc`, `tests/diag/threads.nc`, `tests/diag/thread_join_twice.nc` |
 | F-703 | `-flto` (full LTO of a program's NovaC code inside ncc, NovaC symbols internalised), `-fprofile-generate` and `-fprofile-use=<file>` with LLVM's IR instrumentation (D-073). Planned: `-flto=thin`, cross-language LTO, sampling PGO | Implemented | 8 | driver cases in `tests/run_tests.py` (`tests/driver/lto_main.nc`, `tests/driver/pgo.nc`), every run test also built with `-O2 -flto` |
+| F-705 | `noalias`, `nonnull`, `align`, `dereferenceable` on `T&` parameters, plus `readonly` on `const T&` unless interior-mutable (D-074). Planned: scoped alias metadata inside function bodies | Implemented | 8 | `tests/codegen/noalias.nc`, `tests/codegen/noalias_O0.nc`, `tests/codegen/methods.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
 calls to and from C (F-303 to F-305), and static NovarisOS executables
@@ -114,7 +116,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core` beyond `core.fmt` (`core.mem`, `core.num`, `core.ffi` as a module), `alloc`, `std` beyond `std.io` | Planned | 6 | D-021 |
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |
-| F-704 | Benchmark suite vs GCC and Clang | Planned | 8 | NOVAC_COMPILER_ARCHITECTURE.md §12 |
 | F-800 | JSON diagnostics | Planned | 9 | NOVAC_COMPILER_ARCHITECTURE.md §6 |
 | F-801 | Reproducible builds | Planned | 9 | NOVAC_ROADMAP.md Phase 9 |
 | F-803 | C header binding generator (separate tool, libclang) | Planned | 9 | D-004 |

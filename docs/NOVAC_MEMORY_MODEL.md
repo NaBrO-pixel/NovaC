@@ -294,6 +294,12 @@ Code in an `unsafe` context must ensure that:
 - pointer arithmetic stays within one allocation (or one past its end);
 - no data race (§8) is introduced.
 
+These obligations are what code generation relies on: reference
+parameters are `noalias` (and shared ones of types without interior
+mutability `readonly`) for the duration of each call (D-074), so a
+reference that breaks §4.1 can make the program miscompile, not merely
+misbehave at run time.
+
 **Provenance.** Raw pointers carry the provenance of the allocation they
 were derived from (LLVM's model). `addr(p)` exposes the provenance;
 `ptr_from_addr` produces a pointer that may use any exposed provenance.

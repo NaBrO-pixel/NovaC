@@ -1056,6 +1056,36 @@ static LLVMTypeRef nova_fn_type(cg *g, const fn_shape *f)
     return ty;
 }
 
+/* What the borrow rules let LLVM assume of a reference parameter of a
+ * NovaC-convention function, for the duration of the call (D-074;
+ * NOVAC_MEMORY_MODEL.md §4.1, §6.2): it is non-null, aligned and
+ * dereferenceable; an exclusive `T&` is the only way the callee reaches its
+ * place (`noalias`); a shared `const T&` place is not written by anyone
+ * (`noalias readonly`) unless its type is interior-mutable (D-070), whose
+ * place other threads and other references may write. */
+static void ref_param_attrs(cg *g, LLVMValueRef fn, const fn_shape *f)
+{
+    unsigned base = indirect(f->ret) ? 2 : 1;
+    for (uint32_t p = 0; p < f->nparams; p++) {
+        const nc_type *t = f->params[p];
+        if (!nc_ty_is_ref(t)) continue;
+        unsigned idx = base + p;
+        const nc_type *e = t->elem;
+        LLVMAddAttributeAtIndex(fn, idx, LLVMCreateEnumAttribute(g->ctx, attr_kind("nonnull"), 0));
+        bool laid_out = nc_ty_is_sized(e) && !((nc_ty_is_struct(e) || nc_ty_is_union(e)) && e->agg->opaque);
+        if (laid_out) {
+            LLVMAddAttributeAtIndex(fn, idx, LLVMCreateEnumAttribute(g->ctx, attr_kind("align"), nc_ty_align(e)));
+            uint64_t size = nc_ty_size(e);
+            if (size)
+                LLVMAddAttributeAtIndex(fn, idx, LLVMCreateEnumAttribute(g->ctx, attr_kind("dereferenceable"), size));
+        }
+        if (t->pointee_const && nc_ty_is_interior(e)) continue;
+        LLVMAddAttributeAtIndex(fn, idx, LLVMCreateEnumAttribute(g->ctx, attr_kind("noalias"), 0));
+        if (t->pointee_const)
+            LLVMAddAttributeAtIndex(fn, idx, LLVMCreateEnumAttribute(g->ctx, attr_kind("readonly"), 0));
+    }
+}
+
 /* Attributes of a C function, on its declaration or on a call. */
 static void c_attrs(cg *g, const fn_shape *f, const nc_abi_fn *abi, const unsigned *first, LLVMValueRef v, bool call)
 {
@@ -2002,6 +2032,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         naked_attrs(&g, g.fn_vals[i], f->info->naked && !f->is_import);
         interrupt_attrs(&g, g.fn_vals[i], f->info);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
+        if (!f->info->naked && f->info->interrupt == NC_INTR_NONE) ref_param_attrs(&g, g.fn_vals[i], &sh);
     }
     gen_statics(&g); /* after the functions: an initialiser may take one's address */
     gen_iface_symbols(&g);

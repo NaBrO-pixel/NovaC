@@ -473,6 +473,11 @@ for _t in ("x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "x86_64
 
 # -fprofile-generate, a run, llvm-profdata merge, -fprofile-use: the hot
 # branch gets the profile's weights (the program prints the same either way).
+# The benchmark suite (F-704, D-075) at tiny sizes: every workload builds
+# with ncc and the C compilers found, and all print the same result.
+DRIVER_CASES.append((["!run", sys.executable, "bench/run.py", "--smoke", "--ncc", "{ncc}"], 0, [],
+                     "ncc / clang median time"))
+
 # --linker=lld: the C driver with -fuse-ld=lld for a hosted program.
 if shutil.which("ld.lld") and shutil.which("readelf"):
     DRIVER_CASES += [
@@ -512,7 +517,7 @@ def run_driver_cases(ncc):
     tmp = tempfile.mkdtemp(prefix="ncc-driver-")
     os.makedirs(os.path.join(tmp, "ifc", "nlib"))
     for args, status, codes, stdout_text in DRIVER_CASES:
-        args = [a.replace("{tmp}", tmp) for a in args]
+        args = [a.replace("{tmp}", tmp).replace("{ncc}", ncc) for a in args]
         cmd = args[1:] if args and args[0] == "!run" else [ncc] + args
         proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
         name = "ncc " + " ".join(args)

@@ -1825,6 +1825,65 @@ optimised with the NovaC code. ThinLTO, cross-language LTO with
 clang-compiled C and sampling PGO are planned. The profile runtime is a
 dependency of instrumented builds only.
 
+## D-074 — Reference parameters carry `noalias`, and `readonly` when shared
+
+**Context.** Phase 8 lists `noalias` emission: the borrow rules
+(NOVAC_MEMORY_MODEL.md §4.1) promise more than C can say, and LLVM
+optimises loads and stores much better when it is told. D-070 noted the
+exception: a `const` reference to an interior-mutable type may see writes.
+
+**Alternatives.** (1) Attributes on reference parameters of NovaC-convention
+functions only; (2) also scoped `noalias` metadata on loads and stores
+through reference locals inside a body; (3) nothing until a formal
+aliasing model (in the style of Rust's Stacked or Tree Borrows) is
+written.
+
+**Decision.** (1). A parameter of type `T&` gets `noalias nonnull`, and
+`align` and `dereferenceable(sizeof T)` when `T` has a layout (not an
+opaque struct; no `dereferenceable` for size 0). A `const T&` gets the same
+plus `readonly`, unless `T` is interior-mutable (D-070), when it gets
+neither `noalias` nor `readonly`. They are emitted at every optimisation
+level, on definitions and on declarations of other modules' functions.
+C-convention functions (`extern "C"`), `@naked` and `@interrupt` functions
+get none: their callers are not NovaC code or not ordinary calls. The
+attributes hold for the duration of the call, which is the shortest a
+reference argument can live (§4.2).
+
+**Consequences.** Breaking §4.1 through `unsafe` code (a `ref_from_ptr`
+reference that aliases another live one, or a write through a raw
+pointer to a place behind a live `const T&`) was already undefined
+behaviour by §6.2; LLVM now acts on it, so such code can miscompile.
+`tests/codegen/noalias.nc` shows the effect: with two references
+`*a = *a + *b` twice loads `*b` once and stores once. The 33 NovarisOS
+kernel modules pass with the attributes. (2) is planned, and needs the
+borrow checker's loans to reach code generation.
+
+## D-075 — Benchmarks are paired NovaC and C programs, timed by a launcher
+
+**Context.** F-704 asks for a suite that compares NovaC with GCC- and
+Clang-compiled C on execution time, binary size, memory, compile time and
+the cost of checks. No claim about performance may be made without it
+(NOVAC_COMPILER_ARCHITECTURE.md §10).
+
+**Alternatives.** (1) A Python harness over small paired programs that
+print a checksum; (2) an existing framework (hyperfine, Google Benchmark)
+as a dependency; (3) only micro-benchmarks inside NovaC.
+
+**Decision.** (1), in `bench/`. Each workload exists as `<name>.nc` and
+`<name>.c`, sized by `@config` constants and `#ifndef` macros, so `-D` sets
+both. `bench/run.py` builds each workload with ncc, clang and gcc at one
+optimisation level and checks that the outputs agree. It reports compile
+time, stripped size, median and minimum wall time over `--reps` runs, and
+peak RSS. Runs are measured by `bench/memrun.c`, because a child forked
+from Python inherits Python's peak RSS in `ru_maxrss`. The cost of checks
+is reported as ncc's median time over clang's (the same LLVM back end).
+`--smoke` runs every workload at tiny sizes and is part of the test suite.
+
+**Consequences.** No new dependency. Recorded results (`bench/RESULTS.md`)
+name the machine and are a measurement, not a guarantee. Workloads that
+need a heap (NovaC has no allocator yet) and a separate "checks off"
+build (none exists, by D-016) are not covered.
+
 ---
 
 ## Outstanding questions

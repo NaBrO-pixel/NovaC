@@ -12,6 +12,17 @@ released versions yet.
   link; it now means `ld.lld` for freestanding and LibNovaC links and the
   C compiler driver with `-fuse-ld=lld` for hosted ones.
 
+### Added — benchmark suite (Phase 8, F-704, D-075)
+
+- `bench/run.py` builds six paired NovaC and C workloads with ncc, clang
+  and gcc, checks that they agree, and reports time, size, peak memory
+  and compile time.
+
+### Added — aliasing attributes (Phase 8, F-705, D-074)
+
+- Reference parameters are `noalias nonnull` with their alignment and
+  size; `const T&` is also `readonly`, except for interior-mutable types.
+
 ### Added — LTO and PGO (Phase 8, F-703, D-073)
 
 - `-flto`: the program's NovaC code optimised as one module, with NovaC

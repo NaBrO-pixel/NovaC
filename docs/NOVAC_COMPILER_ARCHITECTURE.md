@@ -389,8 +389,8 @@ features, code model, and its C ABI classifier
   vectorisation, register allocation, instruction selection:** provided by
   the LLVM pipelines above; NovaC contributes good input (NIR check
   elimination, precise aliasing information: `noalias` on exclusive
-  borrows, `readonly` on shared ones — only where the borrow rules make
-  that sound).
+  reference parameters, `noalias readonly` on shared ones whose type is
+  not interior-mutable (D-074)).
 - **CPU-specific selection:** `-mcpu=native|<name>`, `-mattr=`.
 - **LTO (D-073):** `-flto` (`-flto=full`) runs `lto-pre-link<O>` on each
   NovaC source, keeps it as bitcode, links the modules inside ncc,
@@ -404,7 +404,8 @@ features, code model, and its C ABI classifier
   `pgo-instr-use` with a profile from `llvm-profdata merge`.
 
 No claim is made that any of this is "zero-cost" or competitive with C
-until the Phase 8 benchmark suite shows it.
+beyond what the benchmark suite (`bench/`, D-075) measures; its recorded
+results are in `bench/RESULTS.md`.
 
 ## 11. Driver (`ncc`)
 
