@@ -13,7 +13,6 @@ static const struct {
 } future_options[] = {
     {"--freestanding", false, false, 7},
     {"--module-path=", true, false, 6},
-    {"-T", false, true, 7},
     {"-flto=", true, false, 8},
     {"-fprofile-generate", false, false, 8},
     {"-fprofile-use=", true, false, 8},
@@ -45,6 +44,7 @@ void nc_print_help(FILE *out)
           "  --target=<name>       x86_64-linux-gnu (default), aarch64-linux-gnu, riscv64-linux-gnu,\n"
           "                        x86_64-novaris (static, against LibNovaC)\n"
           "  -mcpu=<cpu>, -mattr=<features>   CPU and features beyond the baseline\n"
+          "  -T <script>, -e <symbol>         linker script and entry symbol, passed to the linker\n"
           "  --linker=<command>    linker driver (default: cc, or <triple>-gcc when cross-compiling)\n"
           "  --module-path <dir>, -I<dir>\n"
           "                        also look for imported modules in <dir> (as <dir>/a/b.nc for `import a.b;`)\n"
@@ -125,7 +125,7 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     o->opt = '0';
     o->target = nc_target_host();
     o->inputs = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->inputs);
-    o->link_args = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->link_args);
+    o->link_args = calloc((size_t)(argc > 0 ? 2 * argc : 1), sizeof *o->link_args); /* -Tx becomes two */
     o->defines = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->defines);
     o->cfg_features = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->cfg_features);
     o->import_dirs = calloc((size_t)(argc > 0 ? argc : 1), sizeof *o->import_dirs);
@@ -162,6 +162,19 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
                 ok = false;
             } else {
                 o->import_dirs[o->nimport_dirs++] = dir;
+            }
+            continue;
+        }
+        if (a[1] == 'T' || (a[1] == 'e' && (a[2] == '\0' || strchr(a + 2, '-') == NULL))) {
+            /* -T script, -e entry: passed to the linker (NOVAC_ABI.md §8, §9.2) */
+            const char *v = a[2] ? a + 2 : (i + 1 < argc ? argv[++i] : NULL);
+            if (!v || !*v) {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "%s needs %s", a[1] == 'T' ? "-T" : "-e",
+                              a[1] == 'T' ? "a linker script" : "a symbol");
+                ok = false;
+            } else {
+                o->link_args[o->nlink_args++] = a[1] == 'T' ? "-T" : "-e";
+                o->link_args[o->nlink_args++] = v;
             }
             continue;
         }

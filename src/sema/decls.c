@@ -369,9 +369,9 @@ void nc_sema_collect(nc_sema *sm)
 bool nc_sema_fp_allowed(nc_sema *sm, nc_span span)
 {
     const nc_target *tg = sm->s->target;
-    if (!tg || !tg->kernel) return true;
+    if (!tg || !tg->no_fpu) return true;
     nc_diag_error(NC_DIAG(sm), span, "E7010", "floating point is not available on %s, which has no FPU registers", tg->name);
-    nc_diag_help(NC_DIAG(sm), "the kernel is built without SSE; use integers or fixed point");
+    nc_diag_help(NC_DIAG(sm), "the target is built without SSE (NOVAC_ABI.md §2); use integers or fixed point");
     return false;
 }
 

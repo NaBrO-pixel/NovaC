@@ -28,19 +28,30 @@ compatibility unless stated otherwise.
 | Target name (`--target`) | LLVM triple used | Environment | Status |
 | --- | --- | --- | --- |
 | `x86_64-linux-gnu` | `x86_64-unknown-linux-gnu` | hosted, Linux, glibc | Implemented (Phase 3), default on x86-64 hosts |
-| `x86_64-novaris` | `x86_64-unknown-linux-gnu` (see §10.1) | hosted, NovarisOS, LibNovaC | Planned (Phase 3/4) |
-| `x86_64-unknown-none` | `x86_64-unknown-none-elf` | freestanding | Planned (Phase 7) |
-| `x86_64-novaris-kernel` | `x86_64-unknown-none-elf` + kernel options (§10.2) | freestanding kernel | Planned (Phase 7) |
+| `x86_64-novaris` | `x86_64-unknown-linux-gnu` (see §10.1) | hosted, NovarisOS, LibNovaC | Implemented (Phase 4) |
+| `x86_64-unknown-none` | `x86_64-unknown-none-elf` | freestanding; no SSE, no red zone (D-068) | Implemented (Phase 7) |
+| `x86_64-novaris-kernel` | `x86_64-unknown-none-elf` + kernel options (§10.2) | freestanding kernel | Implemented (Phase 5, D-048) |
 | `aarch64-linux-gnu` | `aarch64-unknown-linux-gnu` | hosted, Linux | Implemented (Phase 3), cross; tested under QEMU |
-| `aarch64-unknown-none` | `aarch64-unknown-none-elf` | freestanding | Planned (Phase 7) |
+| `aarch64-unknown-none` | `aarch64-unknown-none-elf` | freestanding (D-068) | Implemented (Phase 7) |
 | `riscv64-linux-gnu` | `riscv64-unknown-linux-gnu` | hosted, Linux | Implemented (Phase 3), cross; tested under QEMU |
-| `riscv64-unknown-none` | `riscv64-unknown-none-elf` | freestanding | Planned (Phase 7) |
+| `riscv64-unknown-none` | `riscv64-unknown-none-elf` | freestanding; `medany` code model (D-068) | Implemented (Phase 7) |
 
 Baselines (D-023): x86-64-v1 (SSE2), ARMv8.0-A, RV64GC with the `lp64d`
 ABI. `-mcpu=` / `-mattr=` select newer CPUs and features.
 
 There is no `aarch64-novaris` or `riscv64-novaris`: NovarisOS runs only on
 x86-64.
+
+The `-unknown-none` targets (D-068) produce static, non-PIC code with no
+C library: no default panic handler, no `main` wrapper, and functions marked
+`"no-builtins"` so that loops never become calls to the program's own
+`memcpy`/`memset` (§9). An executable is linked by `ld.lld -static
+-nostdlib`, with the program's `-T script` and `-e entry` (default
+`_start`). `x86_64-unknown-none` also disables SSE and the red zone, as the
+kernel target does (§10.2), so floating point is E7010 there; AArch64 and
+RISC-V keep their FPU baselines, and a program must enable the FPU
+(`CPACR_EL1.FPEN`, `mstatus.FS`) before running code that uses it. RISC-V
+uses the `medany` code model, since RAM usually starts at `0x80000000`.
 
 ## 3. Data layout
 

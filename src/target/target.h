@@ -33,6 +33,9 @@ typedef struct nc_target {
      * the kernel code model, no red zone, no SSE/MMX (so no floating point,
      * E7010), no default panic handler, and no library-call idioms. */
     bool kernel;
+    /* No FPU registers in the generated code (-sse...,+soft-float), so
+     * floating point is rejected (E7010): the kernel and x86_64-unknown-none. */
+    bool no_fpu;
 } nc_target;
 
 /* No operating system below the code (`@cfg(target.freestanding)`). */

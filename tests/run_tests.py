@@ -338,7 +338,6 @@ DRIVER_CASES = [
     (["-fstack-protector", "x.nc"], 2, ["E9002"], ""),
     (["--target=x86_64-novaris-kernel", "tests/driver/ok.nc", "-o", "{tmp}/k"], 1, ["E8007"], ""),
     (["--target=x86_64-novaris-kernel", "-c", "tests/driver/ok2.nc", "-o", "{tmp}/k.o"], 0, [], ""),
-    (["--target=x86_64-unknown-none", "x.nc"], 2, ["E9002"], ""),
     (["--target=sparc-sun", "x.nc"], 2, ["E0003"], ""),
     (["-O9", "x.nc"], 2, ["E0003"], ""),
     (["-D", "=1", "x.nc"], 2, ["E0003"], ""),
@@ -406,6 +405,25 @@ DRIVER_CASES = [
     (["-Itests/driver/nci_src", "tests/driver/nci_main.nc", "-o", "{tmp}/nci_prog3"], 0, [], ""),
     (["!run", "{tmp}/nci_prog3"], 0, [], "107 34 8 80 5 7\n"),
 ]
+
+
+# Freestanding targets (F-600, D-068): tests/freestanding/bare.nc brings its
+# own _start, memcpy, memset and panic handler, and is linked by ld.lld with
+# no C library. It makes Linux system calls, so it runs natively (x86-64) or
+# under qemu-user. Exit status 12; 101 from its panic handler.
+for _arch, _emu in (("x86_64", None), ("aarch64", "qemu-aarch64"), ("riscv64", "qemu-riscv64")):
+    _t = "--target=" + _arch + "-unknown-none"
+    DRIVER_CASES.append(([_t, "-c", "tests/freestanding/bare.nc", "-o", "{tmp}/bare-" + _arch + ".o"], 0, [], ""))
+    if not shutil.which("ld.lld") or (_emu and not shutil.which(_emu)):
+        SKIPPED.add(f"{_arch}-unknown-none programs (ld.lld or {_emu} not installed)")
+        continue
+    _run = [_emu] if _emu else []
+    for _o in ("-O0", "-O2"):
+        _exe = "{tmp}/bare-" + _arch + _o
+        DRIVER_CASES.append(([_t, _o, "tests/freestanding/bare.nc", "-o", _exe], 0, [], ""))
+        DRIVER_CASES.append((["!run"] + _run + [_exe], 12, [], "freestanding ok\n"))
+    DRIVER_CASES.append(([_t, "-DPANIC=true", "tests/freestanding/bare.nc", "-o", "{tmp}/bare-panic-" + _arch], 0, [], ""))
+    DRIVER_CASES.append((["!run"] + _run + ["{tmp}/bare-panic-" + _arch], 101, [], "freestanding ok\n"))
 
 
 def run_driver_cases(ncc):

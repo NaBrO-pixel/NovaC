@@ -146,7 +146,8 @@ static bool compile(nc_session *s, const nc_options *o)
     }
 
     if (ok && o->action == NC_ACT_EXE) {
-        if (!any_main && o->nlink_args == 0) { /* main may come from a linked object */
+        /* main may come from a linked object; a freestanding program has its own entry (NOVAC_ABI.md §9.2) */
+        if (!any_main && o->nlink_args == 0 && !nc_target_freestanding(o->target)) {
             nc_diag_error(&s->diag, NC_NO_SPAN, "E8004", "no `main` function: an executable needs `i32 main()`");
             nc_diag_help(&s->diag, "to compile a module without `main`, use -c");
             ok = false;

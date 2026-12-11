@@ -49,10 +49,6 @@ static const char *target_arch(const nc_target *t)
     return "unknown";
 }
 
-bool nc_target_freestanding(const nc_target *t)
-{
-    return t->kernel || strcmp(target_os(t), "none") == 0;
-}
 
 static cval eval(cfg_ctx *c, const nc_expr *e)
 {

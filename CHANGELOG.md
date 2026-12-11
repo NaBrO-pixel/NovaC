@@ -6,6 +6,18 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — freestanding targets (Phase 7, F-600, D-068)
+
+- `--target=x86_64-unknown-none`, `aarch64-unknown-none` and
+  `riscv64-unknown-none`: static, library-free code; executables are
+  linked by `ld.lld`. `-T script` and `-e entry` reach the linker.
+
+### Fixed
+
+- `asm` constraints naming a register (`"{a0}"`, `"{x8}"`) were rewritten
+  as x86 registers on AArch64 and RISC-V, and x86 flag clobbers were added
+  on every target.
+
 ### Added — `@interrupt` (Phase 7, F-603)
 
 - x86-64: `@interrupt void h(const Frame& f)` and `(const Frame& f, u64

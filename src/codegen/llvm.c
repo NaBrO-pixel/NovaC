@@ -191,11 +191,15 @@ static void add_attr(cg *g, LLVMValueRef fn, const char *name)
 static void common_fn_attrs(cg *g, LLVMValueRef fn)
 {
     add_attr(g, fn, "nounwind"); /* panics never unwind (D-015) */
-    if (g->o->target->kernel) {
+    const nc_target *t = g->o->target;
+    if (t->kernel || (nc_target_freestanding(t) && strncmp(t->name, "x86_64", 6) == 0)) {
         /* Interrupts push onto the kernel stack, so the 128 bytes below rsp
-         * are not free; and a loop must never become a call to the
-         * kernel's own memcpy (NOVAC_ABI.md §10.2). */
+         * are not free (NOVAC_ABI.md §10.2, D-068). */
         add_attr(g, fn, "noredzone");
+    }
+    if (nc_target_freestanding(t)) {
+        /* A loop must never become a call to the program's own memcpy
+         * (NOVAC_ABI.md §9, §10.2). */
         LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
                                 LLVMCreateStringAttribute(g->ctx, "no-builtins", 11, "", 0));
     }
@@ -304,9 +308,9 @@ static void declare_panic(cg *g)
     add_attr(g, g->panic_fn, "noreturn");
     add_attr(g, g->panic_fn, "cold");
     add_attr(g, g->panic_fn, "nounwind");
-    /* Hosted targets get a weak default handler (D-039); the kernel, or a
-     * @panic_handler function, defines its own. */
-    if (!g->o->target->kernel && panic_handler_index(g) == UINT32_MAX) define_default_panic(g);
+    /* Hosted targets get a weak default handler (D-039); a freestanding
+     * program, or a @panic_handler function, defines its own. */
+    if (!nc_target_freestanding(g->o->target) && panic_handler_index(g) == UINT32_MAX) define_default_panic(g);
 
     const char *file = nc_source_get(&g->s->sources, g->m->file)->name;
     g->file_len = strlen(file);
@@ -654,9 +658,22 @@ static void sb_puts(strbuf *b, const char *s)
 }
 
 /* A GCC constraint body (after '=' or '+') in LLVM's spelling. */
-static void sb_constraint(strbuf *b, const char *c)
+/* GCC constraint -> LLVM: x86's register letters become `{ax}` etc.; an
+ * explicit `{reg}` (any target) is copied as written. */
+static void sb_constraint(strbuf *b, const char *c, bool x86)
 {
     for (; *c; c++) {
+        if (*c == '{') {
+            const char *end = strchr(c, '}');
+            if (!end) end = c + strlen(c) - 1;
+            for (; c <= end; c++) sb_putc(b, *c);
+            c--;
+            continue;
+        }
+        if (!x86) {
+            sb_putc(b, *c);
+            continue;
+        }
         switch (*c) {
         case 'a': sb_puts(b, "{ax}"); break;
         case 'b': sb_puts(b, "{bx}"); break;
@@ -715,6 +732,7 @@ static void sb_template(strbuf *b, const nc_nir_asm *a, nc_session *s)
 
 static void gen_asm(cg *g, const nc_nir_asm *a)
 {
+    bool x86 = strncmp(g->o->target->name, "x86_64", 6) == 0;
     strbuf cons = {0}, tmpl = {0};
     unsigned cap = a->nouts * 2 + a->nins + 2;
     LLVMValueRef *args = nc_xcalloc(cap, sizeof *args);
@@ -729,14 +747,14 @@ static void gen_asm(cg *g, const nc_nir_asm *a)
         if (cons.len) sb_putc(&cons, ',');
         if (strchr(c, 'm')) { /* memory output: by address */
             sb_puts(&cons, "=*");
-            sb_constraint(&cons, c);
+            sb_constraint(&cons, c, x86);
             args[nargs] = place_addr(g, &a->outs[k], &misaligned);
             arg_tys[nargs] = g->ptr_ty;
             elem_tys[nargs++] = llvm_type(g, a->outs[k].type);
             out_reg[k] = -1;
         } else {
             sb_putc(&cons, '=');
-            sb_constraint(&cons, c);
+            sb_constraint(&cons, c, x86);
             out_reg[k] = (int)nreg;
             out_tys[nreg++] = llvm_type(g, a->outs[k].type);
         }
@@ -746,12 +764,12 @@ static void gen_asm(cg *g, const nc_nir_asm *a)
         if (cons.len) sb_putc(&cons, ',');
         if (strchr(c, 'm')) {
             sb_putc(&cons, '*');
-            sb_constraint(&cons, c);
+            sb_constraint(&cons, c, x86);
             args[nargs] = place_addr(g, &a->ins[i].place, &misaligned);
             arg_tys[nargs] = g->ptr_ty;
             elem_tys[nargs++] = llvm_type(g, a->ins[i].type);
         } else {
-            sb_constraint(&cons, c);
+            sb_constraint(&cons, c, x86);
             args[nargs] = operand(g, &a->ins[i]);
             arg_tys[nargs] = LLVMTypeOf(args[nargs]);
             nargs++;
@@ -767,13 +785,14 @@ static void gen_asm(cg *g, const nc_nir_asm *a)
     }
     for (uint32_t i = 0; i < a->nclobbers; i++) {
         const char *cl = a->clobbers[i];
-        if (strcmp(cl, "cc") == 0) continue; /* the flags are always clobbered below */
+        /* x86: the flags are always clobbered below; RISC-V has no flags. */
+        if (strcmp(cl, "cc") == 0 && strncmp(g->o->target->name, "aarch64", 7) != 0) continue;
         if (cons.len) sb_putc(&cons, ',');
         sb_puts(&cons, "~{");
         sb_puts(&cons, cl);
         sb_putc(&cons, '}');
     }
-    sb_puts(&cons, cons.len ? ",~{dirflag},~{fpsr},~{flags}" : "~{dirflag},~{fpsr},~{flags}");
+    if (x86) sb_puts(&cons, cons.len ? ",~{dirflag},~{fpsr},~{flags}" : "~{dirflag},~{fpsr},~{flags}");
     sb_template(&tmpl, a, g->s);
     if (!tmpl.p) sb_puts(&tmpl, "");
     LLVMTypeRef ret = nreg == 0 ? LLVMVoidTypeInContext(g->ctx)
@@ -1587,7 +1606,7 @@ static void emit_llvm_used(cg *g)
  * (NOVAC_ABI.md §7). */
 static bool gen_main_wrapper(cg *g)
 {
-    if (g->o->target->kernel) return true; /* the kernel's entry is its own (boot code) */
+    if (nc_target_freestanding(g->o->target)) return true; /* the entry is the program's own (NOVAC_ABI.md §9.2) */
     for (uint32_t i = 0; i < g->m->nfns; i++) {
         const nc_nir_fn *f = g->m->fns[i];
         if (strcmp(nc_sym_str(&g->s->strtab, f->name), "main") != 0) continue;
@@ -1629,9 +1648,12 @@ static LLVMTargetMachineRef make_target_machine(cg *g, char **err)
                                                  : LLVMCodeGenLevelDefault;
     LLVMTargetMachineOptionsSetCodeGenOptLevel(opts, lvl);
     /* Hosted Linux links PIE by default; LibNovaC programs are static, non-PIE. */
-    LLVMTargetMachineOptionsSetRelocMode(opts, g->o->target->libnovac || g->o->target->kernel ? LLVMRelocStatic
-                                                                                              : LLVMRelocPIC);
-    if (g->o->target->kernel) LLVMTargetMachineOptionsSetCodeModel(opts, LLVMCodeModelKernel);
+    const nc_target *t = g->o->target;
+    LLVMTargetMachineOptionsSetRelocMode(opts, t->libnovac || nc_target_freestanding(t) ? LLVMRelocStatic : LLVMRelocPIC);
+    if (t->kernel) LLVMTargetMachineOptionsSetCodeModel(opts, LLVMCodeModelKernel);
+    /* RISC-V RAM usually starts at 0x80000000, beyond medlow's reach: medany. */
+    else if (nc_target_freestanding(t) && strncmp(t->name, "riscv64", 7) == 0)
+        LLVMTargetMachineOptionsSetCodeModel(opts, LLVMCodeModelMedium);
     LLVMTargetMachineRef tm = LLVMCreateTargetMachineWithOptions(target, g->o->target->triple, opts);
     LLVMDisposeTargetMachineOptions(opts);
     if (!tm) *err = strdup("cannot create a target machine for this CPU and feature set");

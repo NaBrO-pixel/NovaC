@@ -91,7 +91,9 @@ bool nc_link(nc_session *s, const nc_target *t, const char *linker, const char *
             return false;
         }
     }
+    bool bare = nc_target_freestanding(t);
     if (linker) snprintf(cmd, sizeof cmd, "%s", linker);
+    else if (bare) snprintf(cmd, sizeof cmd, "ld.lld"); /* one linker for every architecture (D-068) */
     else if (t->libnovac) snprintf(cmd, sizeof cmd, "ld");
     else if (nc_target_is_host(t)) snprintf(cmd, sizeof cmd, "cc");
     else snprintf(cmd, sizeof cmd, "%sgcc", t->cross_prefix);
@@ -104,6 +106,11 @@ bool nc_link(nc_session *s, const nc_target *t, const char *linker, const char *
         static char *const head[] = {"-m", "elf_x86_64", "-static", "-nostdlib", "-e", "_start"};
         for (size_t i = 0; i < sizeof head / sizeof head[0]; i++) argv[n++] = head[i];
         argv[n++] = crt0;
+    } else if (bare) {
+        /* ld.lld -static -nostdlib <objects> [-T script] [-e entry]: no start
+         * files, no C library; the entry defaults to _start (NOVAC_ABI.md §9.2). */
+        argv[n++] = "-static";
+        argv[n++] = "-nostdlib";
     }
     for (int i = 0; i < nobjects; i++) argv[n++] = (char *)objects[i];
     for (int i = 0; i < nextra; i++) argv[n++] = (char *)extra[i];

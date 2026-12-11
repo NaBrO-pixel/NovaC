@@ -1608,6 +1608,37 @@ sections should use `.pushsection`/`.popsection`, since the compiler's own
 output follows it. `.S` files are still compiled by the C toolchain, not
 `ncc`.
 
+## D-068 — Freestanding targets: static, library-free, linked by `ld.lld`
+
+**Context.** NOVAC_ABI.md §2 lists `x86_64-unknown-none`,
+`aarch64-unknown-none` and `riscv64-unknown-none` for Phase 7: bare-metal
+programs, boot loaders and kernels other than NovarisOS.
+
+**Alternatives.** Floating point: (1) keep each architecture's FPU
+baseline everywhere; (2) disable FPUs everywhere (soft-float, which NovaC
+rejects, E7010); (3) follow each platform's convention: x86-64 bare-metal
+code is built `-mno-sse -mno-red-zone` (LLVM would otherwise use SSE even
+for aggregate copies, which fault before the OS enables SSE), while
+AArch64 and RISC-V bare-metal ABIs (`lp64d`, AAPCS64 with FP) assume an FPU.
+Linking: (a) the cross GCC driver with `-nostdlib`, which needs a cross
+toolchain per architecture; (b) `ld.lld`, which links every architecture.
+
+**Decision.** (3) and (b). The three targets produce static, non-PIC
+objects; functions get `"no-builtins"`; there is no default panic handler
+(the program defines `__nova_panic`, normally with `@panic_handler`) and
+no `main` wrapper or requirement. `x86_64-unknown-none` disables SSE and the
+red zone like the kernel target; RISC-V uses the `medany` code model. `ncc`
+links an executable with `ld.lld -static -nostdlib` (or `--linker=`),
+passing `-T script` and `-e entry`. In passing, explicit-register asm
+constraints (`"{a0}"`) work on every target, and x86's register letters and
+flag clobbers are only applied on x86-64.
+
+**Consequences.** Programs supply `memcpy`, `memset`, `memmove`, `memcmp`
+(NOVAC_ABI.md §9) until `core` offers fallbacks. The tests run a bare
+program on all three architectures (natively or under qemu-user, using
+Linux system calls from `asm`); booting on bare hardware or `qemu-system`
+is the program's own concern (linker script, entry stub).
+
 ---
 
 ## Outstanding questions
