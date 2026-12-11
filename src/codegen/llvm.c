@@ -164,6 +164,7 @@ static LLVMTypeRef llvm_type(cg *g, const nc_type *t)
     case NC_PRIM_I16: case NC_PRIM_U16: return LLVMInt16TypeInContext(g->ctx);
     case NC_PRIM_I32: case NC_PRIM_U32: return LLVMInt32TypeInContext(g->ctx);
     case NC_PRIM_I64: case NC_PRIM_U64: case NC_PRIM_ISIZE: case NC_PRIM_USIZE: return LLVMInt64TypeInContext(g->ctx);
+    case NC_PRIM_I128: case NC_PRIM_U128: return LLVMInt128TypeInContext(g->ctx);
     case NC_PRIM_F32: return LLVMFloatTypeInContext(g->ctx);
     case NC_PRIM_F64: return LLVMDoubleTypeInContext(g->ctx);
     case NC_PRIM_BOOL: return LLVMInt1TypeInContext(g->ctx);
@@ -276,6 +277,13 @@ static void define_default_panic(cg *g)
         field[4], field[5],                                     /* line, column */
         LLVMBuildTrunc(g->b, field[1], g->i32_ty, ""), field[0], /* message */
     };
+    /* abort() does not flush stdio: without this, what the program printed
+     * to a pipe or file before panicking would be lost. */
+    LLVMTypeRef fflush_ty = LLVMFunctionType(g->i32_ty, &g->ptr_ty, 1, 0);
+    LLVMValueRef fflush_fn = LLVMGetNamedFunction(g->mod, "fflush");
+    if (!fflush_fn) fflush_fn = LLVMAddFunction(g->mod, "fflush", fflush_ty);
+    LLVMValueRef all_streams = LLVMConstPointerNull(g->ptr_ty);
+    LLVMBuildCall2(g->b, fflush_ty, fflush_fn, &all_streams, 1, "");
     LLVMBuildCall2(g->b, dprintf_ty, dprintf_fn, args, 8, "");
     LLVMBuildCall2(g->b, abort_ty, abort_fn, NULL, 0, "");
     LLVMBuildUnreachable(g->b);
@@ -407,8 +415,10 @@ static LLVMValueRef const_value(cg *g, nc_cval v, const nc_type *t)
     LLVMTypeRef ty = llvm_type(g, t);
     if (nc_ty_is_bool(t)) return LLVMConstInt(ty, v.kind == NC_CV_BOOL ? v.b : v.mag != 0, 0);
     if (nc_ty_is_float(t)) return LLVMConstReal(ty, nc_cv_to_double(v));
-    uint64_t bits = v.neg ? (uint64_t)0 - v.mag : v.mag;
-    return LLVMConstInt(ty, bits, 0);
+    nc_u128 bits = v.neg ? (nc_u128)0 - v.mag : v.mag;
+    if (nc_ty_bits(t) <= 64) return LLVMConstInt(ty, (uint64_t)bits, 0);
+    uint64_t words[2] = {(uint64_t)bits, (uint64_t)(bits >> 64)}; /* least significant first */
+    return LLVMConstIntOfArbitraryPrecision(ty, 2, words);
 }
 
 /* c"...": a private NUL-terminated constant. */
@@ -650,6 +660,36 @@ static LLVMValueRef overflow_intrinsic(cg *g, nc_nir_binop op, const nc_type *t,
     LLVMTypeRef it = llvm_type(g, t);
     *fty = LLVMIntrinsicGetType(g->ctx, id, &it, 1);
     return LLVMGetIntrinsicDeclaration(g->mod, id, &it, 1);
+}
+
+/* Checked i128 multiplication without llvm.smul.with.overflow.i128, which
+ * LLVM 18 lowers to compiler-rt's __muloti4 on AArch64 and RISC-V, a routine
+ * libgcc lacks (D-076). The magnitudes are multiplied with the unsigned
+ * intrinsic (expanded inline, or __multi3 on RISC-V, as a plain i128
+ * multiplication is); the product overflows when that does or when it
+ * exceeds 2^127 - 1, or 2^127 for a negative result. */
+static LLVMValueRef checked_smul128(cg *g, LLVMValueRef a, LLVMValueRef b, LLVMValueRef *overflow)
+{
+    LLVMTypeRef it = LLVMInt128TypeInContext(g->ctx);
+    LLVMValueRef zero = LLVMConstInt(it, 0, 0);
+    LLVMValueRef na = LLVMBuildICmp(g->b, LLVMIntSLT, a, zero, "");
+    LLVMValueRef nb = LLVMBuildICmp(g->b, LLVMIntSLT, b, zero, "");
+    LLVMValueRef ua = LLVMBuildSelect(g->b, na, LLVMBuildSub(g->b, zero, a, ""), a, "");
+    LLVMValueRef ub = LLVMBuildSelect(g->b, nb, LLVMBuildSub(g->b, zero, b, ""), b, "");
+    const char *name = "llvm.umul.with.overflow";
+    unsigned id = LLVMLookupIntrinsicID(name, strlen(name));
+    LLVMTypeRef fty = LLVMIntrinsicGetType(g->ctx, id, &it, 1);
+    LLVMValueRef fn = LLVMGetIntrinsicDeclaration(g->mod, id, &it, 1);
+    LLVMValueRef args[2] = {ua, ub};
+    LLVMValueRef pair = LLVMBuildCall2(g->b, fty, fn, args, 2, "");
+    LLVMValueRef mag = LLVMBuildExtractValue(g->b, pair, 0, "");
+    LLVMValueRef neg = LLVMBuildXor(g->b, na, nb, "");
+    uint64_t max_pos[2] = {UINT64_MAX, INT64_MAX}, min_mag[2] = {0, (uint64_t)1 << 63};
+    LLVMValueRef limit = LLVMBuildSelect(g->b, neg, LLVMConstIntOfArbitraryPrecision(it, 2, min_mag),
+                                         LLVMConstIntOfArbitraryPrecision(it, 2, max_pos), "");
+    LLVMValueRef too_big = LLVMBuildICmp(g->b, LLVMIntUGT, mag, limit, "");
+    *overflow = LLVMBuildOr(g->b, LLVMBuildExtractValue(g->b, pair, 1, ""), too_big, "");
+    return LLVMBuildMul(g->b, a, b, "");
 }
 
 static unsigned attr_kind(const char *name)
@@ -917,11 +957,17 @@ static void gen_stmt(cg *g, const nc_nir_stmt *st)
     LLVMValueRef v;
     if (st->kind == NC_ST_CHECKED) {
         LLVMTypeRef fty;
-        LLVMValueRef fn = overflow_intrinsic(g, st->op, dt, &fty);
         LLVMValueRef args[2] = {operand(g, &st->rv.a), operand(g, &st->rv.b)};
-        LLVMValueRef pair = LLVMBuildCall2(g->b, fty, fn, args, 2, "");
-        LLVMBuildStore(g->b, LLVMBuildExtractValue(g->b, pair, 1, ""), g->allocas[st->flag]);
-        v = LLVMBuildExtractValue(g->b, pair, 0, "");
+        if (st->op == NC_NB_MUL && nc_ty_is_signed(dt) && nc_ty_bits(dt) == 128) {
+            LLVMValueRef ovf;
+            v = checked_smul128(g, args[0], args[1], &ovf);
+            LLVMBuildStore(g->b, ovf, g->allocas[st->flag]);
+        } else {
+            LLVMValueRef fn = overflow_intrinsic(g, st->op, dt, &fty);
+            LLVMValueRef pair = LLVMBuildCall2(g->b, fty, fn, args, 2, "");
+            LLVMBuildStore(g->b, LLVMBuildExtractValue(g->b, pair, 1, ""), g->allocas[st->flag]);
+            v = LLVMBuildExtractValue(g->b, pair, 0, "");
+        }
     } else {
         switch (st->rv.kind) {
         case NC_RV_USE:
@@ -1496,7 +1542,7 @@ static void const_bytes(const nc_expr *e, const nc_type *t, uint8_t *buf)
 {
     if (!e || e->kind == NC_E_NULL) return; /* zero */
     if (e->cval.kind != NC_CV_NONE) {
-        uint64_t bits;
+        nc_u128 bits;
         nc_cval v = e->cval;
         if (nc_ty_is_float(t)) {
             if (t->prim == NC_PRIM_F32) {
@@ -1511,7 +1557,7 @@ static void const_bytes(const nc_expr *e, const nc_type *t, uint8_t *buf)
         } else if (v.kind == NC_CV_BOOL) {
             bits = v.b;
         } else {
-            bits = v.neg ? (uint64_t)0 - v.mag : v.mag;
+            bits = v.neg ? (nc_u128)0 - v.mag : v.mag;
         }
         for (uint64_t i = 0; i < nc_ty_size(t); i++) buf[i] = (uint8_t)(bits >> (8 * i));
         return;

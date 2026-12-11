@@ -38,3 +38,16 @@ void *nc_xrealloc(void *ptr, size_t size)
     if (!p) nc_ice("allocator", "out of memory");
     return p;
 }
+
+char *nc_u128_str(nc_u128 v, char *buf)
+{
+    char tmp[40];
+    int n = 0;
+    do {
+        tmp[n++] = (char)('0' + (int)(v % 10));
+        v /= 10;
+    } while (v);
+    for (int i = 0; i < n; i++) buf[i] = tmp[n - 1 - i];
+    buf[n] = 0;
+    return buf;
+}

@@ -5,8 +5,8 @@
 static const nc_type prims[NC_PRIM_COUNT] = {
 #define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL, NULL, 0, false}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
-    P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"), P(NC_PRIM_U32, "u32"),
-    P(NC_PRIM_U64, "u64"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
+    P(NC_PRIM_I128, "i128"), P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"),
+    P(NC_PRIM_U32, "u32"), P(NC_PRIM_U64, "u64"), P(NC_PRIM_U128, "u128"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
@@ -257,6 +257,7 @@ unsigned nc_ty_bits(const nc_type *t)
     case NC_PRIM_I8: case NC_PRIM_U8: return 8;
     case NC_PRIM_I16: case NC_PRIM_U16: return 16;
     case NC_PRIM_I32: case NC_PRIM_U32: return 32;
+    case NC_PRIM_I128: case NC_PRIM_U128: return 128;
     default: return 64;
     }
 }
@@ -270,6 +271,7 @@ uint64_t nc_ty_size(const nc_type *t)
         case NC_PRIM_I16: case NC_PRIM_U16: return 2;
         case NC_PRIM_I32: case NC_PRIM_U32: case NC_PRIM_F32: return 4;
         case NC_PRIM_VOID: return 0;
+        case NC_PRIM_I128: case NC_PRIM_U128: return 16; /* aligned to 16 on every target (NOVAC_ABI.md §3) */
         default: return 8;
         }
     case NC_TY_PTR:

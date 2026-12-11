@@ -6,7 +6,16 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `i128` and `u128` (Phase 8, F-805, D-076)
+
+- 128-bit integer types with literals up to 2¹²⁸−1, the `i128`/`u128`
+  suffixes, checked and wrapping arithmetic, formatting, and C's
+  `__int128` at the C ABI.
+
 ### Fixed
+
+- The default panic handler now flushes stdio before aborting, so output
+  printed before a panic is no longer lost when stdout is a pipe or file.
 
 - `--linker=lld` ran LLVM's generic `lld` dispatcher, which refuses to
   link; it now means `ld.lld` for freestanding and LibNovaC links and the

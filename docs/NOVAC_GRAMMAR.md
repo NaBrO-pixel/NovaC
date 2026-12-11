@@ -65,10 +65,10 @@ Keywords (the authoritative list; `tools/check_docs.py` checks that
 ```text
 alignof as asm async auto await bool break case const constexpr continue
 default defer do else enum extern f32 f64 false fallthrough fn for goto
-i16 i32 i64 i8 if impl import in int interface is isize module mut none
-null offsetof public return self Self sizeof some static struct switch
-true try typedef u16 u32 u64 u8 uninit union unsafe usize void volatile
-where while
+i128 i16 i32 i64 i8 if impl import in int interface is isize module mut
+none null offsetof public return self Self sizeof some static struct
+switch true try typedef u128 u16 u32 u64 u8 uninit union unsafe usize
+void volatile where while
 ```
 <!-- keywords:end -->
 
@@ -90,8 +90,8 @@ dec_int      = "0" | nonzero-digit { [ "_" ] digit } ;
 hex_int      = "0x" hex-digit { [ "_" ] hex-digit } ;
 oct_int      = "0o" oct-digit { [ "_" ] oct-digit } ;
 bin_int      = "0b" bin-digit { [ "_" ] bin-digit } ;
-int_suffix   = "i8" | "i16" | "i32" | "i64" | "isize"
-             | "u8" | "u16" | "u32" | "u64" | "usize" ;
+int_suffix   = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+             | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" ;          (* 128-bit: D-076 *)
 
 FLOAT_LIT    = ( dec_float | hex_float ) [ float_suffix ] ;
 dec_float    = digits "." digits [ exponent ] | digits exponent ;
@@ -223,8 +223,8 @@ statement).
 ```ebnf
 type          = [ "const" ] base_type { type_suffix } ;                       (* [P2]: primitive only *)
 base_type     = primitive | path [ generic_args ] | "Self" ;
-primitive     = "i8" | "i16" | "i32" | "i64" | "isize"
-              | "u8" | "u16" | "u32" | "u64" | "usize"
+primitive     = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+              | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
               | "f32" | "f64" | "bool" | "void" | "int" ;                     (* [P2] *)
 type_suffix   = "*" [ "const" ]
               | "&" [ LIFETIME ] [ "const" ]

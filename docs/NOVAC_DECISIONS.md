@@ -1884,6 +1884,44 @@ name the machine and are a measurement, not a guarantee. Workloads that
 need a heap (NovaC has no allocator yet) and a separate "checks off"
 build (none exists, by D-016) are not covered.
 
+## D-076 — `i128` and `u128` now, `f16` and `f128` later
+
+**Context.** F-805 lists 128-bit integers, `f16` and `f128`. The constant
+evaluator held integers as a sign and a 64-bit magnitude. LLVM 18 lowers
+`llvm.smul.with.overflow.i128` to compiler-rt's `__muloti4` on AArch64
+and RISC-V, and libgcc, which `cc` links, does not have it. For floats,
+`long double` is binary128 on AArch64 and RISC-V but 80-bit x87 on
+x86-64. `f16` and `f128` arithmetic needs soft-float routines on some
+targets, and their constants cannot be evaluated exactly in a host
+`double`.
+
+**Alternatives.** (1) The integers alone now, with a 128-bit host
+magnitude (`unsigned __int128`, which GCC and Clang provide on every
+64-bit host); (2) the integers through a portable two-word magnitude;
+(3) all four types together, which needs a soft-float constant evaluator
+and per-target C ABI mapping of `long double`.
+
+**Decision.** (1). `i128`/`u128` are new primitives between `i64`/`u64`
+and `isize`/`usize`: 16 bytes, aligned to 16 (as LLVM 18 and C's
+`__int128` are on all three targets), passed to and from C as `__int128`.
+Literals and untyped constants range up to 2¹²⁸−1. Signed checked
+multiplication is emitted as `llvm.umul.with.overflow` on the magnitudes
+plus a comparison with 2¹²⁷ (or 2¹²⁷−1). That never calls `__muloti4`.
+`core.fmt` formats them with a long division in 32-bit limbs, so
+formatting needs no 128-bit division routine. Division, remainder and
+float conversions use the C runtime's `__divti3` family, which hosted
+links have through libgcc. `f16` and `f128` are deferred to F-806
+(Phase 9).
+
+**Consequences.** The compiler now needs a host C compiler with
+`__int128` (GCC and Clang on 64-bit hosts). Freestanding and kernel code
+that divides 128-bit values must link compiler-rt or libgcc builtins.
+`core.fmt.Arg` gains two fields (`wi`, `wu`), so it is 32 bytes larger.
+Tests: `tests/run/int128.nc` and `tests/run/c_int128.nc` (also on AArch64
+and RISC-V under QEMU), the panic tests `panic_mul_i128` and
+`panic_conv_u128`, `tests/diag/int128*.nc`, `tests/codegen/int128.nc`,
+and unit tests of the 128-bit constant evaluator.
+
 ---
 
 ## Outstanding questions

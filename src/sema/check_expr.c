@@ -283,7 +283,7 @@ static const nc_type *fold_int_arith(nc_sema *sm, nc_expr *e, nc_binop op, nc_cv
     default: break;
     }
     if (!untyped && wraps(sm) && (op == NC_BIN_ADD || op == NC_BIN_SUB || op == NC_BIN_MUL) && (!ok || !nc_cv_fits(r, t))) {
-        uint64_t x = nc_cv_bits(a, t), y = nc_cv_bits(b, t);
+        nc_u128 x = nc_cv_bits(a, t), y = nc_cv_bits(b, t);
         e->cval = nc_cv_from_bits(op == NC_BIN_ADD ? x + y : op == NC_BIN_SUB ? x - y : x * y, t);
         return set_type(e, t);
     }
@@ -408,7 +408,7 @@ static const nc_type *check_bits_op(nc_sema *sm, nc_expr *e, const nc_type *expe
         return fail(e);
     }
     if (is_const(l) && is_const(r)) {
-        uint64_t a = nc_cv_bits(l->cval, t), b = nc_cv_bits(r->cval, t), x = 0;
+        nc_u128 a = nc_cv_bits(l->cval, t), b = nc_cv_bits(r->cval, t), x = 0;
         switch (op) {
         case NC_BIN_WADD: x = a + b; break;
         case NC_BIN_WSUB: x = a - b; break;
@@ -463,7 +463,7 @@ static const nc_type *check_shift(nc_sema *sm, nc_expr *e, const nc_type *expect
         return fail(e);
     }
     if (is_const(r) && r->cval.mag >= nc_ty_bits(t)) {
-        char buf[32];
+        char buf[64];
         nc_diag_error(NC_DIAG(sm), r->span, "E4040", "shift amount %s is too large for '%s' (%u bits)",
                       fmt_cval(r->cval, buf, sizeof buf), nc_type_name(t), nc_ty_bits(t));
         return fail(e);
@@ -473,8 +473,8 @@ static const nc_type *check_shift(nc_sema *sm, nc_expr *e, const nc_type *expect
         if (op == NC_BIN_SHL) {
             e->cval = nc_cv_from_bits(nc_cv_bits(l->cval, t) << n, t);
         } else {
-            uint64_t x = l->cval.neg ? (uint64_t)0 - l->cval.mag : l->cval.mag; /* 64-bit pattern */
-            uint64_t y = l->cval.neg ? ~((~x) >> n) : x >> n;                     /* arithmetic for negatives */
+            nc_u128 x = l->cval.neg ? (nc_u128)0 - l->cval.mag : l->cval.mag; /* 128-bit pattern */
+            nc_u128 y = l->cval.neg ? ~((~x) >> n) : x >> n;                   /* arithmetic for negatives */
             e->cval = nc_cv_from_bits(y, t);
         }
     }
@@ -1682,10 +1682,14 @@ static const nc_type *check_bits_conversion(nc_sema *sm, nc_expr *e, int kind, c
     nc_expr **slot = &e->u.builtin.operand;
     const nc_type *from = nc_check_value(sm, slot, NULL);
     if (nc_ty_is_error(from)) return fail(e);
-    if (nc_ty_is_untyped(from)) { /* truncate::<u8>(0x1234): the constant as a 64-bit integer */
-        const nc_type *wide = (*slot)->cval.kind == NC_CV_INT && !(*slot)->cval.neg && (*slot)->cval.mag > INT64_MAX
-                                  ? nc_ty_prim(NC_PRIM_U64)
-                                  : nc_ty_prim(nc_ty_is_float(from) || from == nc_ty_untyped_float() ? NC_PRIM_F64 : NC_PRIM_I64);
+    if (nc_ty_is_untyped(from)) { /* truncate::<u8>(0x1234): the constant as a 64-bit integer, or 128-bit if it needs it */
+        const nc_cval *cv = &(*slot)->cval;
+        bool is_int = cv->kind == NC_CV_INT;
+        const nc_type *wide =
+            is_int && !cv->neg && cv->mag > UINT64_MAX                       ? nc_ty_prim(NC_PRIM_U128)
+            : is_int && cv->neg && cv->mag > (nc_u128)INT64_MAX + 1          ? nc_ty_prim(NC_PRIM_I128)
+            : is_int && !cv->neg && cv->mag > INT64_MAX                      ? nc_ty_prim(NC_PRIM_U64)
+            : nc_ty_prim(nc_ty_is_float(from) || from == nc_ty_untyped_float() ? NC_PRIM_F64 : NC_PRIM_I64);
         if (!nc_coerce(sm, slot, wide, trunc ? "the argument of 'truncate'" : "the argument of 'bitcast'")) return fail(e);
         from = wide;
     }
@@ -2153,8 +2157,9 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
             }
             const char *field = NULL;
             if (nc_ty_is_integer(t)) {
-                kind = nc_ty_is_signed(t) ? 1 : 2;
-                field = kind == 1 ? "i" : "u";
+                bool wide = nc_ty_bits(nc_ty_repr(t)) == 128;
+                kind = nc_ty_is_signed(t) ? (wide ? 6 : 1) : (wide ? 7 : 2);
+                field = kind == 1 ? "i" : kind == 2 ? "u" : kind == 6 ? "wi" : "wu";
                 radix = spec == 'x' || spec == 'X' ? 16 : spec == 'b' ? 2 : 10;
             } else if (spec) {
                 nc_diag_error(NC_DIAG(sm), x->span, "E4112", "'{:%c}' formats an integer, not '%s'", spec, nc_type_name(t));
@@ -3101,12 +3106,12 @@ static const nc_type *check_convert(nc_sema *sm, nc_expr *e)
     if (nc_ty_is_integer(target)) {
         if (v.kind == NC_CV_FLOAT) {
             double t = trunc(v.f);
-            if (isnan(v.f) || fabs(t) >= 18446744073709551616.0) {
+            if (isnan(v.f) || fabs(t) >= 340282366920938463463374607431768211456.0) {
                 nc_diag_error(NC_DIAG(sm), e->span, "E4040", "conversion of %s to '%s' always panics (value out of range)",
                               fmt_cval(v, buf, sizeof buf), nc_type_name(to));
                 return fail(e);
             }
-            v = nc_cv_int(t < 0, (uint64_t)fabs(t));
+            v = nc_cv_int(t < 0, (nc_u128)fabs(t));
         }
         if (!nc_cv_fits(v, target) || (to_enum && !is_enumerator_value(to, v))) {
             nc_diag_error(NC_DIAG(sm), e->span, "E4040", "conversion of %s to '%s' always panics (%s)",

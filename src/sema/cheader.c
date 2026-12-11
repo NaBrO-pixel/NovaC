@@ -183,8 +183,9 @@ static void ctype(hgen *h, const nc_type *t, const nc_type_expr *te, char *s, si
     }
     switch (t->kind) {
     case NC_TY_PRIM: {
-        static const char *const prims[] = {"int8_t",   "int16_t",  "int32_t", "int64_t", "ptrdiff_t", "uint8_t", "uint16_t",
-                                            "uint32_t", "uint64_t", "size_t",  "float",   "double",    "bool",    "void"};
+        static const char *const prims[NC_PRIM_COUNT] = {
+            "int8_t",   "int16_t",  "int32_t",           "int64_t", "__int128", "ptrdiff_t", "uint8_t", "uint16_t",
+            "uint32_t", "uint64_t", "unsigned __int128", "size_t",  "float",    "double",    "bool",    "void"};
         snprintf(s + k, n - k, "%s", prims[t->prim]);
         return;
     }

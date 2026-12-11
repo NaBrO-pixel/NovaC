@@ -63,6 +63,7 @@ Identical on all three version-1 targets unless shown:
 | `i16`, `u16` | 2 | 2 |
 | `i32`, `u32`, `f32` | 4 | 4 |
 | `i64`, `u64`, `f64` | 8 | 8 |
+| `i128`, `u128` (C's `__int128`, D-076) | 16 | 16 |
 | `isize`, `usize`, `T*`, `T&`, function pointers | 8 | 8 |
 | `slice<T>`, `str` | 16 | 8 |
 | maximum fundamental alignment | 16 | |
@@ -307,7 +308,7 @@ environment must provide:
 | --- | --- | --- | --- |
 | `memcpy`, `memmove`, `memset`, `memcmp` (C semantics) | LLVM may emit calls for copies, zeroing and comparisons of aggregates | the C library (LibNovaC, glibc) | the kernel/program (NovarisOS already has its own in `kernel/kstring.c`); `core` will offer weak fallbacks (planned) |
 | `__nova_panic` | any panic path | `std` (prints, then `abort`) | the program, via a function marked `@panic_handler` |
-| Compiler-rt builtins (`__udivti3`, …) | only for 128-bit integers (planned) and soft-float, which NovaC rejects in no-FPU modules (E7010) | libgcc / compiler-rt | must be linked by the program |
+| Compiler-rt builtins (`__udivti3`, …) | only for `i128`/`u128` division, remainder, float conversion and (on RISC-V) multiplication (D-076), and soft-float, which NovaC rejects in no-FPU modules (E7010) | libgcc / compiler-rt | must be linked by the program |
 | `__stack_chk_guard`, `__stack_chk_fail` | only with `-fstack-protector` (off by default) | the C library | the program |
 
 ### 9.1 Panic interface

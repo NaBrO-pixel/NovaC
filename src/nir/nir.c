@@ -382,7 +382,11 @@ static void place(nc_session *s, FILE *out, const nc_place *p)
 static void cval(FILE *out, nc_cval v, const nc_type *t)
 {
     switch (v.kind) {
-    case NC_CV_INT: fprintf(out, "const %s%" PRIu64 "%s", v.neg ? "-" : "", v.mag, nc_type_name(t)); break;
+    case NC_CV_INT: {
+        char digits[40];
+        fprintf(out, "const %s%s%s", v.neg ? "-" : "", nc_u128_str(v.mag, digits), nc_type_name(t));
+        break;
+    }
     case NC_CV_FLOAT: fprintf(out, "const %.17g%s", v.f, nc_type_name(t)); break;
     case NC_CV_BOOL: fprintf(out, "const %s", v.b ? "true" : "false"); break;
     default: fputs("const ?", out); break;

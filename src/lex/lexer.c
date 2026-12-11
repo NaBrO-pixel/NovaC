@@ -129,9 +129,9 @@ static nc_suffix suffix_from(const char *s, size_t n)
         const char *text;
         nc_suffix suf;
     } table[] = {
-        {"i8", NC_SUF_I8}, {"i16", NC_SUF_I16}, {"i32", NC_SUF_I32}, {"i64", NC_SUF_I64},
+        {"i8", NC_SUF_I8}, {"i16", NC_SUF_I16}, {"i32", NC_SUF_I32}, {"i64", NC_SUF_I64}, {"i128", NC_SUF_I128},
         {"isize", NC_SUF_ISIZE}, {"u8", NC_SUF_U8}, {"u16", NC_SUF_U16}, {"u32", NC_SUF_U32},
-        {"u64", NC_SUF_U64}, {"usize", NC_SUF_USIZE}, {"f32", NC_SUF_F32}, {"f64", NC_SUF_F64},
+        {"u64", NC_SUF_U64}, {"u128", NC_SUF_U128}, {"usize", NC_SUF_USIZE}, {"f32", NC_SUF_F32}, {"f64", NC_SUF_F64},
     };
     for (size_t i = 0; i < sizeof table / sizeof table[0]; i++)
         if (strlen(table[i].text) == n && memcmp(table[i].text, s, n) == 0) return table[i].suf;
@@ -316,16 +316,16 @@ static void number(lexer *lx)
     }
 
     t->v.i.suffix = suf;
-    uint64_t value = 0;
+    nc_u128 value = 0;
     for (uint32_t i = digits_lo; i < digits_hi; i++) {
         int c = (unsigned char)lx->src[i];
         if (c == '_') continue;
-        uint64_t dv = (uint64_t)hex_value(c);
-        if (value > (UINT64_MAX - dv) / (uint64_t)base) {
-            error(lx, lo, lx->pos, "E1023", "integer literal does not fit in 64 bits");
+        nc_u128 dv = (nc_u128)hex_value(c);
+        if (value > (NC_U128_MAX - dv) / (nc_u128)base) {
+            error(lx, lo, lx->pos, "E1023", "integer literal does not fit in 128 bits");
             return;
         }
-        value = value * (uint64_t)base + dv;
+        value = value * (nc_u128)base + dv;
     }
     t->v.i.value = value;
 }
@@ -690,7 +690,8 @@ void nc_lex_dump(nc_session *s, nc_token_list toks, FILE *out)
         case NC_T_EOF: fputs("eof", out); break;
         case NC_T_IDENT: fprintf(out, "ident %s", nc_sym_str(&s->strtab, t->v.sym)); break;
         case NC_T_INT_LIT:
-            fprintf(out, "int %llu", (unsigned long long)t->v.i.value);
+            char digits[40];
+            fprintf(out, "int %s", nc_u128_str(t->v.i.value, digits));
             if (t->v.i.suffix) fprintf(out, " %s", nc_suffix_name(t->v.i.suffix));
             break;
         case NC_T_FLOAT_LIT:

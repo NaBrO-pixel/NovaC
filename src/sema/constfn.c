@@ -247,7 +247,7 @@ static bool int_op(ceval *ev, nc_binop op, nc_cval a, nc_cval b, const nc_type *
 {
     t = nc_ty_repr(t);
     unsigned bits = nc_ty_bits(t);
-    uint64_t x = nc_cv_bits(a, t), y = nc_cv_bits(b, t);
+    nc_u128 x = nc_cv_bits(a, t), y = nc_cv_bits(b, t);
     nc_cval r = {0}, q, rem;
     bool ok = true;
     switch (op) {
@@ -346,8 +346,8 @@ static bool convert(ceval *ev, nc_cval x, const nc_type *from, const nc_type *to
     }
     if (nc_ty_is_float(f)) {
         double d = trunc(x.f);
-        if (isnan(d) || fabs(d) >= 18446744073709551616.0) return fail_at(ev, span, "float to integer conversion out of range");
-        nc_cval v = nc_cv_int(d < 0, (uint64_t)fabs(d));
+        if (isnan(d) || fabs(d) >= 340282366920938463463374607431768211456.0) return fail_at(ev, span, "float to integer conversion out of range");
+        nc_cval v = nc_cv_int(d < 0, (nc_u128)fabs(d));
         if (!nc_cv_fits(v, t)) return fail_at(ev, span, "float to integer conversion out of range");
         *out = v;
         return true;

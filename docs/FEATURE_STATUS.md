@@ -58,6 +58,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-610 | `@align(N)` on statics (on structs and fields: planned), `@noreturn` on functions and imports (E4061) | Implemented | 5 (D-048) | `tests/codegen/align.nc`, `tests/diag/align.nc`, `tests/run/noreturn.nc`, `tests/codegen/noreturn.nc`, `tests/diag/noreturn.nc` |
 | F-611 | NovarisOS migration harness: kernel modules ported to NovaC are built into NovarisOS, which must pass its own amd64 boot test (`make novarisos-test`) | Implemented | 5 (D-048) | `tests/novarisos/`, docs/NOVARISOS_MIGRATION.md |
 | F-406 | `impl` blocks, methods with `Self` / `const Self&` / `Self&` receivers and auto-referencing, associated functions, `Self` (destructors: F-401) | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/methods.nc`, `tests/parse/impl.nc`, `tests/nir/methods.nc`, `tests/codegen/methods.nc` |
+| F-805 | `i128` and `u128`: literals and constants to 2¹²⁸−1, checked arithmetic without `__muloti4`, formatting, `__int128` at the C ABI on all three targets (D-076) | Implemented | 8 | `tests/run/int128.nc`, `tests/run/c_int128.nc`, `tests/run/panic_mul_i128.nc`, `tests/run/panic_conv_u128.nc`, `tests/diag/int128.nc`, `tests/diag/int128_literal.nc`, `tests/codegen/int128.nc`, `tests/unit/test_consteval.c` |
 | F-704 | Benchmark suite: six paired NovaC/C workloads built by ncc, clang and gcc; time, stripped size, peak RSS, compile time, ncc/clang ratio (D-075) | Implemented | 8 | `bench/run.py --smoke` in the driver cases of `tests/run_tests.py`; `bench/RESULTS.md` |
 | F-409 | References `T&` / `const T&` as parameters, `&x` / `&mut x` arguments, `*r`, `r->f`, reference-to-pointer conversion, and the call-site borrow check (E5011, E5012) of D-047; general references follow with F-400 | Implemented | 5 | `tests/run/methods.nc`, `tests/diag/borrow_call.nc` |
 | F-400 | References as locals and results, rebinding, and the non-lexical borrow checker on NIR: loans, reborrows, two-phase receiver borrows, moves and writes while borrowed (E5010, E5011, E5012), locals and temporaries outliving their storage (E5020), returned references to locals (E5021); D-054. Slices: Phase 6 | Implemented | 5 | `tests/run/borrows.nc`, `tests/diag/borrows.nc`, `tests/diag/borrows_flow.nc` |
@@ -119,7 +120,7 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-800 | JSON diagnostics | Planned | 9 | NOVAC_COMPILER_ARCHITECTURE.md §6 |
 | F-801 | Reproducible builds | Planned | 9 | NOVAC_ROADMAP.md Phase 9 |
 | F-803 | C header binding generator (separate tool, libclang) | Planned | 9 | D-004 |
-| F-805 | 128-bit integers, `f16`, `f128` | Planned | 8 | NOVAC_TYPE_SYSTEM.md §2 |
+| F-806 | `f16` and `f128` (soft-float routines, exact constant evaluation, per-target `long double` mapping; D-076) | Planned | 9 | NOVAC_TYPE_SYSTEM.md §2.1 |
 
 ## Open
 

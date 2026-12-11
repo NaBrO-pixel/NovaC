@@ -89,10 +89,10 @@ Keywords (must equal the list in NOVAC_GRAMMAR.md §2.3; checked by
 ```text
 alignof as asm async auto await bool break case const constexpr continue
 default defer do else enum extern f32 f64 false fallthrough fn for goto
-i16 i32 i64 i8 if impl import in int interface is isize module mut none
-null offsetof public return self Self sizeof some static struct switch
-true try typedef u16 u32 u64 u8 uninit union unsafe usize void volatile
-where while
+i128 i16 i32 i64 i8 if impl import in int interface is isize module mut
+none null offsetof public return self Self sizeof some static struct
+switch true try typedef u128 u16 u32 u64 u8 uninit union unsafe usize
+void volatile where while
 ```
 <!-- keywords:end -->
 
@@ -494,7 +494,7 @@ object links into the existing C kernel (NOVAC_ABI.md §10.2).
 | `import math; ... add(10, 20)` | `import math.{add};` or `math.add(10, 20)` | D-019 |
 | `@kernel @no_runtime void kernel_entry(void)` | `@mode(kernel)` on the module; freestanding is a target property; no runtime is ever required | D-012, D-022 |
 | `int` | kept as alias of `i32` | D-031 |
-| explicit `i8 … u64`, `f32`, `f64`, `bool`, `usize`, `isize` | kept | NOVAC_TYPE_SYSTEM.md §2 |
+| explicit `i8 … u64`, `i128`/`u128` (D-076), `f32`, `f64`, `bool`, `usize`, `isize` | kept | NOVAC_TYPE_SYSTEM.md §2 |
 
 ## 15. Diagnostics
 

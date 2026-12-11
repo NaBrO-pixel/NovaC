@@ -162,7 +162,11 @@ static void close_expr(dumper *d, const nc_expr *e)
         else d->print_type(d->out, e->type);
         /* Compile-time value, for golden tests of constant folding. */
         switch (e->cval.kind) {
-        case NC_CV_INT: fprintf(d->out, " =%s%llu", e->cval.neg ? "-" : "", (unsigned long long)e->cval.mag); break;
+        case NC_CV_INT: {
+            char digits[40];
+            fprintf(d->out, " =%s%s", e->cval.neg ? "-" : "", nc_u128_str(e->cval.mag, digits));
+            break;
+        }
         case NC_CV_FLOAT: fprintf(d->out, " =%.17g", e->cval.f); break;
         case NC_CV_BOOL: fprintf(d->out, " =%s", e->cval.b ? "true" : "false"); break;
         case NC_CV_NONE: break;

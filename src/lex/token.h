@@ -30,7 +30,7 @@
     X(KW_DO, "do") X(KW_ELSE, "else") X(KW_ENUM, "enum") X(KW_EXTERN, "extern") \
     X(KW_F32, "f32") X(KW_F64, "f64") X(KW_FALSE, "false") \
     X(KW_FALLTHROUGH, "fallthrough") X(KW_FN, "fn") X(KW_FOR, "for") \
-    X(KW_GOTO, "goto") X(KW_I16, "i16") X(KW_I32, "i32") X(KW_I64, "i64") \
+    X(KW_GOTO, "goto") X(KW_I128, "i128") X(KW_I16, "i16") X(KW_I32, "i32") X(KW_I64, "i64") \
     X(KW_I8, "i8") X(KW_IF, "if") X(KW_IMPL, "impl") X(KW_IMPORT, "import") \
     X(KW_IN, "in") X(KW_INT, "int") X(KW_INTERFACE, "interface") X(KW_IS, "is") \
     X(KW_ISIZE, "isize") X(KW_MODULE, "module") X(KW_MUT, "mut") \
@@ -39,7 +39,7 @@
     X(KW_SELF_TYPE, "Self") X(KW_SIZEOF, "sizeof") X(KW_SOME, "some") \
     X(KW_STATIC, "static") X(KW_STRUCT, "struct") X(KW_SWITCH, "switch") \
     X(KW_TRUE, "true") X(KW_TRY, "try") X(KW_TYPEDEF, "typedef") \
-    X(KW_U16, "u16") X(KW_U32, "u32") X(KW_U64, "u64") X(KW_U8, "u8") \
+    X(KW_U128, "u128") X(KW_U16, "u16") X(KW_U32, "u32") X(KW_U64, "u64") X(KW_U8, "u8") \
     X(KW_UNINIT, "uninit") X(KW_UNION, "union") X(KW_UNSAFE, "unsafe") \
     X(KW_USIZE, "usize") X(KW_VOID, "void") X(KW_VOLATILE, "volatile") \
     X(KW_WHERE, "where") X(KW_WHILE, "while")
@@ -74,8 +74,8 @@ typedef enum nc_tok {
 /* Literal suffixes (NOVAC_GRAMMAR.md §2.4). */
 typedef enum nc_suffix {
     NC_SUF_NONE,
-    NC_SUF_I8, NC_SUF_I16, NC_SUF_I32, NC_SUF_I64, NC_SUF_ISIZE,
-    NC_SUF_U8, NC_SUF_U16, NC_SUF_U32, NC_SUF_U64, NC_SUF_USIZE,
+    NC_SUF_I8, NC_SUF_I16, NC_SUF_I32, NC_SUF_I64, NC_SUF_I128, NC_SUF_ISIZE,
+    NC_SUF_U8, NC_SUF_U16, NC_SUF_U32, NC_SUF_U64, NC_SUF_U128, NC_SUF_USIZE,
     NC_SUF_F32, NC_SUF_F64,
 } nc_suffix;
 
@@ -86,7 +86,7 @@ typedef struct nc_token {
     union {
         nc_sym sym; /* IDENT; LIFETIME (without the quote); STRING_LIT/CSTRING_LIT decoded bytes */
         struct {
-            uint64_t value;
+            nc_u128 value;
             nc_suffix suffix;
         } i;
         struct {

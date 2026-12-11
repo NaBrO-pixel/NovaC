@@ -26,17 +26,24 @@ compile-time error, a defined result, or a panic (D-009, D-011).
 | `i16` | 16 | yes | −2¹⁵ … 2¹⁵−1 |
 | `i32` (alias `int`) | 32 | yes | −2³¹ … 2³¹−1 |
 | `i64` | 64 | yes | −2⁶³ … 2⁶³−1 |
+| `i128` | 128 | yes | −2¹²⁷ … 2¹²⁷−1 |
 | `isize` | pointer width | yes | |
 | `u8` | 8 | no | 0 … 2⁸−1 |
 | `u16` | 16 | no | 0 … 2¹⁶−1 |
 | `u32` | 32 | no | 0 … 2³²−1 |
 | `u64` | 64 | no | 0 … 2⁶⁴−1 |
+| `u128` | 128 | no | 0 … 2¹²⁸−1 |
 | `usize` | pointer width | no | |
 
 Signed integers are two's complement. `isize`/`usize` are 64-bit on every
 version-1 target (D-023) but are distinct types from `i64`/`u64`: code
-must not assume they are interchangeable. 128-bit integers are planned
-(their alignment differs between targets; see NOVAC_ABI.md §3).
+must not assume they are interchangeable. `i128` and `u128` (D-076) are
+C's `__int128` and `unsigned __int128`: 16 bytes, aligned to 16 on every
+target, with literals (and the suffixes `i128`, `u128`) up to 2¹²⁸−1.
+They follow every rule below. Their division, remainder and float
+conversions call libgcc or compiler-rt routines (`__divti3`, …), which a
+freestanding or kernel link must supply (NOVAC_ABI.md §9); formatting
+them does not. `f16` and `f128` are planned (F-806).
 
 `usize` is the type of sizes, lengths and indices.
 

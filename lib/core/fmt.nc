@@ -11,6 +11,8 @@ public constexpr u8 UNSIGNED = 2;
 public constexpr u8 FLOAT = 3;
 public constexpr u8 BOOL = 4;
 public constexpr u8 STR = 5;
+public constexpr u8 SIGNED128 = 6;
+public constexpr u8 UNSIGNED128 = 7;
 
 // One literal piece of a format string and the argument after it.
 public struct Arg<'a> {
@@ -20,6 +22,8 @@ public struct Arg<'a> {
     public bool upper; // hexadecimal digits A-F
     public i64 i;
     public u64 u;
+    public i128 wi; // SIGNED128
+    public u128 wu; // UNSIGNED128
     public f64 f;
     public bool b;
     public str<'a> s;
@@ -48,6 +52,15 @@ public void write<W: Write>(W& w, const Args& a) {
             }
         } else if (p->kind == UNSIGNED) {
             write_u64(w, p->u, p->radix, p->upper);
+        } else if (p->kind == SIGNED128) {
+            if (p->wi < 0) {
+                w->write_str("-");
+                write_u128(w, u128(-(p->wi + 1)) + 1, p->radix, p->upper);
+            } else {
+                write_u128(w, u128(p->wi), p->radix, p->upper);
+            }
+        } else if (p->kind == UNSIGNED128) {
+            write_u128(w, p->wu, p->radix, p->upper);
         } else if (p->kind == FLOAT) {
             write_f64(w, p->f);
         } else if (p->kind == BOOL) {
@@ -71,6 +84,30 @@ public void write_u64<W: Write>(W& w, u64 v, u8 radix, bool upper) {
     } while (v != 0);
     str whole = &buf;
     w->write_str(whole.sub(at, 64));
+}
+
+// 128-bit digits by long division in 32-bit limbs: only u64 division, so
+// no 128-bit division routine (__udivti3) is needed, which freestanding and
+// kernel links lack (D-076).
+public void write_u128<W: Write>(W& w, u128 v, u8 radix, bool upper) {
+    u8[128] buf = {};
+    usize at = 128;
+    u64 r = u64(radix);
+    if (r < 2) { r = 10; }
+    do {
+        u128 q = 0;
+        u64 rem = 0;
+        for (u32 s = 128; s > 0; s = s - 32) {
+            u64 cur = (rem << 32) | u64((v >> (s - 32)) & 0xffffffff);
+            q = q | (u128(cur / r) << (s - 32));
+            rem = cur % r;
+        }
+        at = at - 1;
+        buf[at] = rem < 10 ? u8(rem) + 48 : u8(rem - 10) + (upper ? 65 : 97);
+        v = q;
+    } while (v != 0);
+    str whole = &buf;
+    w->write_str(whole.sub(at, 128));
 }
 
 // Fixed notation with six decimals, rounded to nearest; nan and inf by name.

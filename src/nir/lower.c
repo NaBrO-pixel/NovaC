@@ -399,10 +399,14 @@ static nc_local_id local_of(lowerer *lx, const nc_var *v)
 
 static nc_operand lower_expr(lowerer *lx, nc_expr *e);
 
-static int64_t signed_min(const nc_type *t)
+/* The most negative value of signed integer type t, -2^(bits-1). */
+static nc_operand signed_min(const nc_type *t, nc_span span)
 {
-    unsigned bits = nc_ty_bits(t);
-    return bits == 64 ? INT64_MIN : -((int64_t)1 << (bits - 1));
+    nc_cval c = {0};
+    c.kind = NC_CV_INT;
+    c.neg = true;
+    c.mag = (nc_u128)1 << (nc_ty_bits(t) - 1);
+    return op_const(c, t, span);
 }
 
 /* Arithmetic, wrapping, bitwise, shift and comparison operators, shared by
@@ -445,7 +449,7 @@ static nc_operand lower_binop(lowerer *lx, nc_binop op, nc_operand a, nc_operand
             nc_operand zero = emit_binary(lx, NC_NB_NE, b, op_int(0, t, span), nc_ty_prim(NC_PRIM_BOOL), span);
             emit_assert(lx, zero, true, "division by zero", span);
             if (nc_ty_is_signed(t)) {
-                nc_operand is_min = emit_binary(lx, NC_NB_EQ, a, op_int(signed_min(t), t, span), nc_ty_prim(NC_PRIM_BOOL), span);
+                nc_operand is_min = emit_binary(lx, NC_NB_EQ, a, signed_min(t, span), nc_ty_prim(NC_PRIM_BOOL), span);
                 nc_operand is_m1 = emit_binary(lx, NC_NB_EQ, b, op_int(-1, t, span), nc_ty_prim(NC_PRIM_BOOL), span);
                 nc_operand both = emit_binary(lx, NC_NB_AND, is_min, is_m1, nc_ty_prim(NC_PRIM_BOOL), span);
                 emit_assert(lx, both, false, op == NC_BIN_DIV ? "integer overflow in '/'" : "integer overflow in '%'", span);
@@ -609,8 +613,8 @@ static nc_operand lower_convert(lowerer *lx, nc_operand x, const nc_type *to, nc
     nc_nir_binop lo_op = NC_NB_GT;
     if (nc_ty_is_signed(to)) {
         hi = ldexp(1.0, (int)tb - 1);
-        if (tb == 64) {
-            lo = -ldexp(1.0, 63); /* -2^63 - 1 is not exact in f64; x >= -2^63 is equivalent */
+        if (tb >= 64) {
+            lo = -ldexp(1.0, (int)tb - 1); /* -2^(N-1) - 1 is not exact in f64; x >= -2^(N-1) is equivalent */
             lo_op = NC_NB_GE;
         } else {
             lo = -ldexp(1.0, (int)tb - 1) - 1.0;

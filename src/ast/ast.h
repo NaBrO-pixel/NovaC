@@ -24,8 +24,8 @@ typedef struct nc_type_expr nc_type_expr;
 /* ---- primitive types ------------------------------------------------------ */
 
 typedef enum nc_prim {
-    NC_PRIM_I8, NC_PRIM_I16, NC_PRIM_I32, NC_PRIM_I64, NC_PRIM_ISIZE,
-    NC_PRIM_U8, NC_PRIM_U16, NC_PRIM_U32, NC_PRIM_U64, NC_PRIM_USIZE,
+    NC_PRIM_I8, NC_PRIM_I16, NC_PRIM_I32, NC_PRIM_I64, NC_PRIM_I128, NC_PRIM_ISIZE,
+    NC_PRIM_U8, NC_PRIM_U16, NC_PRIM_U32, NC_PRIM_U64, NC_PRIM_U128, NC_PRIM_USIZE,
     NC_PRIM_F32, NC_PRIM_F64, NC_PRIM_BOOL, NC_PRIM_VOID,
     NC_PRIM_COUNT
 } nc_prim;
@@ -244,7 +244,7 @@ typedef enum nc_cval_kind { NC_CV_NONE, NC_CV_INT, NC_CV_FLOAT, NC_CV_BOOL } nc_
 typedef struct nc_cval {
     nc_cval_kind kind;
     bool neg;      /* INT: value is negative (mag > 0) */
-    uint64_t mag;  /* INT: magnitude */
+    nc_u128 mag;   /* INT: magnitude (D-076) */
     double f;      /* FLOAT */
     bool b;        /* BOOL */
 } nc_cval;
@@ -267,7 +267,7 @@ struct nc_expr {
     void *module;         /* NAME: the imported module it is looked up in (`m.f`, D-063), or NULL */
     union {
         struct {
-            uint64_t value;
+            nc_u128 value;
             nc_suffix suffix;
         } int_lit;
         struct {
