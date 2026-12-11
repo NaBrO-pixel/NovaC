@@ -273,6 +273,20 @@ size, memory, compile time, check overhead).
 parameters (F-705, D-074); the benchmark suite (F-704, D-075); `i128` and `u128` (F-805, D-076;
 `f16` and `f128` moved to Phase 9 as F-806).
 
+Phase 8 is complete. Every feature it scheduled is implemented except
+these, which stay planned with the reason recorded:
+- `core.sync.spin_mutex<T>` and `std.sync.mutex<T>`, which own their data
+  behind a guard. They need lifetime parameters on generic types (F-510;
+  D-070, D-072). `spin_lock` and `mutex` without data are implemented.
+- `std.thread` and `std.sync` on NovarisOS, which wait for a threaded C
+  library or libNova-Sys (Q-02).
+- ThinLTO (`-flto=thin`, E9002) and sampling PGO (D-073), and `f16` and
+  `f128` (F-806, D-076), all moved to Phase 9.
+
+The benchmark suite's recorded run (`bench/RESULTS.md`) puts ncc at a
+geometric mean of 1.22× Clang's time over six workloads, and explains the
+two outliers.
+
 ## Phase 9 — Stable release
 
 Complete documentation; JSON diagnostics; regression suite; final ABI
