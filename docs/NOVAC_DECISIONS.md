@@ -2024,6 +2024,48 @@ F-510). Tests: `tests/run/mutex_data.nc`, `tests/run/spin_mutex.nc`,
 
 ---
 
+## D-079 — `public import` re-exports items and modules as themselves
+
+**Status:** Accepted (Phase 6, F-512).
+
+**Context.** A library's facade module should present items declared in
+its submodules (`import net.{tcp_open}` rather than
+`import net.tcp.{open}`). The parser already accepted `public import`;
+it had no effect.
+
+**Alternatives.** (1) Re-exports as aliases: the item stays the item of
+its declaring module, reachable through the facade by another path, as
+Rust's `pub use` works. (2) Re-exports as copies: the facade declares
+new items (wrappers, typedefs). Types would then differ by path, and
+generic items could not be wrapped. (3) Glob re-exports
+(`public import a.*`): a name added to `a` could then collide with one in
+any importer of the facade.
+
+**Decision.** (1), without globs.
+- `public import a.b.{f, g as h};` makes `f` and `h` items of the
+  importing module M for its importers: `M.f`, `import M.{h}`. They are
+  the items of `a.b`, so `M.Point` and `a.b.Point` are the same type.
+- `public import a.b;` and `public import a.b as x;` re-export the
+  module: `M.b.f`, `M.x.T` in expressions and types, and
+  `import M.{x};` binds the module name `x`.
+- Re-exports chain, and they follow the rules of any import: the item
+  must be public in its own module (E3032), and the name collides with
+  M's declarations and other imports (E3030). Reaching a name M imports
+  privately is E3032, with a help naming `public import`.
+- `.nci` files keep the `public import` lines, so the re-exports are part
+  of M's interface hash.
+- An object records the interface hash of every module it uses through
+  re-exports, transitively, as well as of the modules it imports. Linking
+  it with another version of a re-exported module is E8010.
+
+**Consequences.** Facades cost nothing at run time, since no wrappers are
+generated. An importer depends on every module its imports re-export, so
+a change to any of them is detected at link. Tests: `tests/run/reexports.nc`,
+`tests/diag/reexports.nc`, `tests/diag/reexports_use.nc`,
+`tests/diag/reexports_bad.nc`, and the `reexport_main` driver cases.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

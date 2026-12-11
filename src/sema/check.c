@@ -1444,17 +1444,29 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
 nc_module_ast *nc_sema_ast(const nc_sema *sm) { return sm->m; }
 const nc_path *nc_sema_module_path(const nc_sema *sm) { return &sm->path; }
 
+/* The modules sm uses: those it imports, and those they re-export with
+ * `public import`, transitively (D-079), each once. */
 uint32_t nc_sema_imported_modules(const nc_sema *sm, const nc_sema **out, uint32_t max)
 {
-    uint32_t n = 0;
-    for (size_t i = 0; i < sm->imports.len; i++) {
-        const nc_sema *mod = sm->imports.data[i].module;
-        bool seen = false;
-        for (size_t k = 0; k < i && !seen; k++) seen = sm->imports.data[k].module == mod;
-        if (seen) continue;
-        if (n < max) out[n] = mod;
-        n++;
+    NC_VEC(const nc_sema *) seen = {0};
+    NC_VEC(const nc_sema *) work = {0};
+    nc_vec_push(&work, sm);
+    while (work.len) {
+        const nc_sema *m = work.data[--work.len];
+        for (size_t i = 0; i < m->imports.len; i++) {
+            if (m != sm && !m->imports.data[i].is_public) continue;
+            const nc_sema *mod = m->imports.data[i].module;
+            bool dup = mod == sm;
+            for (size_t k = 0; k < seen.len && !dup; k++) dup = seen.data[k] == mod;
+            if (dup) continue;
+            nc_vec_push(&seen, mod);
+            nc_vec_push(&work, mod);
+        }
     }
+    uint32_t n = (uint32_t)seen.len;
+    for (uint32_t i = 0; i < n && i < max; i++) out[i] = seen.data[i];
+    nc_vec_free(&seen);
+    nc_vec_free(&work);
     return n;
 }
 

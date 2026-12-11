@@ -290,8 +290,8 @@ module; code generation defines `__nova_iface_<path>_<hash>` and
 private array kept by `llvm.used`. `src/driver/link.c` captures the
 linker's messages: an unresolved `__nova_iface_` symbol whose
 `__nova_module_` one is resolved is E8010; otherwise the messages are
-printed and a failure is E8002. Still planned (F-512): `public import`
-re-exports and `linkonce_odr` instances.
+printed and a failure is E8002. `public import` (D-079) adds the modules
+an import re-exports, transitively, to the hashes an object records.
 
 ## 9. Middle and back end
 

@@ -625,7 +625,7 @@ nc_module_ast *nc_parse(nc_session *s, uint32_t file, nc_token_list toks)
             parse_extern_block(&p, &attrs, &decls);
             continue;
         }
-        bool is_import = nc_p_at(&p, NC_T_KW_IMPORT);
+        bool is_import = nc_p_at(&p, NC_T_KW_IMPORT) || (nc_p_at(&p, NC_T_KW_PUBLIC) && nc_p_peek(&p, 1)->kind == NC_T_KW_IMPORT);
         if (is_import && other_decls)
             nc_p_recoverable(&p, nc_p_cur_span(&p), "E2001", "imports come before the module's other declarations");
         other_decls |= !is_import;

@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `public import` re-exports (Phase 6, F-512, D-079)
+
+- `public import a.b.{f}` and `public import a.b as x` make items and
+  modules reachable through the importing module, chained, in `.nci`
+  interfaces, and covered by the link-time interface check.
+
 ### Added — locks owning their data (F-700, F-702, D-078)
 
 - `std.sync.mutex<T>` and `core.sync.spin_mutex<T>`, reached through a

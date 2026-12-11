@@ -36,6 +36,7 @@ typedef struct nc_import_binding {
     struct nc_sema *module;
     struct nc_module_sym *item; /* NULL for a module */
     nc_span span;
+    bool is_public;             /* `public import`: re-exported to importers (D-079) */
 } nc_import_binding;
 
 typedef struct nc_sema {
@@ -136,6 +137,7 @@ void nc_sema_check_generic_agg(nc_sema *sm, nc_aggregate *g);
 bool nc_sema_imports(nc_sema *sm);
 /* The module `name` stands for (`import a.b;` or `import a.b as name;`), or NULL. */
 nc_sema *nc_sema_module_alias(nc_sema *sm, nc_sym name);
+nc_sema *nc_sema_reexported_module(nc_sema *mod, nc_sym name);
 /* An item bound by `import a.b.{name};`, or NULL. */
 nc_module_sym *nc_sema_imported_item(nc_sema *sm, nc_sym name);
 /* `name` in module `mod`: NULL after E3001 (none) or E3032 (not public) at

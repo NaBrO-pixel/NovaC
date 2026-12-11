@@ -77,6 +77,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-509 | Generic structs and unions: type parameters with bounds, instances as distinct aggregates, inference through instances, instances in C headers (D-062; E4100, E4101, E4104) | Implemented | 6 | `tests/run/generic_structs.nc`, `tests/diag/generic_structs.nc` |
 | F-500 | Modules and imports from source (D-019, D-063): `import a.b;`, `as`, `.{x, y as z}`, qualified types, values, enumerators, interfaces and generics of other modules, private items and fields (E3030–E3034), `--module-path`/`-I`, compiling imported modules into an executable, separate compilation with `-c` and linking objects | Implemented | 6 | `tests/run/modules.nc`, `tests/diag/modules.nc`, `tests/diag/modules_use.nc`, `tests/diag/parse_imports.nc`, `tests/parse/imports.nc`, module cases in `tests/run_tests.py` |
 | F-516 | Lifetime parameters on generic types: `struct G<'a, T>`, `impl<'a, T> G<'a, T>`, generic functions with lifetime and type parameters, elision outside fields, borrow checking through instances (D-077; E3044, E4096, E4101, E5023) | Implemented | 6 | `tests/run/generic_lifetimes.nc`, `tests/diag/generic_lifetimes.nc`, `tests/diag/generic_lifetimes_flow.nc` |
+| F-512 | `public import` re-exports of items and modules, chained, in `.nci` interfaces and in the interface hashes objects record (D-079; E3030, E3032, E8010) | Implemented | 6 | `tests/run/reexports.nc`, `tests/diag/reexports.nc`, `tests/diag/reexports_use.nc`, `tests/diag/reexports_bad.nc`, `tests/driver/reexport_main.nc` |
 | F-513 | `.nci` interface files (D-064): `--emit=nci`, importing a module from its interface alone (E3035), the interface hash symbols and E8010 at link, interface methods visible with their public interface | Implemented | 6 | `tests/driver/nci_main.nc` and the interface cases in `tests/run_tests.py`, `tests/diag/modules_use.nc`, `tests/run/modules.nc` |
 | F-514 | Generic impl blocks (D-065): `impl<T: B> Name<T>` methods instantiated per instance, `Name::<T>.f()`, generic destructors, `linkonce_odr` instances | Implemented | 6 | `tests/run/generic_impls.nc`, `tests/diag/generic_impls.nc`, `tests/run/modules.nc` |
 | F-508 | Compile-time-checked formatting (D-066): `@format` functions, `{}`/`{:x}`/`{:X}`/`{:b}` (E4110–E4112); the first library modules `core.fmt` (`write`, `format` into buffers, `formatted_len`) and `std.io` (`print`, `println`, `eprintln`), found without `-I` | Implemented | 6 | `tests/run/format.nc`, `tests/diag/format.nc`, `examples/hello.nc` |
@@ -100,7 +101,7 @@ and RISC-V 64 Linux.
 
 Known limitations (each is a later phase's feature, not a defect):
 
-- `public import` re-exports and `linkonce_odr` instances are planned (F-512).
+- `public import` re-exports (F-512) and `linkonce_odr` instances (F-514) were planned here; both are now implemented.
 - Pointers made with `&x` carry no lifetime (D-044). References cannot be
   stored in fields, arrays or pointers until explicit lifetimes (Phase 5b).
 - Generic structs, `static` locals, constexprs of aggregate type, and
@@ -114,7 +115,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | ID | Feature | Status | Phase | Reference |
 | --- | --- | --- | --- | --- |
 | F-312 | Pointers to unsafe functions and methods, variadic function types (nullable ones: F-502) | Planned | 6 | NOVAC_TYPE_SYSTEM.md §3.5 |
-| F-512 | `public import` re-exports (the `.nci` interfaces and E8010 of the original F-512 are F-513; `linkonce_odr` instances, F-514) | Planned | 6 | NOVAC_COMPILER_ARCHITECTURE.md §8 |
 | F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, interface objects (lifetime parameters on generic types: F-516) | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core` beyond `core.fmt` (`core.mem`, `core.num`, `core.ffi` as a module), `alloc`, `std` beyond `std.io` | Planned | 6 | D-021 |
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |

@@ -421,6 +421,15 @@ DRIVER_CASES = [
     (["-fprofile-generate", "--check", "tests/driver/ok.nc"], 2, ["E0003"], ""),
     (["-c", "tests/driver/nci_src2/nlib/shapes.nc", "-o", "{tmp}/shapes2.o"], 0, [], ""),
     (["{tmp}/nci_main.o", "{tmp}/shapes2.o", "-o", "{tmp}/nci_bad"], 1, ["E8010"], ""),
+    # `public import` (D-079): an object using nlib.shapes only through
+    # nlib.front's re-exports still records nlib.shapes's interface.
+    (["--emit=nci", "tests/driver/nci_src/nlib/front.nc", "-o", "{tmp}/ifc/nlib/front.nci"], 0, [], ""),
+    (["--emit=nci", "tests/driver/nci_src/nlib/front.nc"], 0, [], "public import nlib.shapes as sh;"),
+    (["-c", "tests/driver/nci_src/nlib/front.nc", "-o", "{tmp}/front.o"], 0, [], ""),
+    (["-c", "-I{tmp}/ifc", "tests/driver/reexport_main.nc", "-o", "{tmp}/reexport_main.o"], 0, [], ""),
+    (["{tmp}/reexport_main.o", "{tmp}/front.o", "{tmp}/shapes.o", "-o", "{tmp}/reexport_prog"], 0, [], ""),
+    (["!run", "{tmp}/reexport_prog"], 0, [], "42 2\n"),
+    (["{tmp}/reexport_main.o", "{tmp}/front.o", "{tmp}/shapes2.o", "-o", "{tmp}/reexport_bad"], 1, ["E8010"], ""),
     (["{tmp}/nci_main.o", "-o", "{tmp}/nci_bad"], 1, ["E8002"], ""),
     (["-Itests/driver/nci_src", "tests/driver/nci_main.nc", "-o", "{tmp}/nci_prog3"], 0, [], ""),
     (["!run", "{tmp}/nci_prog3"], 0, [], "107 34 8 80 5 7\n"),

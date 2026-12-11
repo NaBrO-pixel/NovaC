@@ -37,10 +37,24 @@ static const char *path_str(nc_sema *sm, const nc_path *p)
     return out;
 }
 
+static nc_import_binding *binding(nc_sema *sm, nc_sym name);
+
 nc_module_sym *nc_sema_lookup_in(nc_sema *sm, nc_sema *mod, nc_sym name, nc_span span, bool report)
 {
     nc_module_sym *ms = local_msym(mod, name);
     if (!ms) {
+        /* An item `public import` re-exports (D-079): the item itself, from
+         * its own module. */
+        nc_import_binding *b = binding(mod, name);
+        if (b && b->item && b->is_public) return b->item;
+        if (b && report) {
+            nc_diag_error(NC_DIAG(sm), span, "E3032", "'%s' is imported privately by module '%s'%s", nc_sema_sym(sm, name),
+                          nc_sema_module_name(mod), b->item ? "" : ", and is a module");
+            nc_diag_help(NC_DIAG(sm), b->is_public ? "import a re-exported module by name: `import %s.{%s};`"
+                                                   : "re-export it with `public import`, or import it from its own module",
+                         nc_sema_module_name(mod), nc_sema_sym(sm, name));
+            return NULL;
+        }
         if (report)
             nc_diag_error(NC_DIAG(sm), span, "E3001", "module '%s' has no item named '%s'", nc_sema_module_name(mod),
                           nc_sema_sym(sm, name));
@@ -70,6 +84,14 @@ nc_sema *nc_sema_module_alias(nc_sema *sm, nc_sym name)
     return b && !b->item ? b->module : NULL;
 }
 
+/* The module `mod` re-exports as `name` with `public import` (D-079). */
+nc_sema *nc_sema_reexported_module(nc_sema *mod, nc_sym name)
+{
+    if (local_msym(mod, name)) return NULL;
+    nc_import_binding *b = binding(mod, name);
+    return b && !b->item && b->is_public ? b->module : NULL;
+}
+
 /* Only an imported item: the module's own names come first. */
 nc_module_sym *nc_sema_imported_item(nc_sema *sm, nc_sym name)
 {
@@ -86,18 +108,20 @@ nc_module_sym *nc_sema_expr_msym(nc_sema *sm, const nc_expr *e, bool report)
 nc_module_sym *nc_sema_path_msym(nc_sema *sm, const nc_path *p, bool report)
 {
     if (p->count == 1) return nc_sema_find_module_sym(sm, p->parts[0]);
-    nc_sema *mod = p->count == 2 ? nc_sema_module_alias(sm, p->parts[0]) : NULL;
+    /* `a.f`, or `a.b.f` through modules `a` re-exports (D-079). */
+    nc_sema *mod = nc_sema_module_alias(sm, p->parts[0]);
+    for (uint32_t i = 1; mod && i + 1 < p->count; i++) mod = nc_sema_reexported_module(mod, p->parts[i]);
     if (!mod) {
         if (report) {
-            nc_diag_error(NC_DIAG(sm), p->span, "E3001", "'%s' does not name an imported module",
-                          nc_sema_sym(sm, p->parts[0]));
+            nc_diag_error(NC_DIAG(sm), p->span, "E3001", "'%s' does not name an imported module", path_str(sm, &(nc_path){
+                              .parts = p->parts, .count = p->count - 1}));
             nc_path mod_path = *p;
             mod_path.count--;
             nc_diag_help(NC_DIAG(sm), "import it first: `import %s;`", path_str(sm, &mod_path));
         }
         return NULL;
     }
-    return nc_sema_lookup_in(sm, mod, p->parts[1], p->span, report);
+    return nc_sema_lookup_in(sm, mod, p->parts[p->count - 1], p->span, report);
 }
 
 static bool same_path(const nc_path *a, const nc_path *b)
@@ -108,7 +132,7 @@ static bool same_path(const nc_path *a, const nc_path *b)
     return true;
 }
 
-static void bind(nc_sema *sm, nc_sym name, nc_sema *mod, nc_module_sym *item, nc_span span)
+static void bind(nc_sema *sm, nc_sym name, nc_sema *mod, nc_module_sym *item, nc_span span, bool is_public)
 {
     nc_import_binding *prev = binding(sm, name);
     if (prev) {
@@ -116,7 +140,7 @@ static void bind(nc_sema *sm, nc_sym name, nc_sema *mod, nc_module_sym *item, nc
         nc_diag_note(NC_DIAG(sm), prev->span, "it is first imported here");
         return;
     }
-    nc_import_binding b = {name, mod, item, span};
+    nc_import_binding b = {name, mod, item, span, is_public};
     nc_vec_push(&sm->imports, b);
 }
 
@@ -146,17 +170,26 @@ bool nc_sema_imports(nc_sema *sm)
         d->u.import.module = mod;
         if (!d->u.import.has_items) {
             nc_sym name = d->u.import.alias ? d->u.import.alias : p->parts[p->count - 1];
-            bind(sm, name, mod, NULL, d->u.import.alias ? d->u.import.alias_span : p->span);
+            bind(sm, name, mod, NULL, d->u.import.alias ? d->u.import.alias_span : p->span, d->is_public);
             continue;
         }
         for (uint32_t k = 0; k < d->u.import.nitems; k++) {
             const nc_import_item *it = &d->u.import.items[k];
+            /* A module that `mod` re-exports binds a module name (D-079). */
+            nc_import_binding *re = local_msym(mod, it->name) ? NULL : binding(mod, it->name);
+            if (re && !re->item && re->is_public) {
+                bind(sm, it->alias ? it->alias : it->name, re->module, NULL, it->span, d->is_public);
+                continue;
+            }
             nc_module_sym *ms = nc_sema_lookup_in(sm, mod, it->name, it->span, true);
             if (!ms) {
                 ok = false;
                 continue;
             }
-            bind(sm, it->alias ? it->alias : it->name, mod, ms, it->span);
+            /* Bound with the module that declares it, so that it is the
+             * same item however it was reached. */
+            nc_sema *home = re && re->item == ms ? re->module : mod;
+            bind(sm, it->alias ? it->alias : it->name, home, ms, it->span, d->is_public);
         }
     }
     return ok;

@@ -123,6 +123,12 @@ i32 helper() { ... }       // private to net.tcp
   name) is E3030; `b.f` therefore always means the module's `f`.
 - Using a member that is not `public` is E3032; one that does not exist,
   or a module that was not imported, is E3001.
+- `public import` re-exports (D-079): `public import a.b.{f, g as h};`
+  makes `f` and `h` reachable as items of this module (`m.f`,
+  `import m.{h}`), and `public import a.b as x;` makes the module
+  reachable as `m.x` (`m.x.f`, `m.x.T`, `import m.{x}`). A re-exported
+  item is the original item, not a copy. Names imported without
+  `public` are not visible to importers (E3032).
 - Import cycles are E3031 (version 1). A module cannot import itself.
 - A module's **mode** is declared on its `module` declaration
   (NOVAC_MEMORY_MODEL.md §2); importing does not change either module's.

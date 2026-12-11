@@ -615,10 +615,19 @@ const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span 
 /* `m.name` for an imported module m (D-063): rewritten in place to the
  * NAME `name` looked up in m. An import's name cannot be shadowed by a
  * local (E3002), so `m` here is always the module. */
+static nc_sema *expr_module(nc_sema *sm, const nc_expr *e)
+{
+    if (e->kind == NC_E_NAME) return e->module ? NULL : nc_sema_module_alias(sm, e->u.name); /* never shadowed (E3030) */
+    if (e->kind != NC_E_MEMBER) return NULL;
+    /* `a.b` where `a` re-exports the module `b` (D-079). */
+    nc_sema *outer = expr_module(sm, e->u.member.base);
+    return outer ? nc_sema_reexported_module(outer, e->u.member.name) : NULL;
+}
+
 static void qualify(nc_sema *sm, nc_expr *e)
 {
-    if (e->kind != NC_E_MEMBER || e->u.member.base->kind != NC_E_NAME || e->u.member.base->module) return;
-    nc_sema *mod = nc_sema_module_alias(sm, e->u.member.base->u.name);
+    if (e->kind != NC_E_MEMBER) return;
+    nc_sema *mod = expr_module(sm, e->u.member.base);
     if (!mod) return;
     nc_sym name = e->u.member.name;
     e->kind = NC_E_NAME;
