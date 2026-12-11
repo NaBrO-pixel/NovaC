@@ -19,6 +19,7 @@
 #define MAX_INST_DEPTH 64
 
 static nc_iface copy_iface = {.is_copy = true, .display = "Copy"};
+static nc_iface integer_iface = {.is_integer = true, .display = "Integer"};
 
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
 {
@@ -31,6 +32,7 @@ nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
         return NULL;
     }
     if (strcmp(name, "Copy") == 0) return &copy_iface;
+    if (strcmp(name, "Integer") == 0) return &integer_iface;
     nc_diag_error(NC_DIAG(sm), p->span, "E3001", "unknown interface '%s'", name);
     return NULL;
 }
@@ -40,6 +42,7 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
     (void)sm;
     if (nc_ty_is_error(t)) return true;
     if (ifc->is_copy) return nc_ty_is_copy(t);
+    if (ifc->is_integer) return nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
     if (t->kind == NC_TY_PARAM) {
         for (uint32_t i = 0; i < t->nbounds; i++)
             if (t->bounds[i] == ifc) return true;
@@ -312,6 +315,7 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
             nc_diag_error(NC_DIAG(sm), span, "E4100", "'%s' does not implement '%s', which '%s' of '%s' requires", nc_type_name(t),
                           p->bounds[b]->display, pname, fname);
             if (p->bounds[b]->is_copy) nc_diag_help(NC_DIAG(sm), "a Copy type has no destructor and only Copy fields (D-014)");
+            else if (p->bounds[b]->is_integer) nc_diag_help(NC_DIAG(sm), "Integer is satisfied by the integer types i8 to u64, isize and usize");
             else nc_diag_help(NC_DIAG(sm), "add `impl %s for %s { ... }`", p->bounds[b]->display, nc_type_name(t));
             ok = false;
         }
@@ -587,7 +591,8 @@ const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
         for (uint32_t b = 0; b < gp->nbounds; b++) {
             nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
             if (!ifc) continue;
-            if (ifc->is_copy) pt->param_copy = true;
+            if (ifc->is_copy || ifc->is_integer) pt->param_bounds |= NC_PB_COPY;
+            if (ifc->is_integer) pt->param_bounds |= NC_PB_INTEGER;
             bounds[pt->nbounds++] = ifc;
         }
         pt->bounds = bounds;

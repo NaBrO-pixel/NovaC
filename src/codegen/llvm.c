@@ -26,7 +26,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A function's stack frame, from LLVM's warn-stack-size diagnostic (F-804). */
+typedef struct frame_size {
+    char *name;
+    unsigned long long bytes;
+} frame_size;
+
 typedef struct cg {
+    NC_VEC(frame_size) frames; /* --emit-stack-sizes, --max-stack */
     NC_VEC(LLVMValueRef) used; /* globals for llvm.used: @used items, interface references */
     nc_session *s;
     const nc_nir_module *m;
@@ -203,6 +210,12 @@ static void common_fn_attrs(cg *g, LLVMValueRef fn)
         LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
                                 LLVMCreateStringAttribute(g->ctx, "no-builtins", 11, "", 0));
     }
+    if (g->o->stack_probes) /* touch each page of a large frame in order (NOVAC_ABI.md §9.3) */
+        LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
+                                LLVMCreateStringAttribute(g->ctx, "probe-stack", 11, "inline-asm", 10));
+    if (g->o->stack_sizes || g->o->max_stack) /* every frame above 0 bytes is reported to diag_handler */
+        LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
+                                LLVMCreateStringAttribute(g->ctx, "warn-stack-size", 15, "0", 1));
     if (strncmp(g->o->target->name, "aarch64", 7) == 0) {
         /* Keep AArch64 frame records for interoperable stack walking (NOVAC_ABI.md §3). */
         LLVMAttributeRef a = LLVMCreateStringAttribute(g->ctx, "frame-pointer", 13, "non-leaf", 8);
@@ -1667,6 +1680,64 @@ static bool fail(cg *g, const char *what, char *msg)
     return false;
 }
 
+/* LLVM diagnostics while stack sizes are collected (F-804): "stack frame
+ * size (N) exceeds limit (0) in function 'sym'" is recorded; anything else
+ * is passed on as the default handler would print it. */
+static void diag_handler(LLVMDiagnosticInfoRef di, void *ctx)
+{
+    cg *g = ctx;
+    char *d = LLVMGetDiagInfoDescription(di);
+    const char *size = strstr(d, "stack frame size (");
+    const char *fn = strstr(d, "in function '");
+    if (size && fn) {
+        frame_size fs;
+        fs.bytes = strtoull(size + 18, NULL, 10);
+        fn += 13;
+        const char *end = strrchr(fn, '\'');
+        size_t n = end && end > fn ? (size_t)(end - fn) : strlen(fn);
+        fs.name = nc_xcalloc(n + 1, 1);
+        memcpy(fs.name, fn, n);
+        nc_vec_push(&g->frames, fs);
+    } else {
+        /* Remarks (e.g. instruction counts) are dropped, as by default. */
+        LLVMDiagnosticSeverity sev = LLVMGetDiagInfoSeverity(di);
+        if (sev == LLVMDSError || sev == LLVMDSWarning)
+            fprintf(stderr, "ncc: LLVM %s: %s\n", sev == LLVMDSError ? "error" : "warning", d);
+    }
+    LLVMDisposeMessage(d);
+}
+
+/* --emit-stack-sizes prints `file:line:col: name bytes` per function still
+ * in the object (inlined-away ones are not); --max-stack reports E7050. */
+static bool report_frames(cg *g, char **names)
+{
+    bool ok = true;
+    for (uint32_t i = 0; i < g->m->nfns; i++) {
+        const nc_nir_fn *f = g->m->fns[i];
+        if (!names[i]) continue;
+        LLVMValueRef fv = LLVMGetNamedFunction(g->mod, names[i]);
+        if (!fv || LLVMCountBasicBlocks(fv) == 0) continue;
+        unsigned long long bytes = 0;
+        for (size_t k = 0; k < g->frames.len; k++)
+            if (strcmp(g->frames.data[k].name, names[i]) == 0 && g->frames.data[k].bytes > bytes)
+                bytes = g->frames.data[k].bytes;
+        const char *name = nc_sym_str(&g->s->strtab, f->name);
+        if (g->o->stack_sizes) {
+            uint32_t line = 0, col = 0;
+            nc_source_line_col(&g->s->sources, f->span.file, f->span.lo, &line, &col);
+            printf("%s:%u:%u: %s %llu\n", nc_source_get(&g->s->sources, f->span.file)->name, line, col, name, bytes);
+        }
+        if (g->o->max_stack && bytes > g->o->max_stack) {
+            nc_diag_error(&g->s->diag, f->span, "E7050", "the stack frame of '%s' is %llu bytes, more than --max-stack=%llu",
+                          name, bytes, g->o->max_stack);
+            nc_diag_help(&g->s->diag, "move large locals to a static or the heap, or raise the limit");
+            ok = false;
+        }
+    }
+    fflush(stdout);
+    return ok;
+}
+
 bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options *o, nc_output_kind kind, const char *path)
 {
     nc_codegen_init();
@@ -1676,6 +1747,9 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     g.m = m;
     g.o = o;
     g.ctx = LLVMContextCreate();
+    bool want_frames = (o->stack_sizes || o->max_stack) && (kind == NC_OUT_ASM || kind == NC_OUT_OBJ);
+    if (want_frames) LLVMContextSetDiagnosticHandler(g.ctx, diag_handler, &g);
+    char **frame_names = NULL;
     char modname[256];
     mangle(&g, 0, modname, sizeof modname);
     g.mod = LLVMModuleCreateWithNameInContext(modname, g.ctx);
@@ -1773,6 +1847,16 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     emit_module_asm(&g);
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
+    if (want_frames) { /* by name: optimisation may delete a function */
+        frame_names = nc_xcalloc(m->nfns ? m->nfns : 1, sizeof *frame_names);
+        for (uint32_t i = 0; i < m->nfns; i++) {
+            if (m->fns[i]->is_import) continue;
+            size_t n;
+            const char *nm = LLVMGetValueName2(g.fn_vals[i], &n);
+            frame_names[i] = nc_xcalloc(n + 1, 1);
+            memcpy(frame_names[i], nm, n);
+        }
+    }
     if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));
     if (!gen_main_wrapper(&g)) {
         ok = false;
@@ -1821,12 +1905,18 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         char *p = strdup(path);
         if (LLVMTargetMachineEmitToFile(tm, g.mod, p, kind == NC_OUT_ASM ? LLVMAssemblyFile : LLVMObjectFile, &err))
             ok = fail(&g, "cannot emit machine code", err);
+        else if (want_frames && frame_names)
+            ok = report_frames(&g, frame_names);
         free(p);
         break;
     }
     }
 
 done:
+    for (uint32_t i = 0; frame_names && i < m->nfns; i++) free(frame_names[i]);
+    free(frame_names);
+    for (size_t k = 0; k < g.frames.len; k++) free(g.frames.data[k].name);
+    nc_vec_free(&g.frames);
     nc_vec_free(&g.used);
     if (g.di) LLVMDisposeDIBuilder(g.di);
     free(g.fn_vals);

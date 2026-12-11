@@ -715,10 +715,6 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'atomic' is not implemented in this version (Phase 8)");
             return nc_ty_error();
         }
-        if (strcmp(first, "mmio") == 0) {
-            nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'mmio' is not implemented in this version (Phase 7)");
-            return nc_ty_error();
-        }
         nc_module_sym *gms = nc_sema_find_module_sym(sm, p->parts[0]);
         bool is_tparam = false;
         for (uint32_t i = 0; i < sm->ntp; i++) is_tparam |= sm->tp_names[i] == p->parts[0];
@@ -754,6 +750,7 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         const nc_type *ffi = nc_sema_ffi_type(sm, first);
         if (ffi) return ffi;
         nc_diag_error(NC_DIAG(sm), te->span, "E3001", "unknown type '%s'", first);
+        if (strcmp(first, "mmio") == 0) nc_diag_help(NC_DIAG(sm), "`mmio<T>` is in the library: `import core.mmio.{mmio};` (D-069)");
         return nc_ty_error();
     }
     }

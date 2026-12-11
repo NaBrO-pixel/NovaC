@@ -253,8 +253,11 @@ checkout, not by modifying NovarisOS from this repository.
 **Progress.** Done before Phase 7 proper: `x86_64-novaris-kernel`, `asm`,
 `@panic_handler`, volatile access (the K-series). Done: `@section` and
 `@used` (F-608), `@naked` and module-level `asm` (F-606, D-067),
-`@interrupt` (F-603), freestanding targets (F-600, D-068). Remaining:
-`mmio<T>` and `core.arch` (F-607), stack-size reports (F-804).
+`@interrupt` (F-603), freestanding targets (F-600, D-068), `mmio<T>` and
+`core.arch` (F-607, D-069), stack probes and stack-size reports (F-804).
+The kernel demonstration is `tests/novarisos/`: 33 NovarisOS kernel
+modules in NovaC, linked by the kernel's own linker script and booted under
+QEMU by its own test. Phase 7 is complete.
 
 ## Phase 8 — Concurrency and optimisation
 

@@ -1623,7 +1623,8 @@ static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_
     bool c;
     const nc_type *t = nc_sema_resolve_type(sm, te, &c);
     if (nc_ty_is_error(t)) return fail(e);
-    if (!(nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t) || nc_ty_is_float(t) || nc_ty_is_enum(t))) {
+    if (!(nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t) || nc_ty_is_float(t) || nc_ty_is_enum(t) ||
+          (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER)))) {
         nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'%s' accesses a scalar, not '%s'", name, nc_type_name(t));
         nc_diag_help(NC_DIAG(sm), "access each field of an aggregate separately");
         return fail(e);

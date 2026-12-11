@@ -16,7 +16,6 @@ static const struct {
     {"-flto=", true, false, 8},
     {"-fprofile-generate", false, false, 8},
     {"-fprofile-use=", true, false, 8},
-    {"-fstack-probes", false, false, 7},
     {"-fstack-protector", false, false, 7},
     {"-ffunction-sections", false, false, 7},
     {"--diag-format=", true, false, 9},
@@ -42,7 +41,8 @@ void nc_print_help(FILE *out)
           "                        floating point only and keeps every safety check\n"
           "  -g, -g0               DWARF line tables on / off\n"
           "  --target=<name>       x86_64-linux-gnu (default), aarch64-linux-gnu, riscv64-linux-gnu,\n"
-          "                        x86_64-novaris (static, against LibNovaC)\n"
+          "                        x86_64-novaris (static, against LibNovaC), x86_64-novaris-kernel,\n"
+          "                        x86_64-unknown-none, aarch64-unknown-none, riscv64-unknown-none\n"
           "  -mcpu=<cpu>, -mattr=<features>   CPU and features beyond the baseline\n"
           "  -T <script>, -e <symbol>         linker script and entry symbol, passed to the linker\n"
           "  --linker=<command>    linker driver (default: cc, or <triple>-gcc when cross-compiling)\n"
@@ -52,6 +52,9 @@ void nc_print_help(FILE *out)
           "  --libnovac=<dir>      LibNovaC build directory (crt0.o, libNovaC.a) for x86_64-novaris;\n"
           "                        default: $NOVAC_LIBNOVAC\n"
           "  -fpanic=verbose|minimal   panic messages with or without text and file name\n"
+          "  -fstack-probes        probe each page of large stack frames (x86-64, AArch64)\n"
+          "  --emit-stack-sizes    print each function's stack frame size (needs machine code)\n"
+          "  --max-stack=<bytes>   error E7050 for a function whose frame is larger\n"
           "  --max-mode=safe|controlled|kernel   reject modules with a higher @mode\n"
           "  -DNAME=VALUE          the value of `@config constexpr NAME` (an integer or true/false;\n"
           "                        -DNAME means 1); names no module declares are ignored\n"
@@ -251,6 +254,17 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
             o->features = a + 7;
         } else if (strncmp(a, "--linker=", 9) == 0) {
             o->linker = a + 9;
+        } else if (strcmp(a, "-fstack-probes") == 0) {
+            o->stack_probes = true;
+        } else if (strcmp(a, "--emit-stack-sizes") == 0) {
+            o->stack_sizes = true;
+        } else if (strncmp(a, "--max-stack=", 12) == 0) {
+            char *end;
+            o->max_stack = strtoull(a + 12, &end, 10);
+            if (!a[12] || *end || o->max_stack == 0) {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "invalid value '%s' for --max-stack: a positive number of bytes", a + 12);
+                ok = false;
+            }
         } else if (strncmp(a, "-fpanic=", 8) == 0) {
             if (strcmp(a + 8, "verbose") == 0) o->panic_minimal = false;
             else if (strcmp(a + 8, "minimal") == 0) o->panic_minimal = true;
@@ -303,6 +317,16 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     if (conflict) {
         nc_diag_error(d, NC_NO_SPAN, "E0003",
                       "conflicting output options; give only one of --check, --dump-*, --emit=, -c, -S");
+        ok = false;
+    }
+    bool machine_code = o->action == NC_ACT_EXE || o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM;
+    if (ok && (o->stack_sizes || o->max_stack) && !machine_code) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "stack sizes are known only with machine code: use -c, -S or link");
+        ok = false;
+    }
+    if (ok && o->stack_probes && strncmp(o->target->name, "riscv64", 7) == 0) {
+        nc_diag_error(d, NC_NO_SPAN, "E7051", "-fstack-probes is not available for %s: LLVM 18 cannot probe RISC-V stacks",
+                      o->target->name);
         ok = false;
     }
     /* Linking objects alone (`ncc a.o b.o -o prog`) needs no source. */

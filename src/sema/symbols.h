@@ -87,6 +87,7 @@ typedef struct nc_iface {
     nc_span span;
     nc_decl *decl;    /* NULL for Copy */
     bool is_copy;
+    bool is_integer; /* the built-in `Integer` bound (D-069) */
     NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
     const char *display;
 } nc_iface;

@@ -37,6 +37,8 @@ typedef struct nc_aggregate nc_aggregate;
 struct nc_iface;
 typedef struct nc_enum_type nc_enum_type;
 
+enum { NC_PB_COPY = 1, NC_PB_INTEGER = 2 }; /* nc_type.param_bounds */
+
 struct nc_type {
     nc_type_kind kind;
     nc_prim prim;            /* PRIM */
@@ -54,7 +56,7 @@ struct nc_type {
     const nc_type *err;           /* RESULT: E */
     struct nc_iface *const *bounds; /* PARAM: its interface bounds */
     uint32_t nbounds;               /* PARAM */
-    bool param_copy;                /* PARAM: bounded by Copy */
+    uint8_t param_bounds;           /* PARAM: NC_PB_COPY (Copy or Integer), NC_PB_INTEGER (D-069) */
 };
 
 typedef struct nc_field {

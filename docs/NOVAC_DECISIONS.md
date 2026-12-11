@@ -190,6 +190,7 @@ consistent read-modify-write, hiding cost and ordering.
 `atomic<T>` and `mmio<T>` are built-in generic types with fixed layouts
 (see [NOVAC_TYPE_SYSTEM.md](NOVAC_TYPE_SYSTEM.md)). `atomic<T>` has **no**
 operators; every operation is a method with an explicit memory ordering.
+(Amended by D-069: `mmio<T>` became a library type in `core.mmio`.)
 
 ## D-009 — Integer semantics: no undefined behaviour
 
@@ -1638,6 +1639,39 @@ flag clobbers are only applied on x86-64.
 program on all three architectures (natively or under qemu-user, using
 Linux system calls from `asm`); booting on bare hardware or `qemu-system`
 is the program's own concern (linker script, entry stub).
+
+## D-069 — `mmio<T>` is a library type over an `Integer` bound; `core.arch` is NovaC with `asm`
+
+**Context.** D-008 lists `mmio<T>` among the built-in generic types, and
+NOVAC_SPEC.md §12 puts `core.arch` intrinsics in `core`. Generic structs
+(D-062), generic impls (D-065) and `volatile_load`/`volatile_store` (D-027)
+now exist; what was missing is a way for a generic body to make a volatile
+access of a `T`.
+
+**Alternatives.** (1) A built-in `mmio<T>` type kind with compiler-defined
+methods: a new type kind through sema, lowering and codegen. (2) A library
+`struct mmio<T>` plus a built-in bound `Integer` that admits the integer
+types and lets a bounded parameter be volatile-accessed. (3) Library types
+per width (`mmio32`, …): no generics, four copies of everything.
+For `core.arch`: compiler intrinsics per operation, or NovaC functions with
+`asm` selected by `@cfg(target.arch)`.
+
+**Decision.** (2), and NovaC functions with `asm`. `Integer` is a built-in
+interface like `Copy` (not implementable, E4104); a parameter bounded by it
+is Copy and may be the type of `volatile_load`/`volatile_store`.
+`lib/core/mmio.nc` defines `struct mmio<T: Integer> { T reg; }` with
+`read(const Self&)` and `write(Self&, T)`; `mmio` stops being a predeclared
+name and is imported. `lib/core/arch.nc` (a kernel module) offers
+`spin_hint`, `io_barrier` and `ticks` (safe, any privilege level), and the
+privileged `halt`, `irq_save`, `irq_restore`, `irq_enable`, `irq_disable`
+and x86-64 port I/O (`unsafe`). RISC-V interrupt control is supervisor
+level (`sstatus.SIE`).
+
+**Consequences.** `read`/`write` are ordinary inlinable calls, one volatile
+access each. Arithmetic on an `Integer`-bounded parameter waits for operator
+interfaces (F-510), so `mmio` has no `set_bits`; callers write
+`r.write(r.read() | bit)`. Machine-mode RISC-V interrupt control is not in
+`core.arch` (kernels add `mstatus` variants in their own `asm`).
 
 ---
 

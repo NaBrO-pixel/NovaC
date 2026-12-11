@@ -350,10 +350,25 @@ it. NovaC never emits `_start`.
 The compiler emits no stack probes and no stack-overflow checks by
 default. Hosted targets rely on the OS guard page; on Linux and NovarisOS
 large frames (> 4 KiB) can skip it, so `-fstack-probes` (inline probing,
-LLVM `"probe-stack"="inline-asm"`) is planned and recommended for hosted
-builds. Kernels manage their own stacks; the compiler reports each
-function's frame size with `--emit-stack-sizes` (planned) so a kernel can
-audit worst-case stack use.
+LLVM `"probe-stack"="inline-asm"`) is recommended for hosted builds. It is
+implemented for x86-64 and AArch64; LLVM 18 cannot probe RISC-V stacks, so
+there it is E7051. Kernels manage their own stacks; `--emit-stack-sizes`
+prints each function's frame, and `--max-stack=N` rejects any frame larger
+than N bytes (E7050), so a kernel can audit worst-case stack use
+(implemented, F-804).
+
+`--emit-stack-sizes` writes one line per function still present in the
+machine code (inlined-away functions have no frame of their own) to
+standard output, in the module's order:
+
+```text
+drivers/uart.nc:12:6: uart_write 40
+```
+
+The size is LLVM's frame size in bytes: locals, spills, saved registers and
+alignment padding, without the return address a call pushes on x86-64. It
+does not include the frames of callees; the worst-case depth is the largest
+sum along a call path, which the kernel's own audit computes.
 
 ### 9.4 Thread-local storage
 
@@ -553,3 +568,5 @@ these tests fail (checked while developing Phase 4c).
 | E7040 | `@interrupt` on a target without an interrupt calling convention |
 | E7041 | `@interrupt` handler with a signature the target's interrupt convention does not allow |
 | E7042 | direct call of an `@interrupt` handler |
+| E7050 | a function's stack frame is larger than `--max-stack=` |
+| E7051 | `-fstack-probes` on a target the pinned LLVM cannot probe (RISC-V) |

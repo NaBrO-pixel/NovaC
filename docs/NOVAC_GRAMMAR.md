@@ -78,7 +78,7 @@ Reserved but without meaning in version 1: `async`, `await`, `goto`,
 
 Contextual identifiers (ordinary identifiers with meaning in specific
 positions): `C` after `extern`, and the names of the built-in generic
-types `slice`, `optional`, `result`, `atomic`, `mmio`, and the type alias
+types `slice`, `optional`, `result`, `atomic`, and the type alias
 `str`, which are predeclared in the prelude (they may be shadowed, with
 warning W3001).
 

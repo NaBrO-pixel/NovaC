@@ -719,7 +719,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
                 for (uint32_t b = 0; b < gp->nbounds; b++) {
                     nc_iface *ifc = nc_sema_bound(sm, &gp->bounds[b]);
                     if (!ifc) continue;
-                    if (ifc->is_copy) pt->param_copy = true;
+                    if (ifc->is_copy || ifc->is_integer) pt->param_bounds |= NC_PB_COPY;
+                    if (ifc->is_integer) pt->param_bounds |= NC_PB_INTEGER;
                     bounds[pt->nbounds++] = ifc;
                 }
                 pt->bounds = bounds;
@@ -1165,8 +1166,9 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         }
         ifc = nc_sema_bound(sm, &ite->u.path.path);
         if (!ifc) return;
-        if (ifc->is_copy) {
-            nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "'Copy' is implemented by the compiler, not by an impl block (D-014)");
+        if (ifc->is_copy || ifc->is_integer) {
+            nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "'%s' is implemented by the compiler, not by an impl block (D-014, D-069)",
+                          ifc->display);
             return;
         }
     }

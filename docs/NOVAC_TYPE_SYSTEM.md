@@ -363,6 +363,12 @@ A memory-mapped register of integer type `T`. Same layout as `T`. Only
 `read()` and `write(v)`, which are volatile accesses (D-027). Obtaining an
 `mmio<T>&` from an address is unsafe (`kernel` and `controlled` modes).
 
+**Implemented (Phase 7, D-069)** as a library type, not a built-in one:
+`import core.mmio.{mmio};` brings `struct mmio<T: Integer>`, whose `read`
+takes `const Self&` and `write` takes `Self&`. A struct of `mmio` fields
+describes a device's register block; a pointer to one comes from
+`ptr_from_addr::<Regs>(address)` in unsafe code.
+
 ## 5. Conversions
 
 ### 5.1 Implicit (always lossless)
@@ -532,8 +538,11 @@ matching implementation satisfies a bound. T is a struct, union or enum
 of the module. The methods are ordinary methods of T, callable without
 the interface; two interfaces with a method of the same name cannot both
 be implemented for one type (E3002), nor bound one parameter (E4104).
-`Copy` is the only built-in interface so far; it cannot be implemented by
-hand (E4104).
+The built-in interfaces so far are `Copy` and `Integer` (D-069), which the
+integer types `i8` to `u64`, `isize` and `usize` satisfy; neither can be
+implemented by hand (E4104). A parameter bounded by `Integer` is Copy and
+may be accessed with `volatile_load::<T>`/`volatile_store::<T>`; arithmetic
+on it is planned with operator interfaces (F-510).
 
 ## 8. Type inference
 

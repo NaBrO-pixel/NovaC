@@ -33,6 +33,9 @@ typedef struct nc_options {
     bool fast_math;       /* -Ofast */
     bool debug;           /* -g */
     bool panic_minimal;   /* -fpanic=minimal */
+    bool stack_probes;    /* -fstack-probes (F-804) */
+    bool stack_sizes;     /* --emit-stack-sizes: report each function's frame (F-804) */
+    unsigned long long max_stack; /* --max-stack=N: E7050 above N bytes; 0: no limit */
     const nc_target *target;
     const char *cpu;      /* -mcpu= */
     const char *features; /* -mattr= */

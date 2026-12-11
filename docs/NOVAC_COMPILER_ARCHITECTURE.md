@@ -418,9 +418,10 @@ ncc [options] <file.nc>...
   --freestanding  --max-mode=<safe|controlled|kernel>
   --module-path=<dir>, --module-path <dir>, -I<dir>   (repeatable; D-063)
   --feature=<name>        (repeatable; for @cfg)
-  --linker=<lld|ld|cc>  -T <script>  -L <dir>  -l <lib>
+  --linker=<lld|ld|cc>  -T <script>  -e <entry>  -L <dir>  -l <lib>
   -flto=<thin|full>  -fprofile-generate  -fprofile-use=<file>
   -fpanic=<verbose|minimal>  -fstack-probes  -fstack-protector  -ffunction-sections
+  --emit-stack-sizes  --max-stack=<bytes>
   --diag-format=<text|json>  --color=<auto|always|never>  -Werror  --error-limit=<n>
   --version  --help
 ```

@@ -426,6 +426,31 @@ for _arch, _emu in (("x86_64", None), ("aarch64", "qemu-aarch64"), ("riscv64", "
     DRIVER_CASES.append((["!run"] + _run + ["{tmp}/bare-panic-" + _arch], 101, [], "freestanding ok\n"))
 
 
+# Stack sizes and probes (F-804): frames come from LLVM's own accounting,
+# so only their order of magnitude is checked.
+DRIVER_CASES += [
+    (["-O2", "--emit-stack-sizes", "-c", "tests/driver/stack_sizes.nc", "-o", "{tmp}/ss.o"], 0, [],
+     "tests/driver/stack_sizes.nc:6:32: big 8"),
+    (["-O2", "--emit-stack-sizes", "-c", "tests/driver/stack_sizes.nc", "-o", "{tmp}/ss.o"], 0, [],
+     "tests/driver/stack_sizes.nc:10:34: small "),
+    (["--target=aarch64-unknown-none", "--emit-stack-sizes", "-S", "tests/driver/stack_sizes.nc", "-o", "{tmp}/ss.s"],
+     0, [], ":6:32: big 8"),
+    (["-O2", "--max-stack=4096", "-c", "tests/driver/stack_sizes.nc", "-o", "{tmp}/ss.o"], 1, ["E7050"], "!big"),
+    (["-O2", "--max-stack=16384", "-c", "tests/driver/stack_sizes.nc", "-o", "{tmp}/ss.o"], 0, [], ""),
+    (["--max-stack=0", "-c", "tests/driver/stack_sizes.nc"], 2, ["E0003"], ""),
+    (["--emit-stack-sizes", "--emit=llvm-ir", "tests/driver/stack_sizes.nc"], 2, ["E0003"], ""),
+    (["--target=riscv64-linux-gnu", "-fstack-probes", "-c", "tests/driver/stack_sizes.nc", "-o", "{tmp}/x.o"], 2,
+     ["E7051"], ""),
+]
+
+# core.arch (F-607): every operation assembles on every target (the module
+# compiled itself), and a module calling each of them checks.
+for _t in ("x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "x86_64-novaris-kernel", "x86_64-unknown-none",
+           "aarch64-unknown-none", "riscv64-unknown-none"):
+    DRIVER_CASES.append((["--target=" + _t, "-O2", "-c", "lib/core/arch.nc", "-o", "{tmp}/arch-" + _t + ".o"], 0, [], ""))
+    DRIVER_CASES.append((["--target=" + _t, "-c", "tests/driver/arch_all.nc", "-o", "{tmp}/arch-all-" + _t + ".o"], 0, [], ""))
+
+
 def run_driver_cases(ncc):
     failures = []
     tmp = tempfile.mkdtemp(prefix="ncc-driver-")

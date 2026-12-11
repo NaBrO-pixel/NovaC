@@ -81,6 +81,8 @@ Last updated: Phase 5 (step 5a-1).
 | F-606 | `@naked` functions (bodies of operand-free `asm`, E6006) and module-level `asm("...");` in kernel modules (D-067) | Implemented | 7 | `tests/run/naked_asm.nc`, `tests/codegen/naked_asm.nc`, `tests/diag/naked_asm.nc`, `tests/diag/naked_not_kernel.nc`, `tests/diag/module_asm_syntax.nc` |
 | F-603 | `@interrupt`: `x86_intrcc` handlers with the frame byval and an optional error code on x86-64, `@interrupt(machine)` and `@interrupt(supervisor)` on RISC-V, E7040 on AArch64; signatures checked (E7041), direct calls rejected (E7042). Restricting handlers to `Sync` statics waits for `Sync` (F-701) | Implemented | 7 | `tests/codegen/interrupt_x86.nc`, `tests/codegen/interrupt_riscv.nc`, `tests/diag/interrupt_x86.nc`, `tests/diag/interrupt_riscv.nc`, `tests/diag/interrupt_aarch64.nc`, `tests/diag/interrupt_not_kernel.nc` |
 | F-600 | Freestanding targets `x86_64-unknown-none`, `aarch64-unknown-none`, `riscv64-unknown-none` (D-068): static non-PIC code, no default panic handler or `main`, executables linked by `ld.lld` with `-T`/`-e`; explicit-register asm constraints on every target | Implemented | 7 | `tests/freestanding/bare.nc` (run on all three via `tests/run_tests.py` driver cases), `tests/codegen/freestanding_x86.nc`, `tests/codegen/asm_regs_riscv.nc`, `tests/diag/freestanding_float.nc` |
+| F-607 | `mmio<T>` in `core.mmio` (volatile `read`/`write`, layout of `T`) over the built-in `Integer` bound; `core.arch`: `spin_hint`, `io_barrier`, `ticks`, `halt`, `irq_save`/`irq_restore`/`irq_enable`/`irq_disable`, x86-64 port I/O, for all three architectures (D-069) | Implemented | 7 | `tests/run/mmio_arch.nc` (run on all three), `tests/diag/mmio_integer.nc`, `tests/driver/arch_all.nc` with `lib/core/arch.nc` assembled for every target |
+| F-804 | `-fstack-probes` (x86-64, AArch64; E7051 on RISC-V), `--emit-stack-sizes` (each function's frame from LLVM), `--max-stack=N` (E7050) | Implemented | 7 | `tests/driver/stack_sizes.nc` with driver cases in `tests/run_tests.py`, `tests/codegen/stack_probes.nc` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -108,7 +110,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core` beyond `core.fmt` (`core.mem`, `core.num`, `core.ffi` as a module), `alloc`, `std` beyond `std.io` | Planned | 6 | D-021 |
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |
-| F-607 | `mmio<T>`, `core.arch` | Planned | 7 | NOVAC_MEMORY_MODEL.md §8.5 |
 | F-700 | `atomic<T>`, fences, memory orderings | Planned | 8 | NOVAC_MEMORY_MODEL.md §8 |
 | F-701 | `Send`/`Sync` | Planned | 8 | NOVAC_MEMORY_MODEL.md §8.2 |
 | F-702 | `std.thread`, `std.sync` (Linux first) | Planned | 8 | NOVAC_MEMORY_MODEL.md §8.3 |
@@ -117,7 +118,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-800 | JSON diagnostics | Planned | 9 | NOVAC_COMPILER_ARCHITECTURE.md §6 |
 | F-801 | Reproducible builds | Planned | 9 | NOVAC_ROADMAP.md Phase 9 |
 | F-803 | C header binding generator (separate tool, libclang) | Planned | 9 | D-004 |
-| F-804 | Stack probes, stack-size reports | Planned | 7 | NOVAC_ABI.md §9.3 |
 | F-805 | 128-bit integers, `f16`, `f128` | Planned | 8 | NOVAC_TYPE_SYSTEM.md §2 |
 
 ## Open

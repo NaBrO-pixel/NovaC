@@ -27,6 +27,9 @@ typedef struct nc_codegen_options {
     bool fast_math;       /* -Ofast (floating point only; checks are kept, D-016) */
     bool debug;           /* -g: DWARF line tables */
     bool panic_minimal;   /* -fpanic=minimal: no message or file strings */
+    bool stack_probes;    /* -fstack-probes: "probe-stack"="inline-asm" (F-804) */
+    bool stack_sizes;     /* --emit-stack-sizes: print each function's frame size (F-804) */
+    unsigned long long max_stack; /* --max-stack: E7050 for larger frames; 0: none */
 } nc_codegen_options;
 
 /* Generates `m` and writes it to `path` (NULL writes LLVM IR to stdout).

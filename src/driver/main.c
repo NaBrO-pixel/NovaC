@@ -37,7 +37,8 @@ static bool has_main(nc_session *s, const nc_nir_module *m)
 /* Compile every input; link when the action is NC_ACT_EXE. */
 static bool compile(nc_session *s, const nc_options *o)
 {
-    nc_codegen_options cgo = {o->target, o->cpu, o->features, o->opt, o->fast_math, o->debug, o->panic_minimal};
+    nc_codegen_options cgo = {o->target,       o->cpu,          o->features,   o->opt,      o->fast_math, o->debug,
+                              o->panic_minimal, o->stack_probes, o->stack_sizes, o->max_stack};
     if (o->action == NC_ACT_EXE && o->target->kernel) {
         nc_diag_error(&s->diag, NC_NO_SPAN, "E8007", "the target %s produces objects for the kernel's own link", o->target->name);
         nc_diag_help(&s->diag, "compile with -c and add the object to the kernel's build (NOVAC_ABI.md §10.2)");

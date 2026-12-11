@@ -6,6 +6,21 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — stack probes and stack-size reports (Phase 7, F-804)
+
+- `-fstack-probes`: inline probing of large frames (x86-64, AArch64).
+- `--emit-stack-sizes` prints each function's frame size;
+  `--max-stack=N` rejects larger frames (E7050).
+
+### Added — `mmio<T>` and `core.arch` (Phase 7, F-607, D-069)
+
+- `import core.mmio.{mmio};`: device registers with volatile `read()` and
+  `write(v)`, the layout of their integer type.
+- `core.arch`: `spin_hint`, `io_barrier`, `ticks`, and the privileged
+  `halt`, interrupt control and x86-64 port I/O, on all three
+  architectures.
+- The built-in bound `Integer`.
+
 ### Added — freestanding targets (Phase 7, F-600, D-068)
 
 - `--target=x86_64-unknown-none`, `aarch64-unknown-none` and

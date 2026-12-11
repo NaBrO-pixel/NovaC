@@ -336,7 +336,7 @@ bool nc_ty_is_copy(const nc_type *t)
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!nc_ty_is_copy(t->agg->fields[i].type)) return false;
         return true;
-    case NC_TY_PARAM: return t->param_copy;
+    case NC_TY_PARAM: return t->param_bounds & NC_PB_COPY;
     default: return true;
     }
 }

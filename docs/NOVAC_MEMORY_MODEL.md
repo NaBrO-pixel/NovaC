@@ -375,7 +375,9 @@ with respect to ordinary memory or across devices by the hardware on
 every architecture: x86-64 orders uncached MMIO strongly; AArch64
 requires `dmb`/`dsb` and RISC-V requires `fence io,io` / `fence rw,io`
 for ordering with normal memory. `core.arch.io_barrier()` emits the
-correct instruction per target. Code must not assume x86 ordering.
+correct instruction per target (a compiler barrier on x86-64, `dsb sy` on
+AArch64, `fence iorw, iorw` on RISC-V; implemented, F-607). Code must not
+assume x86 ordering.
 
 ### 8.6 Async
 
