@@ -178,7 +178,8 @@ SKIPPED = set()
 
 
 def exec_configs():
-    configs = [(None, o) for o in NATIVE_OPTS] + [(None, "-O2 -g")]
+    # -flto (D-073): the program's NovaC modules optimised as one.
+    configs = [(None, o) for o in NATIVE_OPTS] + [(None, "-O2 -g"), (None, "-O2 -flto")]
     # NovarisOS userspace: static executables against LibNovaC, which run on
     # the x86-64 Linux host unchanged (NOVAC_ABI.md §10.1).
     libnovac = os.environ.get("NOVAC_LIBNOVAC", "")
@@ -226,7 +227,7 @@ def run_exec_case(ncc, path, update):
             c_failed = False
             cflags = []
             for h in directive(text, "C-HEADER"):
-                hdr = subprocess.run([ncc, "--emit=c-header"] + args[1:] + [rel, "-o", os.path.join(tmp, h)],
+                hdr = subprocess.run([ncc, "--emit=c-header"] + [x for x in args[1:] if x != "-flto"] + [rel, "-o", os.path.join(tmp, h)],
                                      cwd=ROOT, capture_output=True, text=True, timeout=120)
                 if hdr.returncode != 0 or SANITIZER_RE.search(hdr.stderr):
                     failures.append(f"[{name}] --emit=c-header failed (status {hdr.returncode}):\n{hdr.stderr}")
@@ -399,6 +400,25 @@ DRIVER_CASES = [
     (["!run", "{tmp}/nci_prog"], 0, [], "107 34 8 80 5 7\n"),
     (["-I{tmp}/ifc", "tests/driver/nci_main.nc", "{tmp}/shapes.o", "-o", "{tmp}/nci_prog2"], 0, [], ""),
     (["!run", "{tmp}/nci_prog2"], 0, [], "107 34 8 80 5 7\n"),
+    # -flto (F-703, D-073): whole-program optimisation; the imported module's
+    # functions are inlined and their symbols disappear.
+    (["-O2", "-flto", "-Itests/driver", "tests/driver/lto_main.nc", "-o", "{tmp}/lto_prog"], 0, [], ""),
+    (["!run", "{tmp}/lto_prog"], 0, [], "15250\n"),
+    (["!run", "nm", "{tmp}/lto_prog"], 0, [], "!_NC3lto4calc"),
+    (["-Itests/driver", "tests/driver/lto_main.nc", "-o", "{tmp}/nolto_prog"], 0, [], ""),
+    (["!run", "nm", "{tmp}/nolto_prog"], 0, [], "_NC3lto4calcM6sum_to"),
+    (["-flto", "-Itests/driver", "tests/driver/lto_main.nc", "-o", "{tmp}/lto_prog0"], 0, [], ""),
+    (["!run", "{tmp}/lto_prog0"], 0, [], "15250\n"),
+    (["-flto", "-c", "tests/driver/ok.nc", "-o", "{tmp}/x.o"], 2, ["E0003"], ""),
+    (["-flto", "--emit=llvm-ir", "tests/driver/ok.nc"], 2, ["E0003"], ""),
+    (["-flto", "--emit-stack-sizes", "tests/driver/ok.nc", "-o", "{tmp}/x"], 2, ["E0003"], ""),
+    (["-flto=thin", "tests/driver/ok.nc", "-o", "{tmp}/x"], 2, ["E9002"], ""),
+    # PGO (F-703, D-073): misuse is rejected before anything is compiled.
+    (["-fprofile-generate", "-fprofile-use=x.profdata", "tests/driver/ok.nc"], 2, ["E0003"], ""),
+    (["-fprofile-use=", "tests/driver/ok.nc"], 2, ["E0003"], ""),
+    (["-fprofile-use=/nonexistent/p.profdata", "tests/driver/ok.nc", "-o", "{tmp}/x"], 2, ["E0001"], ""),
+    (["-fprofile-generate", "--target=x86_64-unknown-none", "-c", "tests/driver/ok2.nc", "-o", "{tmp}/x.o"], 2, ["E0003"], ""),
+    (["-fprofile-generate", "--check", "tests/driver/ok.nc"], 2, ["E0003"], ""),
     (["-c", "tests/driver/nci_src2/nlib/shapes.nc", "-o", "{tmp}/shapes2.o"], 0, [], ""),
     (["{tmp}/nci_main.o", "{tmp}/shapes2.o", "-o", "{tmp}/nci_bad"], 1, ["E8010"], ""),
     (["{tmp}/nci_main.o", "-o", "{tmp}/nci_bad"], 1, ["E8002"], ""),
@@ -449,6 +469,30 @@ for _t in ("x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "x86_64
            "aarch64-unknown-none", "riscv64-unknown-none"):
     DRIVER_CASES.append((["--target=" + _t, "-O2", "-c", "lib/core/arch.nc", "-o", "{tmp}/arch-" + _t + ".o"], 0, [], ""))
     DRIVER_CASES.append((["--target=" + _t, "-c", "tests/driver/arch_all.nc", "-o", "{tmp}/arch-all-" + _t + ".o"], 0, [], ""))
+
+# -fprofile-generate, a run, llvm-profdata merge, -fprofile-use: the hot
+# branch gets the profile's weights (the program prints the same either way).
+def _llvm_rt_dir():
+    cfg = shutil.which("llvm-config-18") or shutil.which("llvm-config")
+    if not cfg:
+        return None
+    out = subprocess.run([cfg, "--libdir", "--version"], capture_output=True, text=True).stdout.split()
+    return os.path.join(out[0], "clang", out[1].split(".")[0], "lib", "linux") if len(out) == 2 else None
+
+
+_rt = _llvm_rt_dir()
+if (shutil.which("llvm-profdata") and _rt and
+        os.path.exists(os.path.join(_rt, "libclang_rt.profile-x86_64.a"))):
+    DRIVER_CASES += [
+        (["-O2", "-fprofile-generate", "tests/driver/pgo.nc", "-o", "{tmp}/pgo_gen"], 0, [], ""),
+        (["!run", "env", "LLVM_PROFILE_FILE={tmp}/pgo.profraw", "{tmp}/pgo_gen"], 0, [], "500641\n"),
+        (["!run", "llvm-profdata", "merge", "-o", "{tmp}/pgo.profdata", "{tmp}/pgo.profraw"], 0, [], ""),
+        (["-O2", "-fprofile-use={tmp}/pgo.profdata", "--emit=llvm-ir", "tests/driver/pgo.nc", "-o", "-"], 0, [], "branch_weights"),
+        (["-O2", "-fprofile-use={tmp}/pgo.profdata", "tests/driver/pgo.nc", "-o", "{tmp}/pgo_use"], 0, [], ""),
+        (["!run", "{tmp}/pgo_use"], 0, [], "500641\n"),
+    ]
+else:
+    SKIPPED.add("PGO round trip (llvm-profdata or the clang profile runtime not installed)")
 
 
 def run_driver_cases(ncc):

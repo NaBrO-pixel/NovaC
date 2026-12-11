@@ -27,7 +27,10 @@ LLVM_LIBS := -L$(LLVM_LIBDIR) -Wl,-rpath,$(LLVM_LIBDIR) $(shell $(LLVM_CONFIG) -
 
 WARN := -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
         -Wpointer-arith -Wformat=2 -Wno-format-nonliteral
-BASE_CFLAGS := -std=c11 $(WARN) -Isrc -isystem $(LLVM_INCLUDE) -MMD -MP
+LLVM_MAJOR := $(firstword $(subst ., ,$(shell $(LLVM_CONFIG) --version)))
+# Where -fprofile-generate finds compiler-rt's profile runtime (D-073).
+BASE_CFLAGS := -std=c11 $(WARN) -Isrc -isystem $(LLVM_INCLUDE) -MMD -MP \
+               -DNC_CLANG_RT_DIR='"$(LLVM_LIBDIR)/clang/$(LLVM_MAJOR)/lib/linux"'
 
 ifeq ($(DEBUG),1)
 CONFIG := debug

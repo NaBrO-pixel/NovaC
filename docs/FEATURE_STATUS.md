@@ -87,6 +87,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-700 | Atomic builtins with compile-time orderings (E4050) and fences; `core.sync`: `Ordering`, `atomic<T>`, `atomic_bool`, `atomic_ptr<T>`, `spin_lock` (interior-mutable, D-070); `panic("msg")`. Planned: non-zero constant initial values, `spin_mutex<T>` | Implemented | 8 | `tests/run/atomics.nc`, `tests/run/sync_threads.nc`, `tests/run/panic_explicit.nc`, `tests/codegen/atomics.nc`, `tests/codegen/sync_fold.nc`, `tests/codegen/sync_static.nc`, `tests/diag/atomics.nc`, `tests/diag/sync_types.nc` |
 | F-701 | Built-in `Send` and `Sync` bounds inferred structurally; `@unsafe_impl(Send, Sync)`; E4100/E4104/E6001. Planned: `Sync` required of statics and interrupt-handler state | Implemented | 8 | `tests/diag/send_sync.nc`, `tests/diag/unsafe_impl_safe.nc`, `tests/unit/test_types.c` |
 | F-702 | `std.thread` (`spawn` with a `Send` argument, `join`, `yield_now`, `sleep_ms`) and `std.sync` (`mutex`, `condvar` on futexes) on Linux; `ptr_read`/`ptr_write`; `f::<T>` as a function value (D-072). Planned: `mutex<T>` with a guard, `rwlock`, `once`, fallible spawn, NovarisOS | Implemented | 8 | `tests/run/threads.nc`, `tests/run/ptr_read_write.nc`, `tests/diag/threads.nc`, `tests/diag/thread_join_twice.nc` |
+| F-703 | `-flto` (full LTO of a program's NovaC code inside ncc, NovaC symbols internalised), `-fprofile-generate` and `-fprofile-use=<file>` with LLVM's IR instrumentation (D-073). Planned: `-flto=thin`, cross-language LTO, sampling PGO | Implemented | 8 | driver cases in `tests/run_tests.py` (`tests/driver/lto_main.nc`, `tests/driver/pgo.nc`), every run test also built with `-O2 -flto` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
 calls to and from C (F-303 to F-305), and static NovarisOS executables
@@ -113,7 +114,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core` beyond `core.fmt` (`core.mem`, `core.num`, `core.ffi` as a module), `alloc`, `std` beyond `std.io` | Planned | 6 | D-021 |
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |
-| F-703 | LTO, PGO | Planned | 8 | NOVAC_COMPILER_ARCHITECTURE.md §10 |
 | F-704 | Benchmark suite vs GCC and Clang | Planned | 8 | NOVAC_COMPILER_ARCHITECTURE.md §12 |
 | F-800 | JSON diagnostics | Planned | 9 | NOVAC_COMPILER_ARCHITECTURE.md §6 |
 | F-801 | Reproducible builds | Planned | 9 | NOVAC_ROADMAP.md Phase 9 |

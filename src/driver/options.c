@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Documented options that later phases implement. `takes_arg`: the value
  * is the next argument. */
@@ -13,9 +14,7 @@ static const struct {
 } future_options[] = {
     {"--freestanding", false, false, 7},
     {"--module-path=", true, false, 6},
-    {"-flto=", true, false, 8},
-    {"-fprofile-generate", false, false, 8},
-    {"-fprofile-use=", true, false, 8},
+    {"-flto=thin", false, false, 9},
     {"-fstack-protector", false, false, 7},
     {"-ffunction-sections", false, false, 7},
     {"--diag-format=", true, false, 9},
@@ -52,6 +51,11 @@ void nc_print_help(FILE *out)
           "  --libnovac=<dir>      LibNovaC build directory (crt0.o, libNovaC.a) for x86_64-novaris;\n"
           "                        default: $NOVAC_LIBNOVAC\n"
           "  -fpanic=verbose|minimal   panic messages with or without text and file name\n"
+          "  -flto, -flto=full     whole-program optimisation of the NovaC modules linked into an\n"
+          "                        executable; -fno-lto turns it off\n"
+          "  -fprofile-generate    instrument the program; running it writes default.profraw\n"
+          "                        (or $LLVM_PROFILE_FILE)\n"
+          "  -fprofile-use=<file>  optimise with a profile merged by `llvm-profdata merge`\n"
           "  -fstack-probes        probe each page of large stack frames (x86-64, AArch64)\n"
           "  --emit-stack-sizes    print each function's stack frame size (needs machine code)\n"
           "  --max-stack=<bytes>   error E7050 for a function whose frame is larger\n"
@@ -254,6 +258,18 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
             o->features = a + 7;
         } else if (strncmp(a, "--linker=", 9) == 0) {
             o->linker = a + 9;
+        } else if (strcmp(a, "-flto") == 0 || strcmp(a, "-flto=full") == 0) {
+            o->lto = true;
+        } else if (strcmp(a, "-fprofile-generate") == 0) {
+            o->profile_gen = true;
+        } else if (strncmp(a, "-fprofile-use=", 14) == 0) {
+            o->profile_use = a + 14;
+            if (!*o->profile_use) {
+                nc_diag_error(d, NC_NO_SPAN, "E0003", "-fprofile-use needs a file: -fprofile-use=<file.profdata>");
+                ok = false;
+            }
+        } else if (strcmp(a, "-fno-lto") == 0) {
+            o->lto = false;
         } else if (strcmp(a, "-fstack-probes") == 0) {
             o->stack_probes = true;
         } else if (strcmp(a, "--emit-stack-sizes") == 0) {
@@ -322,6 +338,34 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
     bool machine_code = o->action == NC_ACT_EXE || o->action == NC_ACT_OBJ || o->action == NC_ACT_ASM;
     if (ok && (o->stack_sizes || o->max_stack) && !machine_code) {
         nc_diag_error(d, NC_NO_SPAN, "E0003", "stack sizes are known only with machine code: use -c, -S or link");
+        ok = false;
+    }
+    if (ok && o->profile_gen && o->profile_use) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "-fprofile-generate and -fprofile-use cannot be combined");
+        ok = false;
+    }
+    if (ok && (o->profile_gen || o->profile_use) && !machine_code && o->action != NC_ACT_LLVM_IR &&
+        o->action != NC_ACT_LLVM_BC) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "profile-guided optimisation applies to generated code: use -c, -S, --emit=llvm-* or link");
+        ok = false;
+    }
+    if (ok && o->profile_gen && (nc_target_freestanding(o->target) || o->target->libnovac)) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "-fprofile-generate needs a hosted Linux target: %s has no profile runtime",
+                      o->target->name);
+        ok = false;
+    }
+    if (ok && o->profile_use && access(o->profile_use, R_OK) != 0) {
+        nc_diag_error(d, NC_NO_SPAN, "E0001", "cannot read profile '%s'", o->profile_use);
+        nc_diag_help(d, "make one with `llvm-profdata merge -o %s default.profraw` after a run of a -fprofile-generate build",
+                     o->profile_use);
+        ok = false;
+    }
+    if (ok && o->lto && o->action != NC_ACT_EXE) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "-flto optimises a whole executable: it cannot be used with -c, -S or --emit");
+        ok = false;
+    }
+    if (ok && o->lto && (o->stack_sizes || o->max_stack)) {
+        nc_diag_error(d, NC_NO_SPAN, "E0003", "-flto cannot be combined with --emit-stack-sizes or --max-stack");
         ok = false;
     }
     if (ok && o->stack_probes && strncmp(o->target->name, "riscv64", 7) == 0) {

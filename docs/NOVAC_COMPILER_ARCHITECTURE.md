@@ -392,12 +392,16 @@ features, code model, and its C ABI classifier
   borrows, `readonly` on shared ones — only where the borrow rules make
   that sound).
 - **CPU-specific selection:** `-mcpu=native|<name>`, `-mattr=`.
-- **LTO:** `-flto=thin|full` emits bitcode objects; requires `ld.lld`
-  (Phase 8).
-- **PGO:** `-fprofile-generate` instruments via LLVM's `pgo-instr-gen`
-  pass and requires LLVM's profile runtime at link time (an opt-in
-  runtime dependency for instrumented builds only); `-fprofile-use=FILE`
-  applies the merged profile (Phase 8).
+- **LTO (D-073):** `-flto` (`-flto=full`) runs `lto-pre-link<O>` on each
+  NovaC source, keeps it as bitcode, links the modules inside ncc,
+  internalises NovaC-mangled symbols, runs `lto<O>` and passes one object
+  to the usual linker, so any linker works. Executables only (E0003).
+  `-flto=thin` is planned (E9002).
+- **PGO (D-073):** `-fprofile-generate` runs `pgo-instr-gen,instrprof`
+  before the pipeline and links LLVM's `libclang_rt.profile-<arch>.a`
+  (override: `$NOVAC_PROFILE_RT`; a runtime dependency of instrumented
+  builds only; hosted targets only). `-fprofile-use=FILE` runs
+  `pgo-instr-use` with a profile from `llvm-profdata merge`.
 
 No claim is made that any of this is "zero-cost" or competitive with C
 until the Phase 8 benchmark suite shows it.
@@ -419,7 +423,7 @@ ncc [options] <file.nc>...
   --module-path=<dir>, --module-path <dir>, -I<dir>   (repeatable; D-063)
   --feature=<name>        (repeatable; for @cfg)
   --linker=<lld|ld|cc>  -T <script>  -e <entry>  -L <dir>  -l <lib>
-  -flto=<thin|full>  -fprofile-generate  -fprofile-use=<file>
+  -flto[=full]  -fprofile-generate  -fprofile-use=<file>      (D-073)
   -fpanic=<verbose|minimal>  -fstack-probes  -fstack-protector  -ffunction-sections
   --emit-stack-sizes  --max-stack=<bytes>
   --diag-format=<text|json>  --color=<auto|always|never>  -Werror  --error-limit=<n>

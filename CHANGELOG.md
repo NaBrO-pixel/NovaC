@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — LTO and PGO (Phase 8, F-703, D-073)
+
+- `-flto`: the program's NovaC code optimised as one module, with NovaC
+  symbols made internal; works with any linker.
+- `-fprofile-generate` (links LLVM's profile runtime) and
+  `-fprofile-use=<file>` for a profile merged by `llvm-profdata merge`.
+
 ### Added — `std.thread` and `std.sync` (Phase 8, F-702, D-072)
 
 - `thread.spawn(f, arg)` with a `Send` argument, `thread.join(t)`,

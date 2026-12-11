@@ -30,12 +30,20 @@ typedef struct nc_codegen_options {
     bool stack_probes;    /* -fstack-probes: "probe-stack"="inline-asm" (F-804) */
     bool stack_sizes;     /* --emit-stack-sizes: print each function's frame size (F-804) */
     unsigned long long max_stack; /* --max-stack: E7050 for larger frames; 0: none */
+    bool lto;             /* -flto: NC_OUT_OBJ writes pre-link-optimised bitcode for nc_codegen_lto */
+    bool profile_gen;     /* -fprofile-generate: instrumentation (D-073) */
+    const char *profile_use; /* -fprofile-use: an indexed profile, or NULL */
 } nc_codegen_options;
 
 /* Generates `m` and writes it to `path` (NULL writes LLVM IR to stdout).
  * Reports E8001 on LLVM failure and E8005 for a malformed `main`. */
 bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options *o, nc_output_kind kind,
                 const char *path);
+
+/* -flto (F-703, D-073): links the bitcode files that nc_codegen wrote with
+ * o->lto into one module, internalises the NovaC-mangled definitions,
+ * optimises the whole program and writes one object to `out`. */
+bool nc_codegen_lto(nc_session *s, const char *const *bitcode, int n, const nc_codegen_options *o, const char *out);
 
 /* One-time LLVM target initialisation (idempotent). */
 void nc_codegen_init(void);

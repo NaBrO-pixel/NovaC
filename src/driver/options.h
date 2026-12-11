@@ -36,6 +36,9 @@ typedef struct nc_options {
     bool stack_probes;    /* -fstack-probes (F-804) */
     bool stack_sizes;     /* --emit-stack-sizes: report each function's frame (F-804) */
     unsigned long long max_stack; /* --max-stack=N: E7050 above N bytes; 0: no limit */
+    bool lto;             /* -flto, -flto=full (F-703, D-073) */
+    bool profile_gen;     /* -fprofile-generate (F-703, D-073) */
+    const char *profile_use; /* -fprofile-use=<file.profdata> */
     const nc_target *target;
     const char *cpu;      /* -mcpu= */
     const char *features; /* -mattr= */

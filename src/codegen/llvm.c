@@ -14,7 +14,10 @@
 #include "target/abi.h"
 
 #include <llvm-c/Analysis.h>
+#include <llvm-c/BitReader.h>
 #include <llvm-c/BitWriter.h>
+#include <llvm-c/Linker.h>
+#include <llvm-c/Support.h>
 #include <llvm-c/Comdat.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/DebugInfo.h>
@@ -1805,6 +1808,98 @@ static bool report_frames(cg *g, char **names)
     return ok;
 }
 
+/* The profile pgo-instr-use reads: LLVM takes it only as a command-line
+ * option, set once per process. */
+static void set_profile_file(const char *path)
+{
+    static char *arg; /* kept for the process: LLVM may hold the text */
+    if (arg) return;
+    arg = nc_xmalloc(strlen(path) + 32);
+    sprintf(arg, "-pgo-test-profile-file=%s", path);
+    const char *argv[] = {"ncc", arg};
+    LLVMParseCommandLineOptions(2, argv, NULL);
+}
+
+/* Whether a definition may become internal under -flto: NovaC-mangled
+ * symbols (`_NC...`) are reached only from NovaC code, all of which is in
+ * the merged module. C-visible names (main, exports, __nova_panic) keep
+ * their linkage. */
+static bool lto_internalizable(LLVMValueRef v)
+{
+    if (LLVMIsDeclaration(v)) return false;
+    size_t n;
+    const char *name = LLVMGetValueName2(v, &n);
+    if (n < 3 || strncmp(name, "_NC", 3) != 0) return false;
+    LLVMLinkage l = LLVMGetLinkage(v);
+    return l == LLVMExternalLinkage || l == LLVMWeakODRLinkage || l == LLVMLinkOnceODRLinkage ||
+           l == LLVMWeakAnyLinkage || l == LLVMLinkOnceAnyLinkage;
+}
+
+static void lto_internalize(LLVMValueRef v)
+{
+    if (!lto_internalizable(v)) return;
+    LLVMSetLinkage(v, LLVMInternalLinkage);
+    LLVMSetVisibility(v, LLVMDefaultVisibility);
+    LLVMSetComdat(v, NULL);
+}
+
+bool nc_codegen_lto(nc_session *s, const char *const *bitcode, int n, const nc_codegen_options *o, const char *out)
+{
+    nc_codegen_init();
+    cg g;
+    memset(&g, 0, sizeof g);
+    g.s = s;
+    g.o = o;
+    g.ctx = LLVMContextCreate();
+    LLVMModuleRef merged = NULL;
+    char *err = NULL;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+        LLVMMemoryBufferRef buf;
+        LLVMModuleRef m;
+        if (LLVMCreateMemoryBufferWithContentsOfFile(bitcode[i], &buf, &err)) {
+            ok = fail(&g, "cannot read bitcode", err);
+            break;
+        }
+        bool bad = LLVMParseBitcodeInContext2(g.ctx, buf, &m);
+        LLVMDisposeMemoryBuffer(buf);
+        if (bad) {
+            nc_diag_error(&s->diag, NC_NO_SPAN, "E8001", "cannot parse bitcode '%s'", bitcode[i]);
+            ok = false;
+            break;
+        }
+        if (!merged) merged = m;
+        else if (LLVMLinkModules2(merged, m)) { /* consumes m */
+            nc_diag_error(&s->diag, NC_NO_SPAN, "E8001", "cannot link the modules for -flto");
+            ok = false;
+        }
+    }
+    LLVMTargetMachineRef tm = NULL;
+    if (ok && merged) {
+        for (LLVMValueRef f = LLVMGetFirstFunction(merged); f; f = LLVMGetNextFunction(f)) lto_internalize(f);
+        for (LLVMValueRef v = LLVMGetFirstGlobal(merged); v; v = LLVMGetNextGlobal(v)) lto_internalize(v);
+        tm = make_target_machine(&g, &err);
+        if (!tm) ok = fail(&g, "cannot create the target machine", err);
+    }
+    if (ok && merged) {
+        char pipeline[32];
+        snprintf(pipeline, sizeof pipeline, o->opt == '0' ? "default<O0>" : "lto<O%c>", o->opt);
+        LLVMPassBuilderOptionsRef pbo = LLVMCreatePassBuilderOptions();
+        LLVMErrorRef e = LLVMRunPasses(merged, pipeline, tm, pbo);
+        LLVMDisposePassBuilderOptions(pbo);
+        if (e) ok = fail(&g, "whole-program optimisation failed", LLVMGetErrorMessage(e));
+    }
+    if (ok && merged) {
+        char *p = strdup(out);
+        if (LLVMTargetMachineEmitToFile(tm, merged, p, LLVMObjectFile, &err)) ok = fail(&g, "cannot emit machine code", err);
+        free(p);
+    }
+    if (merged) LLVMDisposeModule(merged);
+    if (tm) LLVMDisposeTargetMachine(tm);
+    LLVMContextDispose(g.ctx);
+    return ok;
+}
+
 bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options *o, nc_output_kind kind, const char *path)
 {
     nc_codegen_init();
@@ -1940,8 +2035,14 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     err = NULL;
 
     {
-        char pipeline[32];
-        snprintf(pipeline, sizeof pipeline, "default<O%c>", o->opt);
+        char pipeline[96];
+        /* -flto: what the whole-program pipeline expects of each module. */
+        bool pre_link = o->lto && kind == NC_OUT_OBJ && o->opt != '0';
+        /* PGO (D-073): instrumentation, or the profile's use, runs on the
+         * unoptimised module, so that both see the same control flow. */
+        const char *pgo = o->profile_gen ? "pgo-instr-gen,instrprof," : o->profile_use ? "pgo-instr-use," : "";
+        if (o->profile_use) set_profile_file(o->profile_use);
+        snprintf(pipeline, sizeof pipeline, pre_link ? "%slto-pre-link<O%c>" : "%sdefault<O%c>", pgo, o->opt);
         LLVMPassBuilderOptionsRef pbo = LLVMCreatePassBuilderOptions();
         LLVMErrorRef e = LLVMRunPasses(g.mod, pipeline, tm, pbo);
         LLVMDisposePassBuilderOptions(pbo);
@@ -1969,6 +2070,13 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         break;
     case NC_OUT_ASM:
     case NC_OUT_OBJ: {
+        if (o->lto && kind == NC_OUT_OBJ) { /* bitcode for nc_codegen_lto */
+            if (LLVMWriteBitcodeToFile(g.mod, path)) {
+                nc_diag_error(&s->diag, NC_NO_SPAN, "E8001", "cannot write bitcode to '%s'", path);
+                ok = false;
+            }
+            break;
+        }
         char *p = strdup(path);
         if (LLVMTargetMachineEmitToFile(tm, g.mod, p, kind == NC_OUT_ASM ? LLVMAssemblyFile : LLVMObjectFile, &err))
             ok = fail(&g, "cannot emit machine code", err);

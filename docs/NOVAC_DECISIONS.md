@@ -1785,6 +1785,46 @@ including under QEMU user mode. `mutex<T>`, `rwlock`, `once` and a fallible
 `spawn` are planned on the language features named above. NovarisOS
 userspace gets threads only with a threaded C library or libNova-Sys.
 
+## D-073 — Full LTO inside `ncc`; PGO through LLVM's instrumentation passes
+
+**Context.** F-703 asks for link-time optimisation and profile-guided
+optimisation. ncc links through `cc` by default (D-044), whose linker may
+be GNU ld, which cannot read LLVM bitcode without the LLVMgold plugin.
+LLVM's C API has no ThinLTO driver; its legacy `lto.h` library would be a
+new link dependency (`libLTO`).
+
+**Alternatives.** LTO: (1) ncc writes each NovaC source as bitcode, links
+the bitcode modules itself (`LLVMLinkModules2`), internalises, runs the
+`lto<O>` pipeline and hands one object to the usual linker; (2) emit
+bitcode objects and require `ld.lld` (or the gold plugin) to do the LTO;
+(3) ThinLTO through libLTO. PGO: LLVM's IR instrumentation
+(`pgo-instr-gen`, `instrprof`, `pgo-instr-use`), or sampling profiles
+(AutoFDO), which need `perf` and a converter.
+
+**Decision.** (1) for `-flto` (= `-flto=full`), and IR instrumentation for
+PGO. Under `-flto` each source goes through `lto-pre-link<O>` and is kept
+as bitcode; the merged module makes every defined NovaC-mangled symbol
+(`_NC...`) internal, because only NovaC code, all of it in the module,
+names them; C-visible names (`main`, exports, `__nova_panic`) keep their
+linkage. `-flto` needs an executable (E0003 with `-c`, `-S`, `--emit=...`
+or `--emit-stack-sizes`, whose report is per object). `-flto=thin` is
+E9002 (planned, Phase 9). `-fprofile-generate` runs `pgo-instr-gen` and
+`instrprof` ahead of the optimisation pipeline and links
+`libclang_rt.profile-<arch>.a` from LLVM's installation (or
+`$NOVAC_PROFILE_RT`), forcing `__llvm_profile_runtime` as clang does; the
+program writes `default.profraw` or `$LLVM_PROFILE_FILE`.
+`-fprofile-use=F` reads a profile merged by `llvm-profdata merge` and runs
+`pgo-instr-use`; LLVM takes the file only as a process-wide option, so one
+profile per ncc invocation. Profile generation is refused for freestanding
+and NovarisOS targets (E0003): the runtime needs a C library and a file
+system.
+
+**Consequences.** LTO works with any linker and adds no dependency; C
+objects on the command line are linked as ordinary objects and are not
+optimised with the NovaC code. ThinLTO, cross-language LTO with
+clang-compiled C and sampling PGO are planned. The profile runtime is a
+dependency of instrumented builds only.
+
 ---
 
 ## Outstanding questions

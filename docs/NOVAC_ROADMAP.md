@@ -269,7 +269,7 @@ size, memory, compile time, check overhead).
 
 **Progress.** Done: atomics, fences and `core.sync` (F-700, D-070);
 `Send` and `Sync` (F-701, D-071); `std.thread` and `std.sync` on Linux
-(F-702, D-072).
+(F-702, D-072); full LTO and instrumentation PGO (F-703, D-073).
 
 ## Phase 9 — Stable release
 

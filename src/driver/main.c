@@ -38,7 +38,8 @@ static bool has_main(nc_session *s, const nc_nir_module *m)
 static bool compile(nc_session *s, const nc_options *o)
 {
     nc_codegen_options cgo = {o->target,       o->cpu,          o->features,   o->opt,      o->fast_math, o->debug,
-                              o->panic_minimal, o->stack_probes, o->stack_sizes, o->max_stack};
+                              o->panic_minimal, o->stack_probes, o->stack_sizes, o->max_stack, o->lto,
+                              o->profile_gen,   o->profile_use};
     if (o->action == NC_ACT_EXE && o->target->kernel) {
         nc_diag_error(&s->diag, NC_NO_SPAN, "E8007", "the target %s produces objects for the kernel's own link", o->target->name);
         nc_diag_help(&s->diag, "compile with -c and add the object to the kernel's build (NOVAC_ABI.md §10.2)");
@@ -146,6 +147,33 @@ static bool compile(nc_session *s, const nc_options *o)
         nc_nir_free(nm);
     }
 
+    /* -fprofile-generate: compiler-rt's profile runtime writes the counters
+     * at exit (D-073); NOVAC_PROFILE_RT names another archive. */
+    const char **link_args = o->link_args;
+    int nlink_args = o->nlink_args;
+    char rt[512];
+    if (ok && o->action == NC_ACT_EXE && o->profile_gen) {
+        const char *env = getenv("NOVAC_PROFILE_RT");
+        char arch[32];
+        snprintf(arch, sizeof arch, "%s", o->target->triple);
+        char *dash = strchr(arch, '-');
+        if (dash) *dash = 0;
+        if (env && *env) snprintf(rt, sizeof rt, "%s", env);
+        else snprintf(rt, sizeof rt, "%s/libclang_rt.profile-%s.a", NC_CLANG_RT_DIR, arch);
+        if (access(rt, R_OK) != 0) {
+            nc_diag_error(&s->diag, NC_NO_SPAN, "E8006", "-fprofile-generate needs the profile runtime '%s', which is missing", rt);
+            nc_diag_help(&s->diag, "install compiler-rt for this target (e.g. libclang-rt-18-dev), or set NOVAC_PROFILE_RT");
+            ok = false;
+        } else {
+            /* As clang does on Linux: the runtime's registration object is
+             * reached only through this symbol. */
+            link_args = nc_xcalloc((size_t)nlink_args + 3, sizeof *link_args);
+            for (int i = 0; i < nlink_args; i++) link_args[i] = o->link_args[i];
+            link_args[nlink_args++] = "-u"; /* understood by cc, ld and ld.lld alike */
+            link_args[nlink_args++] = "__llvm_profile_runtime";
+            link_args[nlink_args++] = rt;
+        }
+    }
     if (ok && o->action == NC_ACT_EXE) {
         /* main may come from a linked object; a freestanding program has its own entry (NOVAC_ABI.md §9.2) */
         if (!any_main && o->nlink_args == 0 && !nc_target_freestanding(o->target)) {
@@ -153,10 +181,32 @@ static bool compile(nc_session *s, const nc_options *o)
             nc_diag_help(&s->diag, "to compile a module without `main`, use -c");
             ok = false;
         } else {
-            ok = nc_link(s, o->target, o->linker, o->libnovac, (const char *const *)temps, ntemps, o->link_args,
-                         o->nlink_args, o->output ? o->output : "a.out");
+            if (o->lto && ntemps > 0) {
+                /* The temporaries hold bitcode: one object replaces them (D-073). */
+                const char *dir = getenv("TMPDIR");
+                if (!dir || !*dir) dir = "/tmp";
+                char *obj = nc_xmalloc(strlen(dir) + 32);
+                sprintf(obj, "%s/ncc-lto-XXXXXX", dir);
+                int fd = mkstemp(obj);
+                if (fd < 0) {
+                    nc_diag_error(&s->diag, NC_NO_SPAN, "E8001", "cannot create a temporary file in '%s'", dir);
+                    free(obj);
+                    ok = false;
+                } else {
+                    close(fd);
+                    ok = nc_codegen_lto(s, (const char *const *)temps, ntemps, &cgo, obj);
+                    if (ok) ok = nc_link(s, o->target, o->linker, o->libnovac, (const char *const *)&obj, 1, link_args,
+                                         nlink_args, o->output ? o->output : "a.out");
+                    remove(obj);
+                    free(obj);
+                }
+            } else {
+                ok = nc_link(s, o->target, o->linker, o->libnovac, (const char *const *)temps, ntemps, link_args,
+                             nlink_args, o->output ? o->output : "a.out");
+            }
         }
     }
+    if (link_args != o->link_args) free(link_args);
     for (int i = 0; i < ntemps; i++) {
         unlink(temps[i]);
         free(temps[i]);
