@@ -92,6 +92,12 @@ bool nc_link(nc_session *s, const nc_target *t, const char *linker, const char *
         }
     }
     bool bare = nc_target_freestanding(t);
+    /* `lld` names LLVM's linker, whose bare command is only a dispatcher:
+     * ld.lld for a link ncc lays out itself, and through the C compiler
+     * driver (which adds the C runtime's start files) for a hosted one. */
+    bool use_lld = linker && strcmp(linker, "lld") == 0;
+    if (use_lld && (bare || t->libnovac)) linker = "ld.lld";
+    else if (use_lld) linker = NULL;
     if (linker) snprintf(cmd, sizeof cmd, "%s", linker);
     else if (bare) snprintf(cmd, sizeof cmd, "ld.lld"); /* one linker for every architecture (D-068) */
     else if (t->libnovac) snprintf(cmd, sizeof cmd, "ld");
@@ -101,6 +107,7 @@ bool nc_link(nc_session *s, const nc_target *t, const char *linker, const char *
     char **argv = nc_xcalloc((size_t)nobjects + (size_t)nextra + 16, sizeof *argv);
     int n = 0;
     argv[n++] = cmd;
+    if (use_lld && !linker) argv[n++] = "-fuse-ld=lld";
     if (t->libnovac) {
         /* ld -m elf_x86_64 -static -nostdlib -e _start crt0.o <objects> libNovaC.a */
         static char *const head[] = {"-m", "elf_x86_64", "-static", "-nostdlib", "-e", "_start"};

@@ -442,6 +442,7 @@ for _arch, _emu in (("x86_64", None), ("aarch64", "qemu-aarch64"), ("riscv64", "
         _exe = "{tmp}/bare-" + _arch + _o
         DRIVER_CASES.append(([_t, _o, "tests/freestanding/bare.nc", "-o", _exe], 0, [], ""))
         DRIVER_CASES.append((["!run"] + _run + [_exe], 12, [], "freestanding ok\n"))
+    DRIVER_CASES.append(([_t, "--linker=lld", "tests/freestanding/bare.nc", "-o", "{tmp}/bare-lld-" + _arch], 0, [], ""))
     DRIVER_CASES.append(([_t, "-DPANIC=true", "tests/freestanding/bare.nc", "-o", "{tmp}/bare-panic-" + _arch], 0, [], ""))
     DRIVER_CASES.append((["!run"] + _run + ["{tmp}/bare-panic-" + _arch], 101, [], "freestanding ok\n"))
 
@@ -472,6 +473,17 @@ for _t in ("x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu", "x86_64
 
 # -fprofile-generate, a run, llvm-profdata merge, -fprofile-use: the hot
 # branch gets the profile's weights (the program prints the same either way).
+# --linker=lld: the C driver with -fuse-ld=lld for a hosted program.
+if shutil.which("ld.lld") and shutil.which("readelf"):
+    DRIVER_CASES += [
+        (["--linker=lld", "tests/driver/lto_main.nc", "-Itests/driver", "-o", "{tmp}/lld_prog"], 0, [], ""),
+        (["!run", "{tmp}/lld_prog"], 0, [], "15250\n"),
+        (["!run", "readelf", "-p", ".comment", "{tmp}/lld_prog"], 0, [], "LLD"),
+    ]
+else:
+    SKIPPED.add("--linker=lld (ld.lld or readelf not installed)")
+
+
 def _llvm_rt_dir():
     cfg = shutil.which("llvm-config-18") or shutil.which("llvm-config")
     if not cfg:

@@ -438,7 +438,9 @@ default optimisation level is `-O0`. Without `-o`, `-c`, `-S` and
 `--emit=llvm-bc` write `<stem>.o`, `.s` and `.bc` in the current
 directory, and `--emit=llvm-ir`, `--emit=c-header` and `--emit=nci` write to standard output. Executables are
 linked by the target's C compiler driver: `cc` for the host, and
-`<triple>-gcc` when cross-compiling (`--linker=` overrides it). Options are introduced in the phase that
+`<triple>-gcc` when cross-compiling (`--linker=` overrides it with any command;
+`--linker=lld` means `ld.lld` for freestanding and LibNovaC links and that
+driver with `-fuse-ld=lld` for hosted ones). Options are introduced in the phase that
 implements them; an option that exists in this list but is not yet
 implemented is rejected with E9002, not ignored.
 

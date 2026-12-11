@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--linker=lld` ran LLVM's generic `lld` dispatcher, which refuses to
+  link; it now means `ld.lld` for freestanding and LibNovaC links and the
+  C compiler driver with `-fuse-ld=lld` for hosted ones.
+
 ### Added — LTO and PGO (Phase 8, F-703, D-073)
 
 - `-flto`: the program's NovaC code optimised as one module, with NovaC
