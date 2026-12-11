@@ -265,7 +265,11 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
   `*(.text)`, `*(.rodata)`, `*(.data)`, `*(.bss)`. `-ffunction-sections`
   is available for builds whose linker scripts handle it.
 - `@section(".name")` places a function or static in a named section.
-  `@used` keeps an otherwise-unreferenced symbol.
+  `@used` keeps an otherwise-unreferenced symbol: it is listed in
+  `llvm.used`, so neither the optimiser nor the compiler drops it (a
+  linker's `--gc-sections` still needs `KEEP()` in the linker script).
+  Both need a controlled or kernel module (E6001) and apply to non-imported
+  functions and statics (E3041 otherwise).
 - LTO: objects may contain LLVM bitcode (`-flto=thin|full`), linked with
   `ld.lld` (Phase 8).
 

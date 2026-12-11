@@ -1706,6 +1706,8 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         ns->init = st->init;
         ns->export_symbol = st->export_symbol;
         ns->align = st->align;
+        ns->section = st->section;
+        ns->used = st->used;
         if (st->export_symbol) ns->is_public = true;
         ns->is_import = st->is_import;
         ns->symbol = st->symbol;

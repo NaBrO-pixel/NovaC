@@ -250,6 +250,12 @@ driver from NOVAC_SPEC.md §13.4) linked into the NovarisOS kernel with its
 existing linker script and booted in QEMU — performed in a NovarisOS
 checkout, not by modifying NovarisOS from this repository.
 
+**Progress.** Done before Phase 7 proper: `x86_64-novaris-kernel`, `asm`,
+`@panic_handler`, volatile access (the K-series). Done: `@section` and
+`@used` (F-608). Remaining: freestanding targets (F-600), `@interrupt`
+(F-603), `@naked` and module-level `asm` (F-606), `mmio<T>` and
+`core.arch` (F-607), stack-size reports (F-804).
+
 ## Phase 8 — Concurrency and optimisation
 
 `atomic<T>`, fences, `Send`/`Sync`, `core.sync.spin_mutex`; `std.thread`

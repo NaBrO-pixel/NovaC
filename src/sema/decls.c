@@ -47,6 +47,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "nocopy") == 0 ? NC_ATTR_NOCOPY
                         : strcmp(name, "overflow") == 0 ? NC_ATTR_OVERFLOW
                         : strcmp(name, "format") == 0 ? NC_ATTR_FORMAT
+                        : strcmp(name, "section") == 0 ? NC_ATTR_SECTION
+                        : strcmp(name, "used") == 0 ? NC_ATTR_USED
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -57,16 +59,21 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             continue;
         }
         if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG ||
-             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT) &&
+             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT || flag == NC_ATTR_USED) &&
             a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
         }
-        if (flag == NC_ATTR_EXPORT || flag == NC_ATTR_LINK_NAME) {
+        if ((flag == NC_ATTR_SECTION || flag == NC_ATTR_USED) && sm->mode == NC_MODE_SAFE) {
+            nc_diag_error(NC_DIAG(sm), a[i].span, "E6001", "'@%s' is not allowed in a safe module", name);
+            nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
+            continue;
+        }
+        if (flag == NC_ATTR_EXPORT || flag == NC_ATTR_LINK_NAME || flag == NC_ATTR_SECTION) {
             const nc_expr *arg = a[i].nargs == 1 ? a[i].args[0].value : NULL;
             if (!arg || arg->kind != NC_E_STRING || nc_sym_len(&sm->s->strtab, arg->u.str) == 0) {
-                nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes one argument, the symbol name as a string",
-                              name);
+                nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes one argument, the %s name as a string",
+                              name, flag == NC_ATTR_SECTION ? "section" : "symbol");
                 continue;
             }
         }
@@ -1244,8 +1251,10 @@ nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
     st->state = NC_LAYOUT_BUSY;
     nc_decl *d = st->decl;
     if (d->u.var.in_extern_block) return import_static(sm, st);
-    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT | NC_ATTR_ALIGN);
+    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT | NC_ATTR_ALIGN | NC_ATTR_SECTION | NC_ATTR_USED);
     if (attrs & NC_ATTR_EXPORT) st->export_symbol = nc_sema_attr_string(sm, d->attrs, d->nattrs, "export");
+    if (attrs & NC_ATTR_SECTION) st->section = nc_sema_attr_string(sm, d->attrs, d->nattrs, "section");
+    st->used = attrs & NC_ATTR_USED;
     if (attrs & NC_ATTR_ALIGN) {
         for (uint32_t i = 0; i < d->nattrs; i++)
             if (strcmp(nc_sema_sym(sm, d->attrs[i].name), "align") == 0) st->align = d->attrs[i].args[0].value->u.int_lit.value;

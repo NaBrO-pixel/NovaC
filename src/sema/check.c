@@ -595,7 +595,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
-    unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW) | (is_c || d->u.fn.impl ? 0 : NC_ATTR_FORMAT) |
+    unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW | NC_ATTR_SECTION | NC_ATTR_USED) |
+                       (is_c || d->u.fn.impl ? 0 : NC_ATTR_FORMAT) |
                        (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
     sm->attr_overflow = 0;
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, allowed);
@@ -772,6 +773,8 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     free(param_lts);
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
     if (attrs & NC_ATTR_FORMAT) check_format_fn(sm, fn);
+    if (attrs & NC_ATTR_SECTION) fn->section = nc_sema_attr_string(sm, d->attrs, d->nattrs, "section");
+    fn->used = attrs & NC_ATTR_USED;
     if (attrs & NC_ATTR_NORETURN) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");

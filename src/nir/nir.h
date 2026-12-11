@@ -238,6 +238,8 @@ typedef struct nc_nir_static {
     nc_sym symbol;          /* is_import: the C symbol, or 0 for another module's static */
     const nc_path *module;  /* its module path, for the symbol (D-063) */
     bool hidden;            /* private, but used from other objects: hidden visibility */
+    nc_sym section;         /* @section, or 0 */
+    bool used;              /* @used */
 } nc_nir_static;
 
 typedef struct nc_nir_module {

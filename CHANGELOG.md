@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@section` and `@used` (Phase 7, F-608)
+
+- `@section(".name")` places a function or static of a controlled or
+  kernel module in a named section; `@used` keeps it even when nothing
+  references it (it is added to `llvm.used`).
+
 ### Added — checked formatting and the first library modules (Phase 6, D-066)
 
 - `import std.io; io.println("x = {}, y = {:x}", x, y);`: the format string

@@ -193,6 +193,8 @@ enum {
     NC_ATTR_NOCOPY = 1u << 9,
     NC_ATTR_OVERFLOW = 1u << 10,
     NC_ATTR_FORMAT = 1u << 11,
+    NC_ATTR_SECTION = 1u << 12,
+    NC_ATTR_USED = 1u << 13,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

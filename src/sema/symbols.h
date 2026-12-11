@@ -55,6 +55,8 @@ typedef struct nc_fn_info {
     bool is_generic;
     const char *owner_code;       /* a method: its owner's code for the symbol ("4PairI3i32E") */
     bool in_generic_impl;
+    nc_sym section;               /* @section("name"), or 0 */
+    bool used;                    /* @used: kept though unreferenced */
     bool format;                  /* @format: its last parameter is built from a format string (D-066) */         /* a method of `impl<T> Name<T>` (D-065), or its instance */
     bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */
@@ -99,6 +101,8 @@ typedef struct nc_static_info {
     bool is_import;       /* declared in `extern "C" { }`: defined in C (D-051) */
     nc_sym symbol;        /* is_import: the C symbol (its name, or @link_name) */
     uint64_t align;       /* @align(N), or 0: at least this alignment */
+    nc_sym section;       /* @section("name"), or 0 */
+    bool used;            /* @used: kept though unreferenced */
     nc_layout_state state;
     const nc_path *module;   /* its module path, for the mangled symbol (D-063) */
     void *home;              /* the module that declares it (struct nc_sema *) */

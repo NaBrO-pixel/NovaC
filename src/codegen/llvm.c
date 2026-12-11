@@ -8,6 +8,7 @@
  * (NOVAC_ABI.md §9.1). All functions are `nounwind` (D-015). */
 #define _POSIX_C_SOURCE 200809L /* strdup, basename, dirname */
 #include "codegen/codegen.h"
+#include "support/vec.h"
 
 #include "sema/consteval.h"
 #include "target/abi.h"
@@ -26,6 +27,7 @@
 #include <string.h>
 
 typedef struct cg {
+    NC_VEC(LLVMValueRef) used; /* globals for llvm.used: @used items, interface references */
     nc_session *s;
     const nc_nir_module *m;
     const nc_codegen_options *o;
@@ -1409,6 +1411,8 @@ static LLVMValueRef const_init(cg *g, const nc_expr *e, const nc_type *t)
     return c;
 }
 
+static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used);
+
 static void gen_statics(cg *g)
 {
     g->static_vals = nc_xcalloc(g->m->nstatics ? g->m->nstatics : 1, sizeof *g->static_vals);
@@ -1447,6 +1451,7 @@ static void gen_statics(cg *g)
         LLVMSetGlobalConstant(gv, st->is_const);
         LLVMSetLinkage(gv, st->is_public || st->hidden ? LLVMExternalLinkage : LLVMInternalLinkage);
         if (st->hidden) LLVMSetVisibility(gv, LLVMHiddenVisibility);
+        placement(g, gv, st->section, st->used);
         uint64_t align = nc_ty_align(st->type);
         if (st->align > align) align = st->align; /* @align(N) only raises it */
         LLVMSetAlignment(gv, (unsigned)align);
@@ -1514,12 +1519,25 @@ static void gen_iface_symbols(cg *g)
     LLVMSetInitializer(holder, LLVMConstArray2(ptr, refs, n));
     LLVMSetGlobalConstant(holder, 1);
     LLVMSetLinkage(holder, LLVMPrivateLinkage);
-    LLVMValueRef used_elems[1] = {holder};
-    LLVMValueRef used = LLVMAddGlobal(g->mod, LLVMArrayType2(ptr, 1), "llvm.used");
-    LLVMSetInitializer(used, LLVMConstArray2(ptr, used_elems, 1));
+    nc_vec_push(&g->used, holder);
+    free(refs);
+}
+
+/* @section and @used on a function or static (NOVAC_SPEC.md §9). */
+static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used)
+{
+    if (section) LLVMSetSection(v, nc_sym_str(&g->s->strtab, section));
+    if (used) nc_vec_push(&g->used, v);
+}
+
+static void emit_llvm_used(cg *g)
+{
+    if (!g->used.len) return;
+    LLVMTypeRef ptr = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMValueRef used = LLVMAddGlobal(g->mod, LLVMArrayType2(ptr, g->used.len), "llvm.used");
+    LLVMSetInitializer(used, LLVMConstArray2(ptr, g->used.data, g->used.len));
     LLVMSetLinkage(used, LLVMAppendingLinkage);
     LLVMSetSection(used, "llvm.metadata");
-    free(refs);
 }
 
 /* int main(int argc, char **argv, char **envp) { return <NovaC main>(); }
@@ -1641,7 +1659,10 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             if (!fv) fv = LLVMAddFunction(g.mod, sym, sig.ty);
             g.fn_vals[i] = fv;
             LLVMSetLinkage(fv, LLVMExternalLinkage);
-            if (!f->is_import) common_fn_attrs(&g, fv);
+            if (!f->is_import) {
+                common_fn_attrs(&g, fv);
+                placement(&g, fv, f->info->section, f->info->used);
+            }
             else add_attr(&g, fv, "nounwind");
             if (f->info->noreturn) add_attr(&g, fv, "noreturn");
             c_attrs(&g, &sh, abi, sig.first, fv, false);
@@ -1673,11 +1694,13 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             LLVMSetComdat(g.fn_vals[i], cd);
         }
         if (f->hidden) LLVMSetVisibility(g.fn_vals[i], LLVMHiddenVisibility);
+        if (!f->is_import) placement(&g, g.fn_vals[i], f->info->section, f->info->used);
         common_fn_attrs(&g, g.fn_vals[i]);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
     gen_statics(&g); /* after the functions: an initialiser may take one's address */
     gen_iface_symbols(&g);
+    emit_llvm_used(&g);
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
     if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));
@@ -1734,6 +1757,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
     }
 
 done:
+    nc_vec_free(&g.used);
     if (g.di) LLVMDisposeDIBuilder(g.di);
     free(g.fn_vals);
     free(g.fn_tys);
