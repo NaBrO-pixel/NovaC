@@ -1688,9 +1688,16 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         nc_decl *d = fdecls.data[i];
         if (d->is_public && d->u.fn.info->is_generic) exports_bodies = true;
     }
-    uint32_t nst = 0;
-    for (uint32_t i = 0; i < m->ndecls; i++)
+    uint32_t nst = 0, nasm = 0;
+    for (uint32_t i = 0; i < m->ndecls; i++) {
         if (m->decls[i]->kind == NC_D_STATIC && m->decls[i]->sema) nst++;
+        if (m->decls[i]->kind == NC_D_ASM) nasm++;
+    }
+    if (nasm) {
+        nm->asm_text = nc_arena_alloc(&s->arena, nasm * sizeof *nm->asm_text);
+        for (uint32_t i = 0; i < m->ndecls; i++)
+            if (m->decls[i]->kind == NC_D_ASM) nm->asm_text[nm->nasm++] = m->decls[i]->u.asm_text;
+    }
     nm->statics = nc_xcalloc(nst ? nst : 1, sizeof *nm->statics);
     for (uint32_t i = 0; i < m->ndecls; i++) {
         nc_decl *d = m->decls[i];

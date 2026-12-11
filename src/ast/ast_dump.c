@@ -514,6 +514,9 @@ static void decl(dumper *d, const nc_decl *dc)
     case NC_D_UNSUPPORTED:
         fprintf(d->out, "(unsupported %s)", dc->u.unsupported);
         return;
+    case NC_D_ASM:
+        fprintf(d->out, "(asm \"%s\")", sym(d, dc->u.asm_text));
+        return;
     case NC_D_STRUCT:
     case NC_D_UNION:
         fprintf(d->out, "(%s %s", dc->kind == NC_D_STRUCT ? "struct" : "union", sym(d, dc->u.agg.name));

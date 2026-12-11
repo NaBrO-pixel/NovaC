@@ -489,6 +489,27 @@ static nc_decl *parse_top_decl(nc_parser *p, attr_vec *attrs)
     case NC_T_KW_INTERFACE: parse_interface(p, d); break;
     case NC_T_KW_IMPORT: parse_import(p, d); break;
     case NC_T_KW_EXTERN: parse_function(p, d); break;
+    case NC_T_KW_ASM:
+        /* asm ( STRING ) ; at module level: no operands (F-606) */
+        nc_p_advance(p);
+        d->kind = NC_D_ASM;
+        if (nc_p_at(p, NC_T_KW_VOLATILE)) {
+            nc_p_recoverable(p, nc_p_cur_span(p), "E2001", "module-level `asm` cannot be `volatile`");
+            nc_p_advance(p);
+        }
+        if (!nc_p_expect(p, NC_T_LPAREN, "'(' after 'asm'")) break;
+        if (!nc_p_at(p, NC_T_STRING_LIT)) {
+            nc_p_expected(p, "the assembly string");
+            break;
+        }
+        d->u.asm_text = nc_p_advance(p)->v.sym;
+        if (nc_p_at(p, NC_T_COLON)) {
+            nc_p_error(p, nc_p_cur_span(p), "E2001", "module-level `asm` takes no operands or clobbers");
+            break;
+        }
+        nc_p_expect(p, NC_T_RPAREN, "')' to close the asm declaration");
+        nc_p_expect(p, NC_T_SEMI, "';'");
+        break;
     case NC_T_KW_MODULE:
         nc_p_error(p, t->span, "E2001", "the module declaration must be the first declaration in the file");
         d->kind = NC_D_UNSUPPORTED;

@@ -78,6 +78,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-514 | Generic impl blocks (D-065): `impl<T: B> Name<T>` methods instantiated per instance, `Name::<T>.f()`, generic destructors, `linkonce_odr` instances | Implemented | 6 | `tests/run/generic_impls.nc`, `tests/diag/generic_impls.nc`, `tests/run/modules.nc` |
 | F-508 | Compile-time-checked formatting (D-066): `@format` functions, `{}`/`{:x}`/`{:X}`/`{:b}` (E4110–E4112); the first library modules `core.fmt` (`write`, `format` into buffers, `formatted_len`) and `std.io` (`print`, `println`, `eprintln`), found without `-I` | Implemented | 6 | `tests/run/format.nc`, `tests/diag/format.nc`, `examples/hello.nc` |
 | F-608 | `@section(".s")` on functions and statics (controlled or kernel modules), `@used` (kept through `llvm.used`); E3041 for misuse, E6001 in a safe module | Implemented | 7 | `tests/codegen/section_used.nc`, `tests/diag/section_used.nc`, `tests/diag/section_args.nc` |
+| F-606 | `@naked` functions (bodies of operand-free `asm`, E6006) and module-level `asm("...");` in kernel modules (D-067) | Implemented | 7 | `tests/run/naked_asm.nc`, `tests/codegen/naked_asm.nc`, `tests/diag/naked_asm.nc`, `tests/diag/naked_not_kernel.nc`, `tests/diag/module_asm_syntax.nc` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
@@ -107,7 +108,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |
 | F-600 | Freestanding targets (x86-64, AArch64, RISC-V) | Planned | 7 | NOVAC_ABI.md §2 |
 | F-603 | `@interrupt` (x86-64, RISC-V) | Planned | 7 | NOVAC_ABI.md §6.1 |
-| F-606 | `@naked` functions, module-level `asm` | Planned | 7 | D-028 |
 | F-607 | `mmio<T>`, `core.arch` | Planned | 7 | NOVAC_MEMORY_MODEL.md §8.5 |
 | F-700 | `atomic<T>`, fences, memory orderings | Planned | 8 | NOVAC_MEMORY_MODEL.md §8 |
 | F-701 | `Send`/`Sync` | Planned | 8 | NOVAC_MEMORY_MODEL.md §8.2 |

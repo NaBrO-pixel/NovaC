@@ -151,7 +151,8 @@ import_item   = IDENT [ "as" IDENT ] ;
 top_decl      = attribute_list [ "public" ]
                 ( function_decl | struct_decl | union_decl | enum_decl
                 | typedef_decl | static_decl | constexpr_decl
-                | impl_block | interface_decl | extern_block ) ;            (* [P2]: function_decl only *)
+                | impl_block | interface_decl | extern_block | module_asm ) ; (* [P2]: function_decl only *)
+module_asm    = "asm" "(" STRING_LIT ")" ";" ;                                 (* [P7] D-067, kernel modules *)
 
 attribute_list = { attribute } ;
 attribute      = "@" IDENT [ "(" attr_arg { "," attr_arg } ")" ] ;

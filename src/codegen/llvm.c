@@ -1298,6 +1298,15 @@ static void gen_function(cg *g, uint32_t idx)
         LLVMSetSubprogram(g->fv, g->di_scope);
     }
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(g->ctx, g->fv, "entry");
+    if (f->info->naked) { /* only the assembly: no frame, no parameter copies (F-606) */
+        LLVMPositionBuilderAtEnd(g->b, entry);
+        set_loc(g, f->span);
+        for (uint32_t b = 0; b < f->nblocks; b++)
+            for (uint32_t k = 0; k < f->blocks[b].nstmts; k++)
+                if (f->blocks[b].stmts[k].kind == NC_ST_ASM) gen_asm(g, f->blocks[b].stmts[k].asm_);
+        LLVMBuildUnreachable(g->b);
+        return;
+    }
     g->bbs = nc_xcalloc(f->nblocks, sizeof *g->bbs);
     for (uint32_t b = 0; b < f->nblocks; b++) {
         char name[32];
@@ -1412,6 +1421,7 @@ static LLVMValueRef const_init(cg *g, const nc_expr *e, const nc_type *t)
 }
 
 static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used);
+static void naked_attrs(cg *g, LLVMValueRef fn, bool naked);
 
 static void gen_statics(cg *g)
 {
@@ -1528,6 +1538,23 @@ static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used)
 {
     if (section) LLVMSetSection(v, nc_sym_str(&g->s->strtab, section));
     if (used) nc_vec_push(&g->used, v);
+}
+
+/* @naked (F-606): the body is the assembly alone, never inlined. */
+static void naked_attrs(cg *g, LLVMValueRef fn, bool naked)
+{
+    if (!naked) return;
+    add_attr(g, fn, "naked");
+    add_attr(g, fn, "noinline");
+}
+
+/* Module-level asm (F-606), in declaration order, verbatim. */
+static void emit_module_asm(cg *g)
+{
+    for (uint32_t i = 0; i < g->m->nasm; i++) {
+        const char *text = nc_sym_str(&g->s->strtab, g->m->asm_text[i]);
+        LLVMAppendModuleInlineAsm(g->mod, text, strlen(text));
+    }
 }
 
 static void emit_llvm_used(cg *g)
@@ -1662,6 +1689,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
             if (!f->is_import) {
                 common_fn_attrs(&g, fv);
                 placement(&g, fv, f->info->section, f->info->used);
+                naked_attrs(&g, fv, f->info->naked);
             }
             else add_attr(&g, fv, "nounwind");
             if (f->info->noreturn) add_attr(&g, fv, "noreturn");
@@ -1696,11 +1724,13 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         if (f->hidden) LLVMSetVisibility(g.fn_vals[i], LLVMHiddenVisibility);
         if (!f->is_import) placement(&g, g.fn_vals[i], f->info->section, f->info->used);
         common_fn_attrs(&g, g.fn_vals[i]);
+        naked_attrs(&g, g.fn_vals[i], f->info->naked && !f->is_import);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
     gen_statics(&g); /* after the functions: an initialiser may take one's address */
     gen_iface_symbols(&g);
     emit_llvm_used(&g);
+    emit_module_asm(&g);
     for (uint32_t i = 0; i < m->nfns; i++)
         if (!m->fns[i]->is_import) gen_function(&g, i);
     if (panic_handler_index(&g) != UINT32_MAX) define_handler_panic(&g, panic_handler_index(&g));

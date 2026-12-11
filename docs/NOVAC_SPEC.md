@@ -257,7 +257,7 @@ they apply to. Unknown attributes are E3040.
 | `@link_name("sym")` | extern item | controlled | bind to a differently named symbol | 4 |
 | `@callconv(cc)` | function, fn type | kernel (except `c`) | calling convention (NOVAC_ABI.md §6) | 4/7 |
 | `@interrupt`, `@interrupt(level)` | function | kernel | interrupt handler | 7 |
-| `@naked` | function | kernel | no prologue/epilogue | 7 |
+| `@naked` | function | kernel | no prologue/epilogue; the body is `asm` statements without operands (E6006, D-067) | 7 |
 | `@section(".s")` | function, static | controlled | place in section | 7 |
 | `@used` | function, static | controlled | keep even if unreferenced | 7 |
 | `@align(N)` | struct, field, static | safe | raise alignment | 4 |

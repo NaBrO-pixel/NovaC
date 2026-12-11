@@ -57,6 +57,7 @@ typedef struct nc_fn_info {
     bool in_generic_impl;
     nc_sym section;               /* @section("name"), or 0 */
     bool used;                    /* @used: kept though unreferenced */
+    bool naked;                   /* @naked: no prologue or epilogue; the body is assembly (F-606) */
     bool format;                  /* @format: its last parameter is built from a format string (D-066) */         /* a method of `impl<T> Name<T>` (D-065), or its instance */
     bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */

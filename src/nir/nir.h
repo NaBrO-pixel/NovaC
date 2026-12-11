@@ -249,6 +249,8 @@ typedef struct nc_nir_module {
     uint32_t nfns;
     nc_nir_static *statics;
     uint32_t nstatics;
+    nc_sym *asm_text;       /* module-level asm, in order (session arena) */
+    uint32_t nasm;
     /* Interface hashes (D-064), set by the driver: the module's own, which
      * its object defines, and those of the modules it imports, which it
      * references, so that linking objects compiled against another

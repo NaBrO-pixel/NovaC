@@ -405,4 +405,5 @@ No language-level async in version 1 (D-029).
 | E6003 | unsafe operation outside an `unsafe` context |
 | E6004 | module `@mode` above the `--max-mode=` limit of the build |
 | E6005 | malformed `asm` operand: a constraint of the wrong kind, an operand of the wrong type, or a template reference to no operand |
+| E6006 | a `@naked` function's body contains something other than `asm` statements without operands (D-067) |
 | W6010 | `unsafe` function without a `// SAFETY:` comment |

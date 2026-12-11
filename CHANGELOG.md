@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@naked` and module-level `asm` (Phase 7, F-606, D-067)
+
+- `@naked` functions of kernel modules: the body is `asm` statements
+  without operands (E6006), compiled with no prologue or epilogue.
+- `asm("...");` as a declaration of a kernel module: the text is copied
+  into the object's assembly.
+
 ### Added — `@section` and `@used` (Phase 7, F-608)
 
 - `@section(".name")` places a function or static of a controlled or

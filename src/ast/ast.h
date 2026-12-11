@@ -482,6 +482,7 @@ typedef enum nc_decl_kind {
     NC_D_IMPL,
     NC_D_INTERFACE, /* `interface Name { R m(...); ... }` (D-033, D-061) */
     NC_D_IMPORT,    /* `import a.b;`, `import a.b as x;`, `import a.b.{f, g as h};` (D-019, D-063) */
+    NC_D_ASM,       /* module-level `asm("...");` (D-028, F-606) */
     NC_D_UNSUPPORTED,
 } nc_decl_kind;
 
@@ -555,6 +556,7 @@ struct nc_decl {
             uint32_t nitems;
             void *module;            /* sema: the imported module (nc_sema *) */
         } import;
+        nc_sym asm_text; /* ASM: the assembly, copied to the object verbatim */
         const char *unsupported; /* "import", ... */
     } u;
     void *sema; /* the symbol semantic analysis created for this declaration */

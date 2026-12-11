@@ -49,6 +49,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "format") == 0 ? NC_ATTR_FORMAT
                         : strcmp(name, "section") == 0 ? NC_ATTR_SECTION
                         : strcmp(name, "used") == 0 ? NC_ATTR_USED
+                        : strcmp(name, "naked") == 0 ? NC_ATTR_NAKED
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -59,7 +60,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             continue;
         }
         if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG ||
-             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT || flag == NC_ATTR_USED) &&
+             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT || flag == NC_ATTR_USED || flag == NC_ATTR_NAKED) &&
             a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
@@ -67,6 +68,11 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
         if ((flag == NC_ATTR_SECTION || flag == NC_ATTR_USED) && sm->mode == NC_MODE_SAFE) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E6001", "'@%s' is not allowed in a safe module", name);
             nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
+            continue;
+        }
+        if (flag == NC_ATTR_NAKED && sm->mode != NC_MODE_KERNEL) {
+            nc_diag_error(NC_DIAG(sm), a[i].span, "E6002", "'@naked' is only allowed in a `@mode(kernel)` module");
+            nc_diag_help(NC_DIAG(sm), "declare the module `@mode(kernel) module name;` (NOVAC_MEMORY_MODEL.md §2.1)");
             continue;
         }
         if (flag == NC_ATTR_EXPORT || flag == NC_ATTR_LINK_NAME || flag == NC_ATTR_SECTION) {
@@ -249,6 +255,7 @@ static nc_sym decl_name(const nc_decl *d, nc_span *span)
     case NC_D_INTERFACE: *span = d->u.iface.name_span; return d->u.iface.name;
     case NC_D_IMPL:
     case NC_D_IMPORT:
+    case NC_D_ASM:
     case NC_D_UNSUPPORTED: break;
     }
     return 0;
@@ -350,6 +357,7 @@ void nc_sema_collect(nc_sema *sm)
         }
         case NC_D_IMPL:
         case NC_D_IMPORT:
+        case NC_D_ASM:
         case NC_D_UNSUPPORTED: continue;
         }
         d->sema = ms.info;

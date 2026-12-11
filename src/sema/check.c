@@ -596,6 +596,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
     unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW | NC_ATTR_SECTION | NC_ATTR_USED) |
+                       (is_import || d->u.fn.impl || d->u.fn.gen.n || d->u.fn.is_constexpr ? 0 : NC_ATTR_NAKED) |
                        (is_c || d->u.fn.impl ? 0 : NC_ATTR_FORMAT) |
                        (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
     sm->attr_overflow = 0;
@@ -775,6 +776,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     if (attrs & NC_ATTR_FORMAT) check_format_fn(sm, fn);
     if (attrs & NC_ATTR_SECTION) fn->section = nc_sema_attr_string(sm, d->attrs, d->nattrs, "section");
     fn->used = attrs & NC_ATTR_USED;
+    fn->naked = attrs & NC_ATTR_NAKED;
     if (attrs & NC_ATTR_NORETURN) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");
@@ -796,6 +798,31 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 }
 
 nc_fn_info *nc_sema_declare_fn(nc_sema *sm, nc_decl *d) { return declare_function(sm, d); }
+
+/* The body of a @naked function (F-606): `asm` statements without
+ * operands, possibly inside `unsafe` blocks. There is no frame, so nothing
+ * else (not even reading a parameter) can be compiled. */
+static bool naked_body_ok(nc_sema *sm, const nc_stmt *s)
+{
+    switch (s->kind) {
+    case NC_S_ASM:
+        if (s->u.asm_->noutputs || s->u.asm_->ninputs) {
+            nc_diag_error(NC_DIAG(sm), s->span, "E6006", "an `asm` statement in a '@naked' function cannot have operands");
+            nc_diag_help(NC_DIAG(sm), "the arguments are in the registers the calling convention assigns them");
+            return false;
+        }
+        return true;
+    case NC_S_UNSAFE: return naked_body_ok(sm, s->u.unsafe_body);
+    case NC_S_BLOCK: {
+        bool ok = true;
+        for (uint32_t i = 0; i < s->u.block.count; i++) ok = naked_body_ok(sm, s->u.block.stmts[i]) && ok;
+        return ok;
+    }
+    default:
+        nc_diag_error(NC_DIAG(sm), s->span, "E6006", "a '@naked' function can contain only `asm` statements");
+        return false;
+    }
+}
 
 static void check_function(nc_sema *sm, nc_fn_info *fn)
 {
@@ -819,8 +846,18 @@ static void check_function(nc_sema *sm, nc_fn_info *fn)
     /* Parameters and the body's outermost block share one scope, as in C. */
     bool term = false;
     nc_stmt *body = d->u.fn.body;
+    /* A @naked body is assembly only, which is unsafe by nature: its `asm`
+     * statements need no `unsafe` block. It never falls off its end. */
+    if (fn->naked) {
+        naked_body_ok(sm, body);
+        sm->unsafe_depth++;
+    }
     for (uint32_t i = 0; i < body->u.block.count; i++)
         if (nc_check_stmt(sm, body->u.block.stmts[i])) term = true;
+    if (fn->naked) {
+        sm->unsafe_depth--;
+        term = true;
+    }
     if (!term && fn->noreturn)
         nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E4061", "'@noreturn' function '%s' can reach its end",
                       nc_sema_sym(sm, d->u.fn.name));
@@ -1299,6 +1336,15 @@ bool nc_sema_check(nc_session *s, nc_module_ast *m)
     }
     for (uint32_t i = 0; i < m->ndecls; i++)
         if (m->decls[i]->kind == NC_D_IMPL) declare_impl(sm, m->decls[i], &to_check);
+    for (uint32_t i = 0; i < m->ndecls; i++) {
+        nc_decl *d = m->decls[i];
+        if (d->kind != NC_D_ASM) continue;
+        nc_sema_attrs(sm, d->attrs, d->nattrs, 0);
+        if (sm->mode != NC_MODE_KERNEL) {
+            nc_diag_error(NC_DIAG(sm), d->span, "E6002", "module-level `asm` is only allowed in a `@mode(kernel)` module");
+            nc_diag_help(NC_DIAG(sm), "declare the module `@mode(kernel) module name;` (NOVAC_MEMORY_MODEL.md §2.1)");
+        }
+    }
     nc_sema_resolve_decls(sm);
     check_union_fields(sm);
     check_symbols(sm);

@@ -1576,6 +1576,40 @@ needs a hosted target with `printf`; freestanding code uses
 
 ---
 
+## D-067 — `@naked` bodies are operand-free `asm`; module-level `asm` is verbatim text
+
+**Context.** D-028 promises `@naked` functions and module-level assembly in
+kernel mode. Interrupt and boot stubs need code with no compiler-generated
+prologue, and some assembly (entry points, trampolines) is not part of any
+function.
+
+**Alternatives.** For `@naked`: (1) allow any statement, as old GCC did:
+code that touches the stack or a parameter has no frame and silently
+miscompiles; (2) Clang's rule: only `asm` statements, and they may not take
+operands; (3) also allow input operands that are constants. For module
+assembly: (a) a declaration `asm("...");` copied verbatim; (b) separate
+`.S` files only, assembled by the driver.
+
+**Decision.** (2) and (a). A `@naked` function's body is `asm` statements
+without operands, possibly in `unsafe` blocks (E6006 otherwise); its body
+is an unsafe context, it never falls off its end (no E4060: the assembly
+returns), and it gets LLVM's `naked` and `noinline`. Templates are those of
+other `asm` statements (`%%` for `%`, `$` literal). `@naked` applies to
+free, non-generic, non-`constexpr` functions with a body, in kernel modules
+(E6002); on anything else it is E3041. A module-level `asm("...");` is a
+declaration of a kernel module; its text is appended to the object's
+assembly as written (`%` is not special), in declaration order, and it is
+not part of the module's `.nci` interface. It takes no operands and cannot
+be `volatile` (E2001).
+
+**Consequences.** Constants must be written into the template text (or come
+from `@config` values in a later extension). Module assembly that switches
+sections should use `.pushsection`/`.popsection`, since the compiler's own
+output follows it. `.S` files are still compiled by the C toolchain, not
+`ncc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

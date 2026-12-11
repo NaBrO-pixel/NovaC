@@ -89,7 +89,7 @@ char *nc_interface_text(nc_session *s, const nc_module_ast *m, size_t *len)
     uint32_t n = m->nsource_decls ? m->nsource_decls : m->ndecls;
     for (uint32_t i = 0; i < n; i++) {
         const nc_decl *d = m->decls[i];
-        if (d->kind == NC_D_UNSUPPORTED || d->span.file != m->file) continue;
+        if (d->kind == NC_D_UNSUPPORTED || d->kind == NC_D_ASM || d->span.file != m->file) continue;
         cut_vec cuts = {0};
         fn_cut(d, false, &cuts);
         if (d->kind == NC_D_IMPL)
