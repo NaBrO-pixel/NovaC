@@ -1166,11 +1166,6 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     nc_sym *tnames = NULL;
     const nc_type **tps = NULL;
     if (ntp) {
-        if (ifc) {
-            nc_diag_error(NC_DIAG(sm), d->u.impl.gen.span, "E9001",
-                          "generic `impl I for T` blocks are not implemented in this version (Phase 6)");
-            return;
-        }
         tnames = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tnames);
         tps = nc_arena_alloc(&sm->s->arena, ntp * sizeof *tps);
         uint32_t k = 0;
@@ -1197,15 +1192,26 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     sm->ntp = 0;
     if (nc_ty_is_error(t)) return;
     if (ntp) {
-        /* The target names every type parameter once, in order. */
-        bool shape = (nc_ty_is_struct(t) || nc_ty_is_union(t)) && t->agg->generic && t->agg->ntparams == ntp;
-        for (uint32_t i = 0; shape && i < ntp; i++) shape = t->agg->targs[i] == tps[i];
-        if (!shape) {
-            nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E9001",
-                          "a generic impl block must be for a generic type with its type parameters in order "
-                          "(`impl<T, U> Name<T, U>`); others are not implemented in this version (Phase 6)");
+        /* The target is an instance of a generic type naming every type
+         * parameter: `Name<T, U>`, `Name<U, T>`, `Name<T, i32>`,
+         * `Name<Box<T>>` (D-081). It is matched against each instance. */
+        if (!(nc_ty_is_struct(t) || nc_ty_is_union(t)) || !t->agg->generic) {
+            nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4104",
+                          "a generic impl block must be for an instance of a generic type, not '%s'", nc_type_name(t));
+            nc_diag_help(NC_DIAG(sm), "every type parameter must appear in the target, as in `impl<T> Name<T>`");
             return;
         }
+        const nc_type **bound = nc_xcalloc(ntp, sizeof *bound);
+        nc_sema_match_target(sm, t, t, tps, ntp, bound);
+        for (uint32_t i = 0; i < ntp; i++)
+            if (!bound[i]) {
+                nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4104",
+                              "the type parameter '%s' does not appear in the impl's target '%s'", nc_sema_sym(sm, tnames[i]),
+                              nc_type_name(t));
+                free(bound);
+                return;
+            }
+        free(bound);
         if (t->agg->home != sm) {
             nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
                           "methods can only be given to a struct, union or enum declared in this module, not '%s'",
@@ -1252,8 +1258,27 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         nc_fn_info *fn = declare_function(sm, m);
         if (strcmp(nc_sema_sym(sm, m->u.fn.name), "drop") == 0) {
             declare_destructor(sm, t, fn);
-            /* Every instance of the type has one: an instance of it (D-065). */
-            if (ntp && t->agg->destructor == fn) t->agg->generic->destructor = fn;
+            /* Every instance of the type has one: an instance of it (D-065).
+             * So it must be the impl for every instance (D-081). */
+            bool all = ntp && t->agg && ntp == t->agg->ntparams;
+            for (uint32_t k = 0; all && k < ntp; k++) {
+                all = t->agg->targs[k] == tps[k];
+                /* Bounds the type itself requires restrict no instance. */
+                const nc_type *own = t->agg->generic->targs[k];
+                for (uint32_t b = 0; all && b < tps[k]->nbounds; b++) {
+                    bool has = false;
+                    for (uint32_t j = 0; j < own->nbounds && !has; j++) has = own->bounds[j] == tps[k]->bounds[b];
+                    all = has;
+                }
+            }
+            if (ntp && t->agg->destructor == fn && !all) {
+                nc_diag_error(NC_DIAG(sm), m->u.fn.name_span, "E4094",
+                              "a generic type's destructor must be in an impl for all of its instances, `impl<T> %s<T>`, "
+                              "with no bounds beyond the type's own", nc_sema_sym(sm, t->agg->name));
+                t->agg->destructor = NULL;
+            } else if (ntp && t->agg->destructor == fn) {
+                t->agg->generic->destructor = fn;
+            }
         }
         if (m->u.fn.body) nc_vec_push(to_check, fn);
     }

@@ -41,9 +41,35 @@ nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
     return NULL;
 }
 
+/* The distinct type parameters t uses, at most 16. */
+static void collect_params(const nc_type *t, const nc_type **out, uint32_t *n)
+{
+    switch (t->kind) {
+    case NC_TY_PARAM:
+        for (uint32_t i = 0; i < *n; i++)
+            if (out[i] == t) return;
+        if (*n < 16) out[(*n)++] = t;
+        return;
+    case NC_TY_PTR:
+    case NC_TY_REF:
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: collect_params(t->elem, out, n); return;
+    case NC_TY_SLICE: collect_params(t->slice_ptr->elem, out, n); return;
+    case NC_TY_RESULT:
+        collect_params(t->elem, out, n);
+        collect_params(t->err, out, n);
+        return;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (t->agg->generic)
+            for (uint32_t i = 0; i < t->agg->ntparams; i++) collect_params(t->agg->targs[i], out, n);
+        return;
+    default: return;
+    }
+}
+
 bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
 {
-    (void)sm;
     if (nc_ty_is_error(t)) return true;
     if (ifc->is_copy) return nc_ty_is_copy(t);
     if (ifc->is_integer) return nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
@@ -54,8 +80,22 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
             if (t->bounds[i] == ifc) return true;
         return false;
     }
-    for (size_t i = 0; i < ifc->impls.len; i++)
-        if (ifc->impls.data[i] == t) return true;
+    for (size_t i = 0; i < ifc->impls.len; i++) {
+        const nc_type *p = ifc->impls.data[i];
+        if (p == t) return true;
+        /* `impl<T: B> I for Name<T>` (D-081): any instance of Name matching
+         * the impl's target whose arguments meet the impl's bounds. */
+        if (!(nc_ty_is_struct(t) || nc_ty_is_union(t)) || !(nc_ty_is_struct(p) || nc_ty_is_union(p)) || !p->agg->generic ||
+            p->agg->generic != t->agg->generic || !nc_ty_has_param(p))
+            continue;
+        const nc_type *params[16], *args[16];
+        uint32_t np = 0;
+        collect_params(p, params, &np);
+        bool ok = nc_sema_match_target(sm, p, t, params, np, args);
+        for (uint32_t k = 0; k < np && ok; k++)
+            for (uint32_t b = 0; b < params[k]->nbounds && ok; b++) ok = nc_sema_implements(sm, args[k], params[k]->bounds[b]);
+        if (ok) return true;
+    }
     return false;
 }
 
@@ -151,6 +191,19 @@ static void unify(const nc_type *pat, const nc_type *act, const nc_type *const *
         return;
     default: return;
     }
+}
+
+/* Matches t against the pattern p, an impl's target in its type
+ * parameters `params` (D-081): the arguments binding them, in out[], when
+ * every parameter is bound and p with them is t. */
+bool nc_sema_match_target(nc_sema *sm, const nc_type *p, const nc_type *t, const nc_type *const *params, uint32_t n,
+                          const nc_type **out)
+{
+    for (uint32_t k = 0; k < n; k++) out[k] = NULL;
+    unify(p, t, params, out, n, false);
+    for (uint32_t k = 0; k < n; k++)
+        if (!out[k]) return false;
+    return nc_sema_subst(sm, p, params, out, n) == t;
 }
 
 /* ---- names and mangling -------------------------------------------------------------------- */
@@ -465,7 +518,8 @@ nc_fn_info *nc_sema_generic_method_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, 
                                         uint32_t nchecked, const nc_type ***params, const nc_type **ret)
 {
     uint32_t nfixed = g->ntparams - g->nown;
-    const nc_type *const *fixed = nfixed ? owner->agg->targs : NULL;
+    const nc_type **fixed = nc_arena_alloc(&sm->s->arena, (nfixed ? nfixed : 1) * sizeof *fixed);
+    if (nfixed && !nc_sema_match_target(sm, g->owner, owner, g->targs, nfixed, fixed)) return NULL;
     return generic_call(sm, g, e, fixed, nfixed, gargs, ngargs, explicit_args, site, nchecked, params, ret);
 }
 
@@ -532,7 +586,9 @@ const char *nc_sema_type_code(nc_sema *sm, const nc_type *t)
 nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site)
 {
     uint32_t n = g->ntparams - g->nown;
-    const nc_type **targs = nc_arena_memdup(&sm->s->arena, owner->agg->targs, (n ? n : 1) * sizeof *targs);
+    const nc_type **targs = nc_arena_alloc(&sm->s->arena, (n ? n : 1) * sizeof *targs);
+    /* The impl's target is a pattern: `impl<T> Pair<T, i32>` (D-081). */
+    if (!nc_sema_match_target(sm, g->owner, owner, g->targs, n, targs)) return NULL;
     for (uint32_t k = 0; k < n; k++)
         if (!check_targ(sm, g, k, targs[k], site)) return NULL;
     /* A method with type parameters of its own is instantiated at the

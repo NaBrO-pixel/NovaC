@@ -11,7 +11,7 @@ impl S {
     void drop(Self& self) { }                           // a destructor (D-053)
 }
 impl i32 { }                                            // ERROR E4093
-impl<T> T { }                                           // ERROR E9001
+impl<T> T { }                                           // ERROR E4104
 void free_fn(S self) { }                                // ERROR E4091
 Self nowhere() { return 0; }                            // ERROR E3001
 void f(S s, const S& r, S& m) {

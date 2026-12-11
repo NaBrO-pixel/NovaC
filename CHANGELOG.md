@@ -6,6 +6,11 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — generic impl patterns and interface impls (Phase 6, F-518, D-081)
+
+- `impl<T: Show> Show for Box<T>`, `impl<T> Pair<T, i32>`,
+  `impl<A, B> Pair<B, A>`, `impl<T> Box<Box<T>>`.
+
 ### Added — generic methods (Phase 6, F-517, D-080)
 
 - Methods with type parameters of their own, on concrete and generic

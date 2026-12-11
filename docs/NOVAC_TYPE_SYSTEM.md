@@ -530,9 +530,12 @@ FFI-safe may cross `extern "C"` (NOVAC_ABI.md §11.2–11.3).
 
 **Implemented (Phase 6, D-065): generic impl blocks.**
 `impl<A: B1, B> Pair<A, B> { ... }` gives methods to every instance of
-`Pair`. The target names the impl's type parameters once each, in order;
-other targets (`impl<T> Pair<T, i32>`, `impl<A, B> Pair<B, A>`,
-`impl<T> Plain`) are planned (E9001), as are generic `impl I for` blocks.
+`Pair`. The target is a pattern over the impl's type parameters (D-081),
+each of which must appear in it (E4104): `impl<T> Pair<T, i32>` gives
+methods to the instances whose second argument is `i32`,
+`impl<A, B> Pair<B, A>` and `impl<T> Box<Box<T>>` work likewise.
+`impl<T: Show> Show for Box<T>` makes every `Box<X>` with `X: Show`
+implement `Show`.
 Each method is a generic function in the impl's parameters: its body is
 checked once, with `Self` = `Pair<A, B>`, and `p.m()`, `p->m()` or
 `Pair::<i32, u8>.f()` on an instance instantiates it with that
@@ -555,8 +558,8 @@ A method may have type parameters of its own (D-080), after the impl's:
 impl's arguments come from the receiver; the method's own are inferred
 from the arguments or written `b.map::<u8>(1)`.
 
-Planned: constant parameters (`constexpr usize N`, E9001), the impl
-targets above, operator interfaces, type arguments holding references.
+Planned: constant parameters (`constexpr usize N`, E9001), operator
+interfaces, type arguments holding references.
 
 ### 7.1 Interfaces (Provisional, D-033)
 

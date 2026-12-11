@@ -2099,6 +2099,45 @@ the imported `rebox` in `tests/run/mods/geo/shapes.nc`.
 
 ---
 
+## D-081 — Generic impl targets are patterns, for methods and interfaces
+
+**Status:** Accepted (Phase 6, part of F-510).
+
+**Context.** D-065 allowed `impl<T, U> Name<T, U>` only: one parameter
+per argument, in order, and not for an interface (`impl<T> Show for
+Box<T>`, E9001). Wrappers need "Box is Show when its content is", and
+some methods exist only for some instances (`Pair<T, i32>.second()`).
+
+**Alternatives.** (1) The target is a pattern over the impl's parameters,
+matched against an instance. The parameters are bound by matching and
+the impl's bounds are checked per instance. (2) Specialisation: several
+impls of the same method, choosing the most specific. That needs
+overlap rules. (3) Keep D-065's shape and write wrappers by hand.
+
+**Decision.** (1), without overlap.
+- `impl<A, B> Name<B, A>`, `impl<T> Name<T, i32>` and
+  `impl<T> Box<Box<T>>` are allowed. Every parameter must appear in
+  the target; `impl<T> Plain` and `impl<T, U> Box<T>` are E4104.
+- A method of such an impl applies to an instance the target matches
+  (otherwise E4084, "no method named"). A method name is still declared
+  once per generic type across all its impls (E3002), so there is no
+  overlap to resolve.
+- `impl<T: B> I for Name<T>` (any target pattern) makes each matching
+  instance whose bound arguments meet the bounds implement I, nested
+  instances included (`Box<Box<N>>`). Bounds of generic functions
+  (E4100) and method calls follow from that.
+- A destructor applies to every instance, so it must be in an impl for
+  `Name<T, ...>` in order, with no bounds beyond the type's own (E4094).
+
+**Consequences.** Conditional interface implementations and
+instance-specific methods work without specialisation. Choosing between
+overlapping impls stays unsupported by design. Tests:
+`tests/run/generic_iface_impls.nc`, `tests/run/impl_patterns.nc`,
+`tests/diag/generic_iface_impls.nc`, `tests/diag/impl_patterns.nc`,
+`tests/diag/generic_impls.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

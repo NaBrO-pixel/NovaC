@@ -105,6 +105,8 @@ bool nc_constfn_call(nc_sema *sm, const nc_fn_info *fn, const nc_cval *args, nc_
 const char *nc_sema_type_code(nc_sema *sm, const nc_type *t);
 bool nc_sema_is_fmt_args(nc_sema *sm, const nc_type *t);
 nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site);
+bool nc_sema_match_target(nc_sema *sm, const nc_type *p, const nc_type *t, const nc_type *const *params, uint32_t n,
+                          const nc_type **out);
 const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp);
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p);
 bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc);
