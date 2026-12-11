@@ -345,21 +345,51 @@ Built-in capability interfaces, inferred structurally:
 - `Send`: ownership of the value may move to another thread.
 - `Sync`: `const T&` may be shared between threads.
 
-Scalars, `atomic<T>` and structs of `Send`/`Sync` fields are
-`Send`/`Sync`. Raw pointers are neither. `const T&` is `Send` iff `T` is
-`Sync`. Types that are thread-safe by construction over raw pointers opt
-in with an unsafe attribute `@unsafe_impl(Send)` (controlled/kernel
-modules only).
+**Implemented (Phase 8, F-701, D-071)** as built-in bounds (`T: Send`,
+`T: Sync + Send`), inferred from a type's structure:
+
+| Type | `Send` | `Sync` |
+| --- | --- | --- |
+| integers, floats, `bool`, enums, function pointers | yes | yes |
+| raw pointers `T*`, `const T*` | no | no |
+| `const T&`, `slice<const T>` | iff `T` is `Sync` | iff `T` is `Sync` |
+| `T&`, `slice<T>` | iff `T` is `Send` | iff `T` is `Sync` |
+| arrays, `optional<T>`, `result<T, E>` | iff the elements are | iff the elements are |
+| structs, unions (generic instances included) | iff every field is | iff every field is |
+| `core.sync`'s `atomic<T>`, `atomic_bool`, `atomic_ptr<T>`, `spin_lock` | yes | yes |
+
+Types that are thread-safe by construction over raw pointers assert it
+with `@unsafe_impl(Send)`, `@unsafe_impl(Sync)` or `@unsafe_impl(Send,
+Sync)` on their declaration (controlled and kernel modules only, E6001);
+an `impl Send for T` block is E4104. A failed bound is E4100. Planned:
+requiring `Sync` of every `static` read from safe code and of what an
+`@interrupt` handler touches; the rules for references are reachable only
+through struct fields until type arguments may hold references.
 
 `std.thread.spawn` requires its argument to be `Send`; a non-`atomic`
 mutable `static` is not `Sync`, so safe code cannot share one.
 
 ### 8.3 Userspace synchronisation (library, Phase 8)
 
-`std.sync` provides `mutex<T>` (owns the protected data; access via a
-guard whose destructor unlocks), `rwlock<T>`, `condvar`, `once`, built
-on futex system calls through `std.sys`. `std.thread` provides spawn and
-join. None of this exists in `core`, and none of it is used by kernel
+**Implemented (Phase 8, F-702, D-072) on Linux** (x86-64, AArch64,
+RISC-V; not on NovarisOS until it has a threaded C library or
+libNova-Sys):
+
+- `std.thread`: `spawn(f, arg)` starts `f(arg)` on a POSIX thread; `arg`
+  must be `Send` (E4100) and moves to the new thread. It returns a
+  `thread`, which is not Copy, so `join(t)` waits for it at most once
+  (E5001 on a second join). `spawn` panics if the C library cannot start
+  a thread; also `yield_now()` and `sleep_ms(ms)`.
+- `std.sync`: `mutex` (lock, try_lock, unlock) and `condvar` (wait,
+  notify_one, notify_all) on `futex` system calls. Both are
+  interior-mutable, `Sync`, and valid when zero: `static const mutex m =
+  {};`.
+
+Planned: `mutex<T>` owning the protected data behind a guard whose
+destructor unlocks (needs lifetime parameters on generic types),
+`rwlock<T>`, `once`, a fallible spawn returning a `result` (needs moves
+out of `optional`/`result` payloads of non-Copy types), and closures
+(Q-05). None of this exists in `core`, and none of it is used by kernel
 code.
 
 ### 8.4 Kernel concurrency (separate from userspace)

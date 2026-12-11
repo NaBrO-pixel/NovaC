@@ -206,6 +206,8 @@ typedef enum nc_builtin {
     NC_BUILTIN_FENCE,           /* fence(ord) */
     NC_BUILTIN_COMPILER_FENCE,  /* compiler_fence(ord): orders this thread only */
     NC_BUILTIN_PANIC,           /* panic("message"): operand is the string literal; never returns */
+    NC_BUILTIN_PTR_READ,        /* ptr_read::<T>(p): a bitwise copy of *p, which keeps its value (D-072) */
+    NC_BUILTIN_PTR_WRITE,       /* ptr_write::<T>(p, v): moves v into *p without dropping the old value */
 } nc_builtin;
 
 /* Memory orderings of the atomic builtins (NOVAC_MEMORY_MODEL.md §8.1). */

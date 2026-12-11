@@ -275,7 +275,7 @@ they apply to. Unknown attributes are E3040.
 | `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050, D-052) | 5 |
 | `@format` | function (not a method or `extern`) | safe | its last parameter, a `core.fmt.Args`, is built at each call from a checked format string (§12.1, D-066) | 6 |
 | `@asm_syntax(att\|intel)` | function, module | kernel | x86 assembly dialect | 7 |
-| `@unsafe_impl(Send\|Sync)` | struct | controlled | assert thread safety | 8 |
+| `@unsafe_impl(Send, Sync)` | struct, union | controlled | assert `Send`, `Sync` or both (implemented, D-071) | 8 |
 
 ## 10. Conditional compilation
 

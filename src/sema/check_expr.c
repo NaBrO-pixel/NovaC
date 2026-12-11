@@ -1293,13 +1293,25 @@ static nc_expr *check_union_list(nc_sema *sm, nc_init *in, const nc_type *t, con
     return agg;
 }
 
+/* Whether `{}` makes a valid t whatever its fields' visibility: core.sync's
+ * types, and structs built only of them (std.sync's mutex), whose zero
+ * state is valid (D-070). */
+static bool zero_is_valid(const nc_type *t)
+{
+    if (nc_ty_is_array(t)) return zero_is_valid(t->elem);
+    if (!nc_ty_is_struct(t) || t->agg->nfields == 0) return false;
+    if (t->agg->sync_prim) return true;
+    for (uint32_t i = 0; i < t->agg->nfields; i++)
+        if (!zero_is_valid(t->agg->fields[i].type)) return false;
+    return true;
+}
+
 static nc_expr *check_list(nc_sema *sm, nc_init *in, const nc_type *t, const char *what)
 {
     if (nc_ty_is_error(t)) return NULL;
-    /* A list sets every field, so each must be visible; but `{}` makes any
-     * interior-mutable type of core.sync, whose zero state is valid (zero,
-     * false, null, unlocked; D-070). */
-    if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && !(in->nitems == 0 && t->agg->sync_prim)) {
+    /* A list sets every field, so each must be visible; but `{}` makes the
+     * types whose zero state is valid (zero, false, null, unlocked; D-070). */
+    if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && !(in->nitems == 0 && zero_is_valid(t))) {
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!field_visible(sm, t->agg, i)) {
                 nc_diag_error(NC_DIAG(sm), in->span, "E3032",
@@ -1615,8 +1627,9 @@ static bool is_builtin_name(nc_sema *sm, const nc_expr *e, const char *name)
  * reorders with other volatile accesses. */
 static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_expr *te)
 {
-    bool store = kind == NC_BUILTIN_VOLATILE_STORE;
-    const char *name = store ? "volatile_store" : "volatile_load";
+    bool store = kind == NC_BUILTIN_VOLATILE_STORE || kind == NC_BUILTIN_PTR_WRITE;
+    bool raw = kind == NC_BUILTIN_PTR_READ || kind == NC_BUILTIN_PTR_WRITE; /* any T (D-072) */
+    const char *name = raw ? (store ? "ptr_write" : "ptr_read") : store ? "volatile_store" : "volatile_load";
     uint32_t want = store ? 2 : 1;
     if (e->u.call.nargs != want) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes exactly %u argument%s", name, want, want == 1 ? "" : "s");
@@ -1626,8 +1639,12 @@ static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_
     bool c;
     const nc_type *t = nc_sema_resolve_type(sm, te, &c);
     if (nc_ty_is_error(t)) return fail(e);
-    if (!(nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t) || nc_ty_is_float(t) || nc_ty_is_enum(t) ||
-          (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER)))) {
+    if (raw && nc_ty_is_void(t)) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'%s' needs a type with values, not 'void'", name);
+        return fail(e);
+    }
+    if (!raw && !(nc_ty_is_integer(t) || nc_ty_is_bool(t) || nc_ty_is_ptr(t) || nc_ty_is_float(t) || nc_ty_is_enum(t) ||
+                  (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER)))) {
         nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'%s' accesses a scalar, not '%s'", name, nc_type_name(t));
         nc_diag_help(NC_DIAG(sm), "access each field of an aggregate separately");
         return fail(e);
@@ -1640,15 +1657,17 @@ static const nc_type *check_volatile(nc_sema *sm, nc_expr *e, int kind, nc_type_
     e->u.builtin.value = store ? args[1] : NULL;
     const nc_type *pt = nc_ty_ptr(sm->s, t, !store);
     nc_check_value(sm, &e->u.builtin.operand, pt);
-    bool ok = nc_coerce(sm, &e->u.builtin.operand, pt, store ? "the pointer of 'volatile_store'" : "the pointer of 'volatile_load'") &&
-              !nc_ty_is_error(e->u.builtin.operand->type);
+    char what[48];
+    snprintf(what, sizeof what, "the pointer of '%s'", name);
+    bool ok = nc_coerce(sm, &e->u.builtin.operand, pt, what) && !nc_ty_is_error(e->u.builtin.operand->type);
     if (store) {
+        snprintf(what, sizeof what, "the value of '%s'", name);
         nc_check_value(sm, &e->u.builtin.value, t);
-        ok = nc_coerce(sm, &e->u.builtin.value, t, "the value of 'volatile_store'") && ok &&
-             !nc_ty_is_error(e->u.builtin.value->type);
+        ok = nc_coerce(sm, &e->u.builtin.value, t, what) && ok && !nc_ty_is_error(e->u.builtin.value->type);
     }
     if (!ok) return fail(e);
-    if (!nc_sema_require_unsafe(sm, e->span, store ? "'volatile_store'" : "'volatile_load'")) return fail(e);
+    snprintf(what, sizeof what, "'%s'", name);
+    if (!nc_sema_require_unsafe(sm, e->span, what)) return fail(e);
     return set_type(e, store ? nc_ty_prim(NC_PRIM_VOID) : t);
 }
 
@@ -1809,6 +1828,15 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
         if (is_builtin_name(sm, base, names[k])) kind = k;
     for (int k = 0; k < 11; k++)
         if (is_builtin_name(sm, base, atomic_names[k])) return check_atomic(sm, e, k);
+    for (int k = 0; k < 2; k++)
+        if (is_builtin_name(sm, base, k ? "ptr_write" : "ptr_read")) {
+            if (callee->kind != NC_E_GENERIC || callee->u.generic.nargs != 1 || !callee->u.generic.args[0].type) {
+                nc_diag_error(NC_DIAG(sm), callee->span, "E4002", "'%s' takes one type argument: `%s::<T>(...)`",
+                              k ? "ptr_write" : "ptr_read", k ? "ptr_write" : "ptr_read");
+                return fail(e);
+            }
+            return check_volatile(sm, e, k ? NC_BUILTIN_PTR_WRITE : NC_BUILTIN_PTR_READ, callee->u.generic.args[0].type);
+        }
     if (is_builtin_name(sm, base, "panic")) {
         /* panic("message") (NOVAC_SPEC.md §11): a string literal, so the
          * message needs no allocation and outlives the panic. */
@@ -3181,6 +3209,20 @@ static const nc_type *check_expr(nc_sema *sm, nc_expr **slot, const nc_type *exp
     case NC_E_AGGREGATE:
     case NC_E_BUILTIN: return e->type;
     case NC_E_GENERIC:
+        /* `f::<T>` as a value (D-072): the instance's address. */
+        qualify(sm, e->u.generic.base);
+        if (e->u.generic.base->kind == NC_E_NAME &&
+            (e->u.generic.base->module || !nc_scope_lookup(sm, e->u.generic.base->u.name)) &&
+            generic_base_fn(sm, e->u.generic.base) && generic_base_fn(sm, e->u.generic.base)->is_generic) {
+            const nc_type *ft = NULL;
+            nc_fn_info *f = nc_sema_generic_value(sm, generic_base_fn(sm, e->u.generic.base), e, &ft);
+            if (!f) return fail(e);
+            nc_expr *b = e->u.generic.base;
+            b->binding_kind = NC_BIND_FN;
+            b->binding = f;
+            *slot = b;
+            return set_type(b, ft);
+        }
         /* A call of a generic function was handled by check_call (D-061). */
         nc_diag_error(NC_DIAG(sm), e->span, "E4101", "type arguments are only allowed when calling a generic function");
         return fail(e);
@@ -3213,7 +3255,7 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot)
                   (e->kind == NC_E_BUILTIN && (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD ||
                                                e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE ||
                                                (e->u.builtin.kind >= NC_BUILTIN_ATOMIC_LOAD &&
-                                                e->u.builtin.kind <= NC_BUILTIN_PANIC))) ||
+                                                e->u.builtin.kind <= NC_BUILTIN_PTR_WRITE))) ||
                   (e->kind == NC_E_UNARY && (e->u.unary.op == NC_UN_PREINC || e->u.unary.op == NC_UN_PREDEC ||
                                              e->u.unary.op == NC_UN_POSTINC || e->u.unary.op == NC_UN_POSTDEC));
     if (!effect && !nc_ty_is_error(t))

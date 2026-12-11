@@ -178,6 +178,7 @@ typedef struct nc_nir_stmt {
     uint8_t atomic;       /* nc_nir_atomic: ASSIGN that is an atomic operation (D-070) */
     uint8_t order, order2; /* atomics: nc_ordering (order2: a CAS's failure ordering) */
     uint8_t rmw;          /* NC_AT_RMW: nc_rmw_op */
+    bool raw_copy;        /* ASSIGN of ptr_read: a bitwise copy of *p that leaves *p owning its value (D-072) */
     bool scope_end;       /* DROP: the place's storage ends here (scope exit, end of a temporary),
                              rather than its value being replaced by an assignment */
     bool two_phase;       /* ASSIGN of ADDR: a method receiver's exclusive borrow, reserved until the

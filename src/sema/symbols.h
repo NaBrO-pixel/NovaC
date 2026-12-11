@@ -88,6 +88,7 @@ typedef struct nc_iface {
     nc_decl *decl;    /* NULL for Copy */
     bool is_copy;
     bool is_integer; /* the built-in `Integer` bound (D-069) */
+    bool is_send, is_sync; /* the built-in `Send` and `Sync` bounds (D-071) */
     NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
     const char *display;
 } nc_iface;

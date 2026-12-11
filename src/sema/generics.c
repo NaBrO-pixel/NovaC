@@ -20,6 +20,8 @@
 
 static nc_iface copy_iface = {.is_copy = true, .display = "Copy"};
 static nc_iface integer_iface = {.is_integer = true, .display = "Integer"};
+static nc_iface send_iface = {.is_send = true, .display = "Send"};
+static nc_iface sync_iface = {.is_sync = true, .display = "Sync"};
 
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
 {
@@ -33,6 +35,8 @@ nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
     }
     if (strcmp(name, "Copy") == 0) return &copy_iface;
     if (strcmp(name, "Integer") == 0) return &integer_iface;
+    if (strcmp(name, "Send") == 0) return &send_iface;
+    if (strcmp(name, "Sync") == 0) return &sync_iface;
     nc_diag_error(NC_DIAG(sm), p->span, "E3001", "unknown interface '%s'", name);
     return NULL;
 }
@@ -43,6 +47,8 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
     if (nc_ty_is_error(t)) return true;
     if (ifc->is_copy) return nc_ty_is_copy(t);
     if (ifc->is_integer) return nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
+    if (ifc->is_send) return nc_ty_is_send(t);
+    if (ifc->is_sync) return nc_ty_is_sync(t);
     if (t->kind == NC_TY_PARAM) {
         for (uint32_t i = 0; i < t->nbounds; i++)
             if (t->bounds[i] == ifc) return true;
@@ -316,6 +322,10 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
                           p->bounds[b]->display, pname, fname);
             if (p->bounds[b]->is_copy) nc_diag_help(NC_DIAG(sm), "a Copy type has no destructor and only Copy fields (D-014)");
             else if (p->bounds[b]->is_integer) nc_diag_help(NC_DIAG(sm), "Integer is satisfied by the integer types i8 to u64, isize and usize");
+            else if (p->bounds[b]->is_send || p->bounds[b]->is_sync)
+                nc_diag_help(NC_DIAG(sm), "raw pointers are neither Send nor Sync, and a `const T&` is Send only if T is Sync; "
+                                          "a type that is thread-safe by construction asserts it with `@unsafe_impl(%s)` (D-071)",
+                             p->bounds[b]->display);
             else nc_diag_help(NC_DIAG(sm), "add `impl %s for %s { ... }`", p->bounds[b]->display, nc_type_name(t));
             ok = false;
         }
@@ -409,6 +419,53 @@ nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const n
         callee->binding = f;
         callee->type = nc_ty_error(); /* as for any function name */
     }
+    return f;
+}
+
+nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *callee, const nc_type **type)
+{
+    const char *fname = nc_sema_sym(sm, g->decl->u.fn.name);
+    uint32_t n = g->ntparams;
+    const nc_type **targs = nc_xcalloc(n ? n : 1, sizeof *targs);
+    bool ok = true;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < callee->u.generic.nargs; i++) {
+        const nc_generic_arg *a = &callee->u.generic.args[i];
+        if (a->lifetime) continue;
+        if (!a->type) {
+            nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments, not values", fname);
+            ok = false;
+            continue;
+        }
+        bool c;
+        const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+        if (k < n) targs[k] = t;
+        if (nc_ty_is_error(t)) ok = false;
+        k++;
+    }
+    if (ok && k != n) {
+        nc_diag_error(NC_DIAG(sm), callee->span, "E4101", "'%s' takes %u type argument%s, but %u %s given", fname, n,
+                      n == 1 ? "" : "s", k, k == 1 ? "was" : "were");
+        ok = false;
+    }
+    for (uint32_t i = 0; i < n && ok; i++) ok = check_targ(sm, g, i, targs[i], callee->span);
+    nc_fn_info *f = NULL;
+    if (ok) {
+        bool in_generic = false;
+        for (uint32_t i = 0; i < n; i++) in_generic |= nc_ty_has_param(targs[i]);
+        if (in_generic) {
+            /* Inside a generic body: type-checked only, never lowered. */
+            const nc_type **ps = nc_arena_alloc(&sm->s->arena, (g->nparams ? g->nparams : 1) * sizeof *ps);
+            for (uint32_t i = 0; i < g->nparams; i++) ps[i] = nc_sema_subst(sm, g->params[i], g->targs, targs, n);
+            *type = nc_ty_fn(sm->s, nc_sema_subst(sm, g->ret, g->targs, targs, n), ps, g->nparams, g->is_c);
+            f = g;
+        } else {
+            f = instantiate(sm, g, nc_arena_memdup(&sm->s->arena, targs, n * sizeof *targs), callee->span);
+            if (f) *type = nc_sema_fn_value_type(sm, f, callee->span);
+            if (f && nc_ty_is_error(*type)) f = NULL;
+        }
+    }
+    free(targs);
     return f;
 }
 
@@ -593,6 +650,8 @@ const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
             if (!ifc) continue;
             if (ifc->is_copy || ifc->is_integer) pt->param_bounds |= NC_PB_COPY;
             if (ifc->is_integer) pt->param_bounds |= NC_PB_INTEGER;
+            if (ifc->is_send) pt->param_bounds |= NC_PB_SEND;
+            if (ifc->is_sync) pt->param_bounds |= NC_PB_SYNC;
             bounds[pt->nbounds++] = ifc;
         }
         pt->bounds = bounds;

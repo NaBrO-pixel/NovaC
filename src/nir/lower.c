@@ -1161,9 +1161,9 @@ static nc_operand lower_volatile(lowerer *lx, nc_expr *e)
     nc_nir_stmt st = {0};
     st.kind = NC_ST_ASSIGN;
     st.rv.kind = NC_RV_USE;
-    st.is_volatile = true;
+    st.is_volatile = e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE;
     st.span = e->span;
-    if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE) {
+    if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE || e->u.builtin.kind == NC_BUILTIN_PTR_WRITE) {
         nc_operand v = lower_expr(lx, e->u.builtin.value);
         if (v.kind == NC_OP_COPY) { /* the stored value must be a local or a constant */
             nc_local_id t = new_local(lx, v.type, 0, e->span, false);
@@ -1178,6 +1178,7 @@ static nc_operand lower_volatile(lowerer *lx, nc_expr *e)
     nc_local_id t = new_local(lx, e->type, 0, e->span, false);
     st.dest = place_local(lx, t);
     st.rv.a = op_place(target, e->span);
+    st.raw_copy = e->u.builtin.kind == NC_BUILTIN_PTR_READ;
     push_stmt(lx, st);
     return op_local(lx, t, e->span);
 }
@@ -1303,7 +1304,8 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         return o;
     }
     case NC_E_BUILTIN: {
-        if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
+        if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE ||
+            e->u.builtin.kind == NC_BUILTIN_PTR_READ || e->u.builtin.kind == NC_BUILTIN_PTR_WRITE)
             return lower_volatile(lx, e);
         if (e->u.builtin.kind >= NC_BUILTIN_ATOMIC_LOAD && e->u.builtin.kind <= NC_BUILTIN_COMPILER_FENCE)
             return lower_atomic(lx, e);

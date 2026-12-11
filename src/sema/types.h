@@ -37,7 +37,7 @@ typedef struct nc_aggregate nc_aggregate;
 struct nc_iface;
 typedef struct nc_enum_type nc_enum_type;
 
-enum { NC_PB_COPY = 1, NC_PB_INTEGER = 2 }; /* nc_type.param_bounds */
+enum { NC_PB_COPY = 1, NC_PB_INTEGER = 2, NC_PB_SEND = 4, NC_PB_SYNC = 8 }; /* nc_type.param_bounds */
 
 struct nc_type {
     nc_type_kind kind;
@@ -85,6 +85,8 @@ struct nc_aggregate {
     bool has_refs;   /* a field holds a reference (D-055) */
     bool interior;   /* interior-mutable: core.sync's atomic types, or holds one by value (D-070) */
     bool sync_prim;  /* one of core.sync's atomic types or spin_lock itself (D-070) */
+    bool unsafe_send, unsafe_sync; /* @unsafe_impl(Send) / (Sync): asserted, not inferred (D-071) */
+    uint8_t thread_state;          /* nc_ty_is_send/sync memo: 1 computing, 2 known, 8 Send, 16 Sync */
     struct nc_fn_info *destructor; /* `void drop(Self& self)` in an impl block, or NULL */
     nc_field *fields;
     uint32_t nfields;
@@ -175,6 +177,10 @@ bool nc_ty_is_ptr(const nc_type *t);
 bool nc_ty_has_ref(const nc_type *t);
 /* Whether a `const` object of type t may still be modified (D-070). */
 bool nc_ty_is_interior(const nc_type *t);
+/* Send: a value of type t may move to another thread. Sync: a `const T&`
+ * may be shared between threads. Inferred structurally (D-071). */
+bool nc_ty_is_send(const nc_type *t);
+bool nc_ty_is_sync(const nc_type *t);
 bool nc_ty_is_null(const nc_type *t);
 bool nc_ty_is_ref(const nc_type *t);
 /* A raw pointer or a reference: an address with a pointee (`elem`). */

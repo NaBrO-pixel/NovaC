@@ -428,6 +428,8 @@ checked at compile time.
 | `ptr_cast::<U*>(p)` | raw pointer to raw pointer of another pointee (constness cannot be removed: use `ptr_cast_mut`, which is unsafe) |
 | `addr(p)` | raw pointer → `usize` |
 | `ptr_from_addr::<T>(a)` | `usize` → `T*` (exposed provenance; see NOVAC_MEMORY_MODEL.md §6.2) |
+| `ptr_read::<T>(p)` | unsafe: a bitwise copy of `*p`, which keeps owning its value (D-072) |
+| `ptr_write::<T>(p, v)` | unsafe: moves `v` into `*p` without dropping the old value (D-072) |
 
 ## 6. Methods and `impl`
 
@@ -492,8 +494,9 @@ or hold a reference (planned). Each distinct list of type arguments is an
 instance: the declaration checked again with the arguments in place of the
 parameters and compiled once, with a mangled name (NOVAC_ABI.md §7). An
 instance requested by an instance more than 64 levels deep is E4103. A
-generic function cannot be used as a value (E4104), be `extern "C"`
-(E4104) or be a method (planned). A `constexpr` generic function is
+generic function cannot be used as a value without type arguments
+(E4104); `f::<i32>` is the instance's address, a function pointer
+(D-072). It cannot be `extern "C"` (E4104) or be a method (planned). A `constexpr` generic function is
 validated for each instance.
 
 **Implemented (Phase 6, D-062): generic structs and unions.**
@@ -557,11 +560,13 @@ matching implementation satisfies a bound. T is a struct, union or enum
 of the module. The methods are ordinary methods of T, callable without
 the interface; two interfaces with a method of the same name cannot both
 be implemented for one type (E3002), nor bound one parameter (E4104).
-The built-in interfaces so far are `Copy` and `Integer` (D-069), which the
-integer types `i8` to `u64`, `isize` and `usize` satisfy; neither can be
-implemented by hand (E4104). A parameter bounded by `Integer` is Copy and
-may be accessed with `volatile_load::<T>`/`volatile_store::<T>`; arithmetic
-on it is planned with operator interfaces (F-510).
+The built-in interfaces so far are `Copy`, `Integer` (D-069), which the
+integer types `i8` to `u64`, `isize` and `usize` satisfy, and `Send` and
+`Sync` (D-071, NOVAC_MEMORY_MODEL.md §8.2); none can be implemented by hand
+(E4104). A parameter bounded by `Integer` is Copy, may be compared and
+accessed with `volatile_load::<T>`/`volatile_store::<T>` and the atomic
+builtins (D-070); arithmetic on it is planned with operator interfaces
+(F-510).
 
 ## 8. Type inference
 

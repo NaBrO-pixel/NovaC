@@ -51,6 +51,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "used") == 0 ? NC_ATTR_USED
                         : strcmp(name, "naked") == 0 ? NC_ATTR_NAKED
                         : strcmp(name, "interrupt") == 0 ? NC_ATTR_INTERRUPT
+                        : strcmp(name, "unsafe_impl") == 0 ? NC_ATTR_UNSAFE_IMPL
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -111,6 +112,19 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             uint64_t v = arg && arg->kind == NC_E_INT && !arg->u.int_lit.suffix ? arg->u.int_lit.value : 0;
             if (v == 0 || (v & (v - 1)) != 0 || v > (1u << 29)) {
                 nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@align' takes one argument, a power of two such as `@align(4096)`");
+                continue;
+            }
+        }
+        if (flag == NC_ATTR_UNSAFE_IMPL) {
+            /* @unsafe_impl(Send), (Sync) or (Send, Sync) (D-071). */
+            bool ok = a[i].nargs == 1 || a[i].nargs == 2;
+            for (uint32_t k = 0; ok && k < a[i].nargs; k++) {
+                const nc_expr *arg = a[i].args[k].value;
+                const char *m = arg && arg->kind == NC_E_NAME ? nc_sema_sym(sm, arg->u.name) : "";
+                ok = strcmp(m, "Send") == 0 || strcmp(m, "Sync") == 0;
+            }
+            if (!ok) {
+                nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@unsafe_impl' takes `Send`, `Sync` or both");
                 continue;
             }
         }
@@ -779,9 +793,26 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     agg->state = NC_LAYOUT_BUSY;
     nc_decl *d = agg->decl;
     unsigned flags =
-        nc_sema_attrs(sm, d->attrs, d->nattrs, agg->is_union ? NC_ATTR_REPR : NC_ATTR_PACKED | NC_ATTR_REPR | NC_ATTR_NOCOPY);
+        nc_sema_attrs(sm, d->attrs, d->nattrs,
+                      NC_ATTR_UNSAFE_IMPL | (agg->is_union ? NC_ATTR_REPR : NC_ATTR_PACKED | NC_ATTR_REPR | NC_ATTR_NOCOPY));
     agg->packed = flags & NC_ATTR_PACKED;
     agg->nocopy = flags & NC_ATTR_NOCOPY;
+    if (flags & NC_ATTR_UNSAFE_IMPL) {
+        /* An instance takes the generic declaration's assertion, which its
+         * own module's mode admitted. */
+        if (!agg->generic && sm->mode == NC_MODE_SAFE) {
+            nc_diag_error(NC_DIAG(sm), agg->span, "E6001", "'@unsafe_impl' is not allowed in a safe module");
+            nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
+        } else {
+            for (uint32_t i = 0; i < d->nattrs; i++)
+                if (strcmp(nc_sema_sym(sm, d->attrs[i].name), "unsafe_impl") == 0)
+                    for (uint32_t k = 0; k < d->attrs[i].nargs; k++) {
+                        const char *m = nc_sema_sym(sm, d->attrs[i].args[k].value->u.name);
+                        if (strcmp(m, "Send") == 0) agg->unsafe_send = true;
+                        else agg->unsafe_sync = true;
+                    }
+        }
+    }
     /* The interior-mutable types are compiler-known, as the `Integer` bound
      * is (D-070): core.sync's atomics and spin_lock, modified through
      * `const Self&` with atomic operations. */

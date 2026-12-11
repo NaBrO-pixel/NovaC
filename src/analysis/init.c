@@ -33,7 +33,7 @@ typedef void (*operand_fn)(void *ctx, const nc_operand *o);
 
 static void moved_operands(const nc_nir_stmt *st, operand_fn fn, void *ctx)
 {
-    if (st->kind != NC_ST_ASSIGN) return;
+    if (st->kind != NC_ST_ASSIGN || st->raw_copy) return;
     if (st->rv.kind == NC_RV_USE) fn(ctx, &st->rv.a);
     if (st->rv.kind == NC_RV_AGGREGATE)
         for (uint32_t i = 0; i < st->rv.nelems; i++) fn(ctx, &st->rv.elems[i]);

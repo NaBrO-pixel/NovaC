@@ -115,6 +115,10 @@ void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, cons
  * inside a generic body) with the parameter and result types substituted
  * (out: params, ret); NULL on error. */
 nc_fn_info *nc_sema_generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc_type ***params, const nc_type **ret);
+/* `f::<T...>` used as a value (D-072): the instance (or, inside a generic
+ * body, f itself) and its function pointer type in *type; NULL after
+ * reporting. */
+nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *callee, const nc_type **type);
 /* t with the type parameters `from` replaced by `to`. */
 const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const *from, const nc_type *const *to, uint32_t n);
 /* Declares a function; used for instances and interface methods. */
@@ -197,6 +201,7 @@ enum {
     NC_ATTR_USED = 1u << 13,
     NC_ATTR_NAKED = 1u << 14,
     NC_ATTR_INTERRUPT = 1u << 15,
+    NC_ATTR_UNSAFE_IMPL = 1u << 16,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

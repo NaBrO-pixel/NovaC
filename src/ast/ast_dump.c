@@ -291,7 +291,7 @@ static void expr(dumper *d, const nc_expr *e)
                                             "volatile_store", "truncate", "bitcast", "slice_sub", "slice_ptr",
                                             "ok", "err", "unwrap", "unwrap_err", "or", "is_some", "is_none", "is_ok",
                                             "is_err", "atomic_load", "atomic_store", "atomic_rmw", "atomic_cas",
-                                            "fence", "compiler_fence", "panic"};
+                                            "fence", "compiler_fence", "panic", "ptr_read", "ptr_write"};
         fprintf(d->out, "(builtin %s", names[e->u.builtin.kind]);
         if (e->u.builtin.type) {
             fputc(' ', d->out);

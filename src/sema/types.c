@@ -399,6 +399,53 @@ bool nc_ty_is_interior(const nc_type *t)
     }
 }
 
+/* Send/Sync (NOVAC_MEMORY_MODEL.md §8.2, D-071). Scalars, enums and
+ * function pointers are both; raw pointers neither; a shared reference or
+ * slice is Send and Sync iff its target is Sync; an exclusive one is Send
+ * iff its target is Send and Sync iff it is Sync; containers follow their
+ * elements; a struct or union follows its fields unless @unsafe_impl
+ * asserts it. A type reached again while being computed (through a
+ * reference) is assumed to have the property. */
+static void agg_thread(nc_aggregate *a);
+
+static bool thread_prop(const nc_type *t, bool sync)
+{
+    switch (t->kind) {
+    case NC_TY_PTR: return false;
+    case NC_TY_REF:
+    case NC_TY_SLICE: {
+        const nc_type *e = t->kind == NC_TY_SLICE ? t->slice_ptr->elem : t->elem;
+        return t->pointee_const || sync ? nc_ty_is_sync(e) : nc_ty_is_send(e);
+    }
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return thread_prop(t->elem, sync);
+    case NC_TY_RESULT: return thread_prop(t->elem, sync) && thread_prop(t->err, sync);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (sync ? t->agg->unsafe_sync : t->agg->unsafe_send) return true;
+        if (t->agg->thread_state & 1) return true; /* being computed: assume it */
+        if (!(t->agg->thread_state & 2)) agg_thread(t->agg);
+        return t->agg->thread_state & (sync ? 16 : 8);
+    case NC_TY_PARAM: return t->param_bounds & (sync ? NC_PB_SYNC : NC_PB_SEND);
+    default: return true;
+    }
+}
+
+static void agg_thread(nc_aggregate *a)
+{
+    if (a->state != NC_LAYOUT_DONE) return; /* unknown fields: decided when complete */
+    a->thread_state = 1;
+    bool send = true, sync = true;
+    for (uint32_t i = 0; i < a->nfields; i++) {
+        send = send && thread_prop(a->fields[i].type, false);
+        sync = sync && thread_prop(a->fields[i].type, true);
+    }
+    a->thread_state = (uint8_t)(2 | (send ? 8 : 0) | (sync ? 16 : 0));
+}
+
+bool nc_ty_is_send(const nc_type *t) { return thread_prop(t, false); }
+bool nc_ty_is_sync(const nc_type *t) { return thread_prop(t, true); }
+
 bool nc_ty_moves(const nc_type *t)
 {
     return !nc_ty_is_ref(t) && !nc_ty_is_slice(t) && !nc_ty_is_copy(t); /* exclusive borrows are reborrowed */

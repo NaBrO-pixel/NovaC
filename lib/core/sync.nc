@@ -333,6 +333,8 @@ impl atomic_bool {
 }
 
 // A raw pointer accessed only atomically. `= {}` initialises it to null.
+// Send and Sync although it holds a raw pointer: every access is atomic.
+@unsafe_impl(Send, Sync)
 public struct atomic_ptr<T> {
     T* v;
 }

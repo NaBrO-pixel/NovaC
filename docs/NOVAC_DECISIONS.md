@@ -1724,6 +1724,67 @@ guards no data. Safe code reaching a `const` static of these types from
 several threads waits for `Sync` (F-701). The future `noalias` emission
 must not mark `const` references to interior-mutable types `readonly`.
 
+## D-071 — `Send` and `Sync` are built-in bounds inferred from structure
+
+**Context.** NOVAC_MEMORY_MODEL.md §8.2 specifies `Send` and `Sync` as
+inferred capability interfaces with an `@unsafe_impl` escape hatch;
+`std.thread.spawn` (F-702) needs `T: Send`.
+
+**Alternatives.** (1) Built-in interfaces like `Copy`, computed from a
+type's structure, with `@unsafe_impl(...)` on a declaration to assert them.
+(2) Opt-in only: a type is `Send` when an `impl Send for T` exists, as for
+user interfaces: every struct of scalars would need boilerplate. (3) No
+marker traits: spawning requires only `Copy` arguments.
+
+**Decision.** (1). `Send`/`Sync` are bounds handled like `Copy` and
+`Integer` (not implementable, E4104 with a help pointing at
+`@unsafe_impl`); the table in MEMORY_MODEL §8.2 defines them. A struct's
+answer is memoised, and a struct reached again through a reference while
+it is being computed is assumed to have the property (coinduction, as in
+Rust). `@unsafe_impl(Send, Sync)` is allowed on structs and unions in
+controlled and kernel modules (E6001 in safe ones); a generic struct's
+instances inherit it, whatever the instantiating module's mode.
+`core.sync.atomic_ptr<T>` asserts both.
+
+**Consequences.** Bounds are the only enforcement point so far: statics
+and `@interrupt` handlers do not yet require `Sync` (a mutable static
+already needs `unsafe`). Type arguments cannot hold references yet, so the
+reference rules are exercised by unit tests and struct fields.
+
+## D-072 — `std.thread` passes one `Send` argument through raw memory; `std.sync` is futex-based
+
+**Context.** F-702 needs threads and blocking locks on Linux. NovaC has no
+closures (Q-05), and no lifetime parameters on generic types, which a
+`mutex<T>` guard needs. A thread's argument of any `Send` type must reach
+the new thread through `pthread_create`'s `void*`.
+
+**Alternatives.** For spawning: (1) `spawn<T: Send>(void fn(T) f, T arg)`,
+storing `f` and `arg` in a heap block that a non-generic C entry point
+hands to a generic instance; (2) only `void fn()` entry points with
+shared state in statics; (3) wait for closures. For blocking: futex
+system calls, or the C library's `pthread_mutex_t` (whose size differs per
+target and libc).
+
+**Decision.** (1) and futexes. Three small language additions make (1)
+expressible: `f::<T>` as a value (the instance's address; inside a
+generic body it is only type-checked, like a call); `ptr_read::<T>(p)`
+(unsafe; a bitwise copy of `*p` that the move checker does not count as a
+move out of `*p`); and `ptr_write::<T>(p, v)` (unsafe; moves `v` in
+without dropping the old value). The block is `{ void fn(u8*) run; void
+fn(T) f; T arg; }`: the C entry point calls `run`, which is `run::<T>`.
+`thread` is `@nocopy` so it is joined at most once. `spawn` panics on
+failure, as Rust's does, because a `result<thread, E>` cannot yet be
+unwrapped (moves out of non-Copy variant payloads are not implemented).
+`mutex` is Drepper's three-state futex mutex and `condvar` a sequence
+counter; both are made of core.sync atomics, so they are interior-mutable
+and `Sync`, and `= {}` initialises them (D-070's rule now covers structs
+built only of core.sync types).
+
+**Consequences.** Threads work on x86-64, AArch64 and RISC-V Linux,
+including under QEMU user mode. `mutex<T>`, `rwlock`, `once` and a fallible
+`spawn` are planned on the language features named above. NovarisOS
+userspace gets threads only with a threaded C library or libNova-Sys.
+
 ---
 
 ## Outstanding questions

@@ -6,6 +6,21 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `std.thread` and `std.sync` (Phase 8, F-702, D-072)
+
+- `thread.spawn(f, arg)` with a `Send` argument, `thread.join(t)`,
+  `yield_now`, `sleep_ms`, on Linux.
+- `std.sync.mutex` and `condvar`, on futexes; `static const mutex m = {};`.
+- `ptr_read::<T>(p)` and `ptr_write::<T>(p, v)`; `f::<T>` names an instance
+  of a generic function as a function pointer.
+
+### Added — `Send` and `Sync` (Phase 8, F-701, D-071)
+
+- Built-in bounds `T: Send` and `T: Sync`, inferred from a type's fields;
+  raw pointers are neither.
+- `@unsafe_impl(Send, Sync)` asserts them for a struct or union in a
+  controlled or kernel module.
+
 ### Added — atomics and `core.sync` (Phase 8, F-700, D-070)
 
 - Builtins `atomic_load`, `atomic_store`, `atomic_swap`,

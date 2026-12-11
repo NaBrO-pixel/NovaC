@@ -32,5 +32,6 @@ void test_support(void);
 void test_diag(void);
 void test_consteval(void);
 void test_lexer(void);
+void test_types(void);
 
 #endif
