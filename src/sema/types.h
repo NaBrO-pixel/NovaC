@@ -83,6 +83,8 @@ struct nc_aggregate {
     bool drop_done;  /* instance: its generic impl's destructor instantiated (D-065) */
     uint32_t nlifetimes; /* lifetime parameters (D-055) */
     bool has_refs;   /* a field holds a reference (D-055) */
+    bool interior;   /* interior-mutable: core.sync's atomic types, or holds one by value (D-070) */
+    bool sync_prim;  /* one of core.sync's atomic types or spin_lock itself (D-070) */
     struct nc_fn_info *destructor; /* `void drop(Self& self)` in an impl block, or NULL */
     nc_field *fields;
     uint32_t nfields;
@@ -171,6 +173,8 @@ bool nc_ty_is_void(const nc_type *t);
 bool nc_ty_is_ptr(const nc_type *t);
 /* A reference, or an aggregate or array that holds one (D-055). */
 bool nc_ty_has_ref(const nc_type *t);
+/* Whether a `const` object of type t may still be modified (D-070). */
+bool nc_ty_is_interior(const nc_type *t);
 bool nc_ty_is_null(const nc_type *t);
 bool nc_ty_is_ref(const nc_type *t);
 /* A raw pointer or a reference: an address with a pointee (`elem`). */

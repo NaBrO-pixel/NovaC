@@ -553,6 +553,28 @@ void nc_nir_dump(nc_session *s, const nc_nir_module *m, FILE *out)
                 } else {
                     fputs("    ", out);
                     place(s, out, &st->dest);
+                    static const char *const at[] = {"", "atomic_load", "atomic_store", "atomic_rmw", "atomic_cas",
+                                                     "fence", "compiler_fence"};
+                    static const char *const ord[] = {"relaxed", "acquire", "release", "acq_rel", "seq_cst"};
+                    static const char *const rmw[] = {"xchg", "add", "sub", "and", "or", "xor"};
+                    if (st->atomic) {
+                        fprintf(out, " = %s", at[st->atomic]);
+                        if (st->atomic == NC_AT_RMW) fprintf(out, ".%s", rmw[st->rmw]);
+                        fprintf(out, "[%s", ord[st->order]);
+                        if (st->atomic == NC_AT_CAS) fprintf(out, ", %s", ord[st->order2]);
+                        fputs("] ", out);
+                        if (st->atomic == NC_AT_CAS) {
+                            operand(s, out, &st->rv.a);
+                            fputs(", ", out);
+                            operand(s, out, &st->rv.b);
+                            fputs(", ", out);
+                            operand(s, out, &st->rv.elems[0]);
+                        } else if (st->atomic < NC_AT_FENCE) {
+                            rvalue(s, out, &st->rv, st->dest.type);
+                        }
+                        fputc('\n', out);
+                        continue;
+                    }
                     fputs(st->is_volatile ? " = volatile " : " = ", out);
                     rvalue(s, out, &st->rv, st->dest.type);
                     fputc('\n', out);

@@ -328,7 +328,11 @@ In addition to §6.2:
 NovaC uses the C++11/C11 memory model as implemented by LLVM (D-027): a
 program's executions are defined by happens-before over atomic operations
 with orderings `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst`, and
-fences `fence(order)` / `compiler_fence(order)`.
+fences `fence(order)` / `compiler_fence(order)` (implemented, F-700,
+D-070: builtins on raw pointers, and `core.sync`'s `atomic<T>`,
+`atomic_bool`, `atomic_ptr<T>` and `spin_lock`). Every atomic access is
+naturally aligned; 1-, 2-, 4- and 8-byte operations are lock-free on all
+version-1 targets.
 
 A **data race** is two accesses to the same location, from different
 threads, at least one a write, at least one non-atomic, not ordered by
@@ -361,7 +365,9 @@ code.
 ### 8.4 Kernel concurrency (separate from userspace)
 
 Kernel code must not use `std.sync`. `core.sync` provides only
-primitives with no OS dependency: `atomic<T>`, fences, and `spin_mutex<T>`.
+primitives with no OS dependency: `atomic<T>`, fences, and `spin_lock`
+(implemented); `spin_mutex<T>`, owning its data behind a guard, waits for
+lifetime parameters on generic types.
 Interrupt-safe locking (disabling interrupts while holding a lock) and
 per-CPU data are **architecture-specific and belong to the kernel**
 (NovarisOS), built from `core.arch` intrinsics. An interrupt handler is

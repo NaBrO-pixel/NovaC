@@ -387,6 +387,18 @@ bool nc_ty_has_ref(const nc_type *t)
     }
 }
 
+bool nc_ty_is_interior(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return nc_ty_is_interior(t->elem);
+    case NC_TY_RESULT: return nc_ty_is_interior(t->elem) || nc_ty_is_interior(t->err);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION: return t->agg->interior;
+    default: return false;
+    }
+}
+
 bool nc_ty_moves(const nc_type *t)
 {
     return !nc_ty_is_ref(t) && !nc_ty_is_slice(t) && !nc_ty_is_copy(t); /* exclusive borrows are reborrowed */

@@ -348,6 +348,12 @@ static LLVMValueRef panic_info(cg *g, const char *msg, nc_span span)
         vals[1] = LLVMConstInt(g->i64_ty, len, 0);
         vals[2] = g->file_str;
         vals[3] = LLVMConstInt(g->i64_ty, g->file_len, 0);
+        if (span.file != g->m->file && span.file != NC_NO_FILE) {
+            /* Code from another file: a generic instantiated here (D-063). */
+            const char *file = nc_source_get(&g->s->sources, span.file)->name;
+            vals[2] = global_string(g, file, strlen(file), "nova.panic.file");
+            vals[3] = LLVMConstInt(g->i64_ty, strlen(file), 0);
+        }
     }
     vals[4] = LLVMConstInt(g->i32_ty, line, 0);
     vals[5] = LLVMConstInt(g->i32_ty, col, 0);
@@ -834,6 +840,63 @@ static void gen_asm(cg *g, const nc_nir_asm *a)
     free(tmpl.p);
 }
 
+/* The atomic operations (D-070; NOVAC_MEMORY_MODEL.md §8.1). Every access
+ * is naturally aligned: the pointer must be aligned to the type's size. */
+static LLVMAtomicOrdering llvm_ordering(uint8_t o)
+{
+    switch ((nc_ordering)o) {
+    case NC_ORD_RELAXED: return LLVMAtomicOrderingMonotonic;
+    case NC_ORD_ACQUIRE: return LLVMAtomicOrderingAcquire;
+    case NC_ORD_RELEASE: return LLVMAtomicOrderingRelease;
+    case NC_ORD_ACQ_REL: return LLVMAtomicOrderingAcquireRelease;
+    case NC_ORD_SEQ_CST: return LLVMAtomicOrderingSequentiallyConsistent;
+    }
+    nc_ice("codegen", "invalid memory ordering");
+}
+
+static void gen_atomic(cg *g, const nc_nir_stmt *st)
+{
+    bool unused;
+    LLVMAtomicOrdering ord = llvm_ordering(st->order);
+    switch ((nc_nir_atomic)st->atomic) {
+    case NC_AT_FENCE:
+    case NC_AT_COMPILER_FENCE:
+        LLVMBuildFence(g->b, ord, st->atomic == NC_AT_COMPILER_FENCE, "");
+        return;
+    case NC_AT_STORE: {
+        const nc_type *t = st->dest.type;
+        LLVMValueRef s = LLVMBuildStore(g->b, operand(g, &st->rv.a), place_addr(g, &st->dest, &unused));
+        LLVMSetOrdering(s, ord);
+        LLVMSetAlignment(s, (unsigned)nc_ty_size(t));
+        return;
+    }
+    case NC_AT_LOAD:
+    case NC_AT_RMW:
+    case NC_AT_CAS: break;
+    default: nc_ice("codegen", "invalid atomic operation");
+    }
+    const nc_type *t = st->rv.a.type;
+    unsigned align = (unsigned)nc_ty_size(t);
+    LLVMValueRef addr = place_addr(g, &st->rv.a.place, &unused);
+    LLVMValueRef v;
+    if (st->atomic == NC_AT_LOAD) {
+        v = LLVMBuildLoad2(g->b, llvm_type(g, t), addr, "");
+        LLVMSetOrdering(v, ord);
+        LLVMSetAlignment(v, align);
+    } else if (st->atomic == NC_AT_RMW) {
+        static const LLVMAtomicRMWBinOp ops[] = {LLVMAtomicRMWBinOpXchg, LLVMAtomicRMWBinOpAdd, LLVMAtomicRMWBinOpSub,
+                                                 LLVMAtomicRMWBinOpAnd,  LLVMAtomicRMWBinOpOr,  LLVMAtomicRMWBinOpXor};
+        v = LLVMBuildAtomicRMW(g->b, ops[st->rmw], addr, operand(g, &st->rv.b), ord, 0);
+        LLVMSetAlignment(v, align);
+    } else {
+        LLVMValueRef pair = LLVMBuildAtomicCmpXchg(g->b, addr, operand(g, &st->rv.b), operand(g, &st->rv.elems[0]), ord,
+                                                   llvm_ordering(st->order2), 0);
+        LLVMSetAlignment(pair, align);
+        v = LLVMBuildExtractValue(g->b, pair, 0, "");
+    }
+    LLVMBuildStore(g->b, v, place_addr(g, &st->dest, &unused));
+}
+
 static void gen_stmt(cg *g, const nc_nir_stmt *st)
 {
     if (st->kind == NC_ST_ASM) {
@@ -843,6 +906,10 @@ static void gen_stmt(cg *g, const nc_nir_stmt *st)
     }
     if (st->kind == NC_ST_DROP) nc_ice("codegen", "a drop reached code generation without elaboration");
     set_loc(g, st->span);
+    if (st->atomic) {
+        gen_atomic(g, st);
+        return;
+    }
     const nc_type *dt = st->dest.type;
     LLVMValueRef v;
     if (st->kind == NC_ST_CHECKED) {
@@ -1468,7 +1535,7 @@ static void gen_statics(cg *g)
             if (st->symbol) snprintf(iname, sizeof iname, "%s", nc_sym_str(&g->s->strtab, st->symbol));
             else mangle_in(g, st->module, st->name, iname, sizeof iname);
             LLVMValueRef gv = LLVMAddGlobal(g->mod, llvm_type(g, st->type), iname);
-            LLVMSetGlobalConstant(gv, st->is_const);
+            LLVMSetGlobalConstant(gv, st->is_const && !nc_ty_is_interior(st->type)); /* D-070 */
             LLVMSetLinkage(gv, LLVMExternalLinkage);
             LLVMSetAlignment(gv, (unsigned)nc_ty_align(st->type));
             g->static_vals[i] = gv;
@@ -1491,7 +1558,7 @@ static void gen_statics(cg *g)
         else mangle_in(g, st->module, st->name, name, sizeof name);
         LLVMValueRef gv = LLVMAddGlobal(g->mod, LLVMTypeOf(init), name);
         LLVMSetInitializer(gv, init);
-        LLVMSetGlobalConstant(gv, st->is_const);
+        LLVMSetGlobalConstant(gv, st->is_const && !nc_ty_is_interior(st->type)); /* D-070 */
         LLVMSetLinkage(gv, st->is_public || st->hidden ? LLVMExternalLinkage : LLVMInternalLinkage);
         if (st->hidden) LLVMSetVisibility(gv, LLVMHiddenVisibility);
         placement(g, gv, st->section, st->used);

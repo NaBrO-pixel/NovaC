@@ -197,7 +197,21 @@ typedef enum nc_builtin {
     NC_BUILTIN_IS_NONE,
     NC_BUILTIN_IS_OK,
     NC_BUILTIN_IS_ERR,
+    /* Atomics (F-700, D-070): unsafe operations on a T* (T an integer or raw
+     * pointer type) with orderings fixed at compile time; fences are safe. */
+    NC_BUILTIN_ATOMIC_LOAD,     /* atomic_load::<T>(p, ord): T */
+    NC_BUILTIN_ATOMIC_STORE,    /* atomic_store::<T>(p, v, ord) */
+    NC_BUILTIN_ATOMIC_RMW,      /* atomic_swap / atomic_fetch_{add,sub,and,or,xor}::<T>(p, v, ord): the old T */
+    NC_BUILTIN_ATOMIC_CAS,      /* atomic_cas::<T>(p, expected, desired, success, failure): the old T */
+    NC_BUILTIN_FENCE,           /* fence(ord) */
+    NC_BUILTIN_COMPILER_FENCE,  /* compiler_fence(ord): orders this thread only */
+    NC_BUILTIN_PANIC,           /* panic("message"): operand is the string literal; never returns */
 } nc_builtin;
+
+/* Memory orderings of the atomic builtins (NOVAC_MEMORY_MODEL.md §8.1). */
+typedef enum nc_ordering { NC_ORD_RELAXED, NC_ORD_ACQUIRE, NC_ORD_RELEASE, NC_ORD_ACQ_REL, NC_ORD_SEQ_CST } nc_ordering;
+/* ATOMIC_RMW operations. */
+typedef enum nc_rmw_op { NC_RMW_XCHG, NC_RMW_ADD, NC_RMW_SUB, NC_RMW_AND, NC_RMW_OR, NC_RMW_XOR } nc_rmw_op;
 
 typedef enum nc_unop {
     NC_UN_NEG, NC_UN_PLUS, NC_UN_NOT, NC_UN_BITNOT,
@@ -319,6 +333,8 @@ struct nc_expr {
             nc_expr *value;      /* volatile_store: the value stored; SLICE_SUB: the start */
             nc_expr *value2;     /* SLICE_SUB: the end */
             nc_type_expr *type;  /* the explicit type argument, or NULL */
+            uint8_t order, order2; /* atomics: nc_ordering (order2: a CAS's failure ordering) */
+            uint8_t rmw;         /* ATOMIC_RMW: nc_rmw_op */
         } builtin;
         struct {
             nc_expr **elems;     /* struct: one per field in order; array: one per element */

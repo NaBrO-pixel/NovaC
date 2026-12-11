@@ -337,25 +337,44 @@ supported by lock-free hardware atomics on the target (1, 2, 4, 8 bytes on
 all version-1 targets; RISC-V requires the `A` extension, which RV64GC
 includes). Layout: same size as `T`, alignment equal to its size.
 
-No operators: methods take an explicit ordering (D-027):
+**Implemented (Phase 8, F-700, D-070)** as a library type:
+`import core.sync.{atomic, Ordering};`. `T` is an integer type; `bool` is
+`atomic_bool` and raw pointers `atomic_ptr<T>`. No operators: methods take
+an explicit ordering (D-027):
 
 ```c
-atomic<u64> counter = 0;
-counter.fetch_add(1, relaxed);
-u64 v = counter.load(acquire);
-bool won = counter.compare_exchange(v, v + 1, acq_rel, acquire).is_ok();
+static const atomic<u64> counter = {};       // {} is the zero state
+counter.fetch_add(1, Ordering.relaxed);
+u64 v = counter.load(Ordering.acquire);
+bool won = counter.compare_exchange(v, v + 1, Ordering.acq_rel, Ordering.acquire) is ok;
 ```
 
-The ordering arguments are constants of the enum `core.sync.Ordering`
-(`relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst`), imported in the
-prelude. Invalid combinations (a `release` load) are compile errors
-(E4050).
+Methods: `load`, `store`, `swap`, `fetch_add`, `fetch_sub`, `fetch_and`,
+`fetch_or`, `fetch_xor`, `compare_exchange` (`ok(previous)` when it wrote,
+`err(current)` otherwise), and `get`/`set` for an owner with exclusive
+access. The orderings are values of `core.sync.Ordering` (`relaxed`,
+`acquire`, `release`, `acq_rel`, `seq_cst`). An ordering that does not suit
+the operation (a `release` load) panics; with a constant ordering the check
+folds away. The unsafe builtins underneath work on a `T*` and reject such
+orderings at compile time (E4050):
+
+```c
+unsafe { u64 old = atomic_fetch_add::<u64>(p, 1, relaxed); }
+fence(seq_cst);                 // safe; compiler_fence(ord) orders this thread only
+```
+
+`atomic_load`, `atomic_store`, `atomic_swap`, `atomic_fetch_add` / `_sub` /
+`_and` / `_or` / `_xor` and `atomic_cas::<T>(p, expected, desired, success,
+failure)` (the previous value). Planned: a non-zero constant initial value
+(`= 5`), which needs constant evaluation of structs.
 
 ### 4.4 Interior mutability
 
-`atomic<T>` is the only interior-mutable type in version 1: it can be
-modified through a `const atomic<T>&`. Others (`cell<T>`, `mutex<T>`) are
-library types built on unsafe code (planned, Phase 8).
+core.sync's `atomic<T>`, `atomic_bool`, `atomic_ptr<T>` and `spin_lock` are
+the only interior-mutable types in version 1 (D-070): they can be modified
+through a `const` reference, and a `const` static holding one by value is
+placed in writable memory. Others (`cell<T>`, `mutex<T>`) are library types
+built on unsafe code (planned).
 
 ### 4.5 `mmio<T>`
 

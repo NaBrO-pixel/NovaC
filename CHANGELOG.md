@@ -6,6 +6,22 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — atomics and `core.sync` (Phase 8, F-700, D-070)
+
+- Builtins `atomic_load`, `atomic_store`, `atomic_swap`,
+  `atomic_fetch_{add,sub,and,or,xor}` and `atomic_cas` on raw pointers,
+  with orderings fixed at compile time (E4050), and the safe `fence` and
+  `compiler_fence`.
+- `import core.sync.{atomic, atomic_bool, atomic_ptr, spin_lock, Ordering};`:
+  interior-mutable types whose methods take `const Self&`; `= {}`
+  initialises them, and `const` statics of them are writable.
+- `panic("message")`.
+
+### Fixed
+
+- A panic inside a generic function from another module reported the
+  instantiating module's file name with the other file's line.
+
 ### Added — stack probes and stack-size reports (Phase 7, F-804)
 
 - `-fstack-probes`: inline probing of large frames (x86-64, AArch64).

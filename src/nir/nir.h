@@ -150,6 +150,22 @@ typedef enum nc_stmt_kind_nir {
                       replaces every one with destructor calls or nothing, so code generation never sees it */
 } nc_stmt_kind_nir;
 
+/* Atomic ASSIGNs (D-070). The pointed-to place is always a deref place;
+ * every other operand is a local or a constant.
+ *   LOAD:  dest(local) = USE *p          STORE: *p = USE v
+ *   RMW:   dest(local) = BINARY(*p, v)   (binop unused; `rmw` says which)
+ *   CAS:   dest(local) = BINARY(*p, expected), rv.elems[0] = desired; the old value
+ *   FENCE, COMPILER_FENCE: dest(an unused local) = USE undef */
+typedef enum nc_nir_atomic {
+    NC_AT_NONE,
+    NC_AT_LOAD,
+    NC_AT_STORE,
+    NC_AT_RMW,
+    NC_AT_CAS,
+    NC_AT_FENCE,
+    NC_AT_COMPILER_FENCE,
+} nc_nir_atomic;
+
 typedef struct nc_nir_stmt {
     nc_stmt_kind_nir kind;
     nc_place dest;
@@ -159,6 +175,9 @@ typedef struct nc_nir_stmt {
     const nc_nir_asm *asm_; /* ASM (session arena) */
     bool is_volatile;     /* ASSIGN of a scalar USE: the load of rv.a (volatile_load) or the store to
                              dest (volatile_store) is volatile; the other side is a local */
+    uint8_t atomic;       /* nc_nir_atomic: ASSIGN that is an atomic operation (D-070) */
+    uint8_t order, order2; /* atomics: nc_ordering (order2: a CAS's failure ordering) */
+    uint8_t rmw;          /* NC_AT_RMW: nc_rmw_op */
     bool scope_end;       /* DROP: the place's storage ends here (scope exit, end of a temporary),
                              rather than its value being replaced by an assignment */
     bool two_phase;       /* ASSIGN of ADDR: a method receiver's exclusive borrow, reserved until the

@@ -190,7 +190,8 @@ consistent read-modify-write, hiding cost and ordering.
 `atomic<T>` and `mmio<T>` are built-in generic types with fixed layouts
 (see [NOVAC_TYPE_SYSTEM.md](NOVAC_TYPE_SYSTEM.md)). `atomic<T>` has **no**
 operators; every operation is a method with an explicit memory ordering.
-(Amended by D-069: `mmio<T>` became a library type in `core.mmio`.)
+(Amended by D-069: `mmio<T>` became a library type in `core.mmio`; by
+D-070: `atomic<T>` is a library type in `core.sync`.)
 
 ## D-009 — Integer semantics: no undefined behaviour
 
@@ -1672,6 +1673,56 @@ access each. Arithmetic on an `Integer`-bounded parameter waits for operator
 interfaces (F-510), so `mmio` has no `set_bits`; callers write
 `r.write(r.read() | bit)`. Machine-mode RISC-V interrupt control is not in
 `core.arch` (kernels add `mstatus` variants in their own `asm`).
+
+## D-070 — Atomics are builtins with constant orderings; `atomic<T>` is a library type in `core.sync`
+
+**Context.** D-008 lists `atomic<T>` among the built-in generic types, and
+NOVAC_TYPE_SYSTEM.md §4.3 gives it methods with an explicit ordering and
+compile-time rejection of invalid orderings (E4050). LLVM needs the
+ordering of each atomic instruction as a constant. `mmio<T>` already moved
+to the library over the `Integer` bound (D-069).
+
+**Alternatives.** (1) A built-in `atomic<T>` type kind with
+compiler-defined methods whose ordering arguments must be constants: a new
+type kind through every pass. (2) Builtins `atomic_load::<T>(p, ord)`, …,
+whose ordering is a keyword-like name fixed at compile time, plus a library
+`atomic<T: Integer>` whose methods take an `Ordering` value and switch over
+it to call the builtins. (3) Builtins only, no library type.
+
+**Decision.** (2). The builtins are `atomic_load`, `atomic_store`,
+`atomic_swap`, `atomic_fetch_{add,sub,and,or,xor}`, `atomic_cas` (unsafe:
+they take a raw `T*`) and `fence`, `compiler_fence` (safe). `T` is an
+integer, an `Integer`-bounded parameter or a raw pointer (arithmetic: no
+pointers; E4007). The ordering is written `relaxed`, `acquire`, `release`,
+`acq_rel` or `seq_cst`, alone or as the last name of a path
+(`Ordering.acquire`); anything else, and any ordering that does not suit
+the operation, is E4050. Accesses are naturally aligned. Each becomes one
+NIR `ASSIGN` carrying the operation, so the analyses need no new
+statement kind, and one LLVM atomic instruction.
+
+`lib/core/sync.nc` defines `enum Ordering`, `atomic<T: Integer>`,
+`atomic_bool` (a `u8`), `atomic_ptr<T>` and `spin_lock`. Their methods
+take `const Self&`: these four are the compiler-known **interior-mutable**
+types (recognised by name in `core.sync`, as `Integer` is a known bound).
+Consequences in the compiler: a `const` static whose type holds one by
+value is emitted writable rather than as an LLVM constant, and `= {}` (the
+zero state: zero, false, null, unlocked) initialises one outside
+`core.sync` although its field is private. An `Integer`-bounded parameter
+now supports comparisons, which `compare_exchange` needs. `panic("msg")`
+(NOVAC_SPEC.md §11) is implemented as a builtin taking a string literal,
+for the library's misuse checks.
+
+**Consequences.** With an `Ordering` value, an unsuitable ordering on a
+method panics at run time instead of failing to compile: a deviation from
+TYPE_SYSTEM §4.3's E4050 for methods, kept until constant parameters exist
+(the builtins keep E4050). With a constant ordering the switch folds to one
+instruction at `-O1` and above (`tests/codegen/sync_fold.nc`). A non-zero
+static initial value (`= 5`) needs constant evaluation of structs
+(planned); use `{}` and `store`. `spin_mutex<T>`, which owns its data
+behind a guard, needs lifetime parameters on generic types; `spin_lock`
+guards no data. Safe code reaching a `const` static of these types from
+several threads waits for `Sync` (F-701). The future `noalias` emission
+must not mark `const` references to interior-mutable types `readonly`.
 
 ---
 

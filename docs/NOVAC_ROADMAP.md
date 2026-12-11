@@ -267,6 +267,8 @@ libNova-Sys exists); LTO, PGO, `noalias` emission; the benchmark suite
 comparing NovaC with GCC- and Clang-compiled C (execution time, binary
 size, memory, compile time, check overhead).
 
+**Progress.** Done: atomics, fences and `core.sync` (F-700, D-070).
+
 ## Phase 9 — Stable release
 
 Complete documentation; JSON diagnostics; regression suite; final ABI

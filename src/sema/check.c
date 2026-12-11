@@ -467,8 +467,9 @@ bool nc_check_stmt(nc_sema *sm, nc_stmt *s)
         nc_check_expr_stmt(sm, &s->u.expr);
         /* A call of a @noreturn function ends the path. */
         const nc_expr *e = s->u.expr;
-        return e->kind == NC_E_CALL && e->u.call.callee->binding_kind == NC_BIND_FN &&
-               ((const nc_fn_info *)e->u.call.callee->binding)->noreturn;
+        return (e->kind == NC_E_CALL && e->u.call.callee->binding_kind == NC_BIND_FN &&
+                ((const nc_fn_info *)e->u.call.callee->binding)->noreturn) ||
+               (e->kind == NC_E_BUILTIN && e->u.builtin.kind == NC_BUILTIN_PANIC);
     }
     case NC_S_EMPTY:
     case NC_S_UNSUPPORTED:

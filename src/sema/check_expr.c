@@ -502,7 +502,8 @@ static const nc_type *check_compare(nc_sema *sm, nc_expr *e)
     set_type(e, nc_ty_prim(NC_PRIM_BOOL));
     if (nc_ty_is_error(t)) return e->type;
     bool equality = op == NC_BIN_EQ || op == NC_BIN_NE;
-    bool numeric = nc_ty_is_untyped(t) || nc_ty_is_numeric(t) || nc_ty_is_ptr(t); /* pointers: address order */
+    bool numeric = nc_ty_is_untyped(t) || nc_ty_is_numeric(t) || nc_ty_is_ptr(t) || /* pointers: address order */
+                   (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));          /* D-070 */
     if (!(numeric || (equality && (nc_ty_is_bool(t) || nc_ty_is_enum(t))))) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(t));
         return e->type;
@@ -1295,8 +1296,10 @@ static nc_expr *check_union_list(nc_sema *sm, nc_init *in, const nc_type *t, con
 static nc_expr *check_list(nc_sema *sm, nc_init *in, const nc_type *t, const char *what)
 {
     if (nc_ty_is_error(t)) return NULL;
-    if (nc_ty_is_struct(t) || nc_ty_is_union(t)) {
-        /* A list sets every field, so each must be visible. */
+    /* A list sets every field, so each must be visible; but `{}` makes any
+     * interior-mutable type of core.sync, whose zero state is valid (zero,
+     * false, null, unlocked; D-070). */
+    if ((nc_ty_is_struct(t) || nc_ty_is_union(t)) && !(in->nitems == 0 && t->agg->sync_prim)) {
         for (uint32_t i = 0; i < t->agg->nfields; i++)
             if (!field_visible(sm, t->agg, i)) {
                 nc_diag_error(NC_DIAG(sm), in->span, "E3032",
@@ -1688,6 +1691,111 @@ static const nc_type *check_bits_conversion(nc_sema *sm, nc_expr *e, int kind, c
     return set_type(e, target);
 }
 
+/* An ordering argument: `relaxed`, `acquire`, `release`, `acq_rel` or
+ * `seq_cst`, alone or as the last name of a path (`Ordering.acquire`). */
+static int ordering_arg(nc_sema *sm, const nc_expr *a)
+{
+    static const char *const names[] = {"relaxed", "acquire", "release", "acq_rel", "seq_cst"};
+    nc_sym n = a->kind == NC_E_NAME ? a->u.name : a->kind == NC_E_MEMBER ? a->u.member.name : 0;
+    if (n)
+        for (int k = 0; k < 5; k++)
+            if (strcmp(nc_sema_sym(sm, n), names[k]) == 0) return k;
+    nc_diag_error(NC_DIAG(sm), a->span, "E4050", "an ordering must be written as `relaxed`, `acquire`, `release`, "
+                                                 "`acq_rel` or `seq_cst`");
+    return -1;
+}
+
+/* The atomic builtins (F-700, D-070). `kind` indexes atomic_names. */
+static const char *const atomic_names[] = {"atomic_load",      "atomic_store",     "atomic_swap",
+                                           "atomic_fetch_add", "atomic_fetch_sub", "atomic_fetch_and",
+                                           "atomic_fetch_or",  "atomic_fetch_xor", "atomic_cas",
+                                           "fence",            "compiler_fence"};
+
+static const nc_type *check_atomic(nc_sema *sm, nc_expr *e, int k)
+{
+    nc_expr *callee = e->u.call.callee;
+    const char *name = atomic_names[k];
+    bool is_fence = k >= 9;
+    uint32_t want = k == 0 ? 2 : k == 8 ? 5 : is_fence ? 1 : 3;
+    if (e->u.call.nargs != want) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes exactly %u argument%s", name, want, want == 1 ? "" : "s");
+        return fail(e);
+    }
+    nc_expr **args = e->u.call.args;
+    if (is_fence) {
+        if (callee->kind == NC_E_GENERIC) {
+            nc_diag_error(NC_DIAG(sm), callee->span, "E4002", "'%s' takes no type argument", name);
+            return fail(e);
+        }
+        int o = ordering_arg(sm, args[0]);
+        if (o < 0) return fail(e);
+        if (o == NC_ORD_RELAXED) {
+            nc_diag_error(NC_DIAG(sm), args[0]->span, "E4050", "a fence cannot be `relaxed`");
+            return fail(e);
+        }
+        e->kind = NC_E_BUILTIN;
+        e->u.builtin.kind = k == 9 ? NC_BUILTIN_FENCE : NC_BUILTIN_COMPILER_FENCE;
+        e->u.builtin.type = NULL;
+        e->u.builtin.operand = e->u.builtin.value = e->u.builtin.value2 = NULL;
+        e->u.builtin.order = (uint8_t)o;
+        return set_type(e, nc_ty_prim(NC_PRIM_VOID));
+    }
+    if (callee->kind != NC_E_GENERIC || callee->u.generic.nargs != 1 || !callee->u.generic.args[0].type) {
+        nc_diag_error(NC_DIAG(sm), callee->span, "E4002", "'%s' takes one type argument: `%s::<T>(...)`", name, name);
+        return fail(e);
+    }
+    nc_type_expr *te = callee->u.generic.args[0].type;
+    bool c;
+    const nc_type *t = nc_sema_resolve_type(sm, te, &c);
+    if (nc_ty_is_error(t)) return fail(e);
+    bool integer = nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
+    bool arith = k >= 3 && k <= 7;
+    if (!(integer || (!arith && nc_ty_is_ptr(t)))) {
+        nc_diag_error(NC_DIAG(sm), te->span, "E4007", "'%s' works on %s, not '%s'", name,
+                      arith ? "integers" : "integers and raw pointers", nc_type_name(t));
+        if (nc_ty_is_bool(t)) nc_diag_help(NC_DIAG(sm), "use a u8 (core.sync.atomic_bool does)");
+        return fail(e);
+    }
+    int o = ordering_arg(sm, args[want - (k == 8 ? 2 : 1)]);
+    int o2 = k == 8 ? ordering_arg(sm, args[4]) : 0;
+    if (o < 0 || o2 < 0) return fail(e);
+    const char *bad = NULL;
+    if (k == 0 && (o == NC_ORD_RELEASE || o == NC_ORD_ACQ_REL)) bad = "a load cannot be `release` or `acq_rel`";
+    if (k == 1 && (o == NC_ORD_ACQUIRE || o == NC_ORD_ACQ_REL)) bad = "a store cannot be `acquire` or `acq_rel`";
+    if (k == 8 && (o2 == NC_ORD_RELEASE || o2 == NC_ORD_ACQ_REL))
+        bad = "the failure ordering of a compare-exchange cannot be `release` or `acq_rel`";
+    if (bad) {
+        nc_diag_error(NC_DIAG(sm), args[want - 1]->span, "E4050", "%s", bad);
+        return fail(e);
+    }
+    e->kind = NC_E_BUILTIN;
+    e->u.builtin.kind = k == 0 ? NC_BUILTIN_ATOMIC_LOAD : k == 1 ? NC_BUILTIN_ATOMIC_STORE : k == 8 ? NC_BUILTIN_ATOMIC_CAS
+                                                                                                : NC_BUILTIN_ATOMIC_RMW;
+    e->u.builtin.type = te;
+    e->u.builtin.operand = args[0];
+    e->u.builtin.value = k == 0 ? NULL : args[1];
+    e->u.builtin.value2 = k == 8 ? args[2] : NULL;
+    e->u.builtin.order = (uint8_t)o;
+    e->u.builtin.order2 = (uint8_t)o2;
+    e->u.builtin.rmw = (uint8_t)(k == 2 ? NC_RMW_XCHG : k == 3 ? NC_RMW_ADD : k == 4 ? NC_RMW_SUB : k == 5 ? NC_RMW_AND
+                                 : k == 6 ? NC_RMW_OR : NC_RMW_XOR);
+    const nc_type *pt = nc_ty_ptr(sm->s, t, k == 0);
+    nc_check_value(sm, &e->u.builtin.operand, pt);
+    bool ok = nc_coerce(sm, &e->u.builtin.operand, pt, "the pointer of an atomic operation") &&
+              !nc_ty_is_error(e->u.builtin.operand->type);
+    nc_expr **vals[2] = {&e->u.builtin.value, &e->u.builtin.value2};
+    for (int i = 0; i < 2; i++) {
+        if (!*vals[i]) continue;
+        nc_check_value(sm, vals[i], t);
+        ok = nc_coerce(sm, vals[i], t, "the value of an atomic operation") && ok && !nc_ty_is_error((*vals[i])->type);
+    }
+    if (!ok) return fail(e);
+    char what[48];
+    snprintf(what, sizeof what, "'%s'", name);
+    if (!nc_sema_require_unsafe(sm, e->span, what)) return fail(e);
+    return set_type(e, k == 1 ? nc_ty_prim(NC_PRIM_VOID) : t);
+}
+
 /* addr(p), ptr_cast::<U*>(p), ptr_cast_mut::<U*>(p), ptr_from_addr::<T>(a)
  * (NOVAC_TYPE_SYSTEM.md §5.3). Returns NULL if the call is not one. */
 static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
@@ -1699,6 +1807,24 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
     int kind = -1;
     for (int k = 0; k < 8; k++)
         if (is_builtin_name(sm, base, names[k])) kind = k;
+    for (int k = 0; k < 11; k++)
+        if (is_builtin_name(sm, base, atomic_names[k])) return check_atomic(sm, e, k);
+    if (is_builtin_name(sm, base, "panic")) {
+        /* panic("message") (NOVAC_SPEC.md §11): a string literal, so the
+         * message needs no allocation and outlives the panic. */
+        if (callee->kind == NC_E_GENERIC || e->u.call.nargs != 1 || e->u.call.args[0]->kind != NC_E_STRING) {
+            nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'panic' takes one string literal: `panic(\"message\")`");
+            for (uint32_t i = 0; i < e->u.call.nargs; i++) nc_check_value(sm, &e->u.call.args[i], NULL);
+            return fail(e);
+        }
+        nc_expr *msg = e->u.call.args[0];
+        e->kind = NC_E_BUILTIN;
+        e->u.builtin.kind = NC_BUILTIN_PANIC;
+        e->u.builtin.type = NULL;
+        e->u.builtin.operand = msg;
+        e->u.builtin.value = e->u.builtin.value2 = NULL;
+        return set_type(e, nc_ty_prim(NC_PRIM_VOID));
+    }
     if (kind < 0) return NULL;
     const char *name = names[kind];
     bool generic = kind != NC_BUILTIN_ADDR;
@@ -2619,8 +2745,9 @@ static void collect_uses(const nc_expr *e, use_kind kind, bool nested, use_vec *
     case NC_E_CONVERT:
     case NC_E_IMPLICIT: collect_uses(e->u.convert.operand, kind, nested, out); return;
     case NC_E_BUILTIN:
-        collect_uses(e->u.builtin.operand, U_READ, nested, out);
+        if (e->u.builtin.operand) collect_uses(e->u.builtin.operand, U_READ, nested, out);
         if (e->u.builtin.value) collect_uses(e->u.builtin.value, U_READ, nested, out);
+        if (e->u.builtin.value2) collect_uses(e->u.builtin.value2, U_READ, nested, out);
         return;
     case NC_E_AGGREGATE:
         for (uint32_t i = 0; i < e->u.agg.nelems; i++) collect_uses(e->u.agg.elems[i], U_READ, nested, out);
@@ -3084,7 +3211,9 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot)
     nc_expr *e = *slot;
     bool effect = e->kind == NC_E_ASSIGN || e->kind == NC_E_CALL || e->kind == NC_E_ERROR ||
                   (e->kind == NC_E_BUILTIN && (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD ||
-                                               e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)) ||
+                                               e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE ||
+                                               (e->u.builtin.kind >= NC_BUILTIN_ATOMIC_LOAD &&
+                                                e->u.builtin.kind <= NC_BUILTIN_PANIC))) ||
                   (e->kind == NC_E_UNARY && (e->u.unary.op == NC_UN_PREINC || e->u.unary.op == NC_UN_PREDEC ||
                                              e->u.unary.op == NC_UN_POSTINC || e->u.unary.op == NC_UN_POSTDEC));
     if (!effect && !nc_ty_is_error(t))

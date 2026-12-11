@@ -1182,6 +1182,82 @@ static nc_operand lower_volatile(lowerer *lx, nc_expr *e)
     return op_local(lx, t, e->span);
 }
 
+/* A value operand that is a local or a constant. */
+static nc_operand as_local(lowerer *lx, nc_operand v, nc_span span)
+{
+    if (v.kind == NC_OP_COPY && v.place.nprojs) {
+        nc_local_id t = new_local(lx, v.type, 0, span, false);
+        copy_to(lx, place_local(lx, t), v, span);
+        v = op_local(lx, t, span);
+    }
+    return v;
+}
+
+/* The atomic builtins (D-070): one ASSIGN marked with the operation. */
+static nc_operand lower_atomic(lowerer *lx, nc_expr *e)
+{
+    nc_builtin k = e->u.builtin.kind;
+    nc_nir_stmt st = {0};
+    st.kind = NC_ST_ASSIGN;
+    st.span = e->span;
+    st.order = e->u.builtin.order;
+    st.order2 = e->u.builtin.order2;
+    st.rmw = e->u.builtin.rmw;
+    if (k == NC_BUILTIN_FENCE || k == NC_BUILTIN_COMPILER_FENCE) {
+        st.atomic = k == NC_BUILTIN_FENCE ? NC_AT_FENCE : NC_AT_COMPILER_FENCE;
+        const nc_type *u8 = nc_ty_prim(NC_PRIM_U8);
+        st.dest = place_local(lx, new_local(lx, u8, 0, e->span, false));
+        st.rv.kind = NC_RV_USE;
+        st.rv.a.kind = NC_OP_UNDEF;
+        st.rv.a.type = u8;
+        st.rv.a.span = e->span;
+        push_stmt(lx, st);
+        return op_bool(false, e->span);
+    }
+    nc_operand p = lower_expr(lx, e->u.builtin.operand);
+    nc_place pp;
+    if (p.kind == NC_OP_COPY) {
+        pp = p.place;
+    } else {
+        nc_local_id t = new_local(lx, p.type, 0, e->span, false);
+        copy_to(lx, place_local(lx, t), p, e->span);
+        pp = place_local(lx, t);
+    }
+    /* Values are evaluated after the pointer, left to right. */
+    nc_operand v = e->u.builtin.value ? as_local(lx, lower_expr(lx, e->u.builtin.value), e->span) : (nc_operand){0};
+    nc_operand v2 = e->u.builtin.value2 ? as_local(lx, lower_expr(lx, e->u.builtin.value2), e->span) : (nc_operand){0};
+    nc_place target = deref_place(lx, pp, p.type->elem);
+    if (k == NC_BUILTIN_ATOMIC_STORE) {
+        st.atomic = NC_AT_STORE;
+        st.rv.kind = NC_RV_USE;
+        st.dest = target;
+        st.rv.a = v;
+        push_stmt(lx, st);
+        return op_bool(false, e->span); /* the call has type void */
+    }
+    nc_local_id t = new_local(lx, e->type, 0, e->span, false);
+    st.dest = place_local(lx, t);
+    if (k == NC_BUILTIN_ATOMIC_LOAD) {
+        st.atomic = NC_AT_LOAD;
+        st.rv.kind = NC_RV_USE;
+        st.rv.a = op_place(target, e->span);
+    } else {
+        st.atomic = k == NC_BUILTIN_ATOMIC_CAS ? NC_AT_CAS : NC_AT_RMW;
+        st.rv.kind = NC_RV_BINARY;
+        st.rv.binop = NC_NB_ADD; /* unused */
+        st.rv.a = op_place(target, e->span);
+        st.rv.b = v;
+        if (k == NC_BUILTIN_ATOMIC_CAS) {
+            nc_operand *d = nc_arena_alloc(&lx->s->arena, sizeof *d);
+            *d = v2;
+            st.rv.elems = d;
+            st.rv.nelems = 1;
+        }
+    }
+    push_stmt(lx, st);
+    return op_local(lx, t, e->span);
+}
+
 static nc_operand lower_expr(lowerer *lx, nc_expr *e)
 {
     if (e->cval.kind != NC_CV_NONE) {
@@ -1229,6 +1305,13 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     case NC_E_BUILTIN: {
         if (e->u.builtin.kind == NC_BUILTIN_VOLATILE_LOAD || e->u.builtin.kind == NC_BUILTIN_VOLATILE_STORE)
             return lower_volatile(lx, e);
+        if (e->u.builtin.kind >= NC_BUILTIN_ATOMIC_LOAD && e->u.builtin.kind <= NC_BUILTIN_COMPILER_FENCE)
+            return lower_atomic(lx, e);
+        if (e->u.builtin.kind == NC_BUILTIN_PANIC) {
+            const nc_expr *m = e->u.builtin.operand;
+            emit_assert(lx, op_bool(false, e->span), true, nc_sym_str(&lx->s->strtab, m->u.str), e->span);
+            return op_bool(false, e->span);
+        }
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_SUB) return lower_slice_sub(lx, e);
         if (e->u.builtin.kind >= NC_BUILTIN_OK && e->u.builtin.kind <= NC_BUILTIN_IS_ERR) return lower_variant_builtin(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_PTR)

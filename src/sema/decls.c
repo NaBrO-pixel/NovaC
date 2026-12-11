@@ -711,10 +711,6 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             return slice_type(sm, te, strcmp(first, "str") == 0);
         if ((strcmp(first, "optional") == 0 || strcmp(first, "result") == 0) && !nc_sema_find_module_sym(sm, p->parts[0]))
             return variant_type(sm, te, first[0] == 'r');
-        if (strcmp(first, "atomic") == 0) {
-            nc_diag_error(NC_DIAG(sm), te->span, "E9001", "'atomic' is not implemented in this version (Phase 8)");
-            return nc_ty_error();
-        }
         nc_module_sym *gms = nc_sema_find_module_sym(sm, p->parts[0]);
         bool is_tparam = false;
         for (uint32_t i = 0; i < sm->ntp; i++) is_tparam |= sm->tp_names[i] == p->parts[0];
@@ -751,6 +747,8 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         if (ffi) return ffi;
         nc_diag_error(NC_DIAG(sm), te->span, "E3001", "unknown type '%s'", first);
         if (strcmp(first, "mmio") == 0) nc_diag_help(NC_DIAG(sm), "`mmio<T>` is in the library: `import core.mmio.{mmio};` (D-069)");
+        if (strcmp(first, "atomic") == 0 || strcmp(first, "atomic_bool") == 0 || strcmp(first, "atomic_ptr") == 0)
+            nc_diag_help(NC_DIAG(sm), "`%s` is in the library: `import core.sync.{%s};` (D-070)", first, first);
         return nc_ty_error();
     }
     }
@@ -784,6 +782,17 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
         nc_sema_attrs(sm, d->attrs, d->nattrs, agg->is_union ? NC_ATTR_REPR : NC_ATTR_PACKED | NC_ATTR_REPR | NC_ATTR_NOCOPY);
     agg->packed = flags & NC_ATTR_PACKED;
     agg->nocopy = flags & NC_ATTR_NOCOPY;
+    /* The interior-mutable types are compiler-known, as the `Integer` bound
+     * is (D-070): core.sync's atomics and spin_lock, modified through
+     * `const Self&` with atomic operations. */
+    {
+        nc_sema *home = agg->home ? agg->home : agg->generic && agg->generic->home ? agg->generic->home : sm;
+        const char *an = nc_sema_sym(sm, agg->name);
+        if (strcmp(nc_sema_module_name(home), "core.sync") == 0 &&
+            (strcmp(an, "atomic") == 0 || strcmp(an, "atomic_bool") == 0 || strcmp(an, "atomic_ptr") == 0 ||
+             strcmp(an, "spin_lock") == 0))
+            agg->interior = agg->sync_prim = true;
+    }
     bool failed = false;
     if (!nc_sema_check_generics(sm, &d->u.agg.gen, "generic types", agg->generic != NULL)) failed = true;
     if (agg->generic) {
@@ -847,6 +856,7 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
             t = nc_ty_error();
         }
         if (!nc_ty_is_error(t) && !nc_sema_complete(sm, t, fd->span)) t = nc_ty_error();
+        if (!nc_ty_is_error(t) && nc_ty_is_interior(t)) agg->interior = true; /* known once t is complete */
         if (nc_ty_is_error(t)) failed = true;
         f->type = t;
     }

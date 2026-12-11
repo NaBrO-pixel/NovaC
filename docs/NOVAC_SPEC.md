@@ -203,7 +203,7 @@ scope: `i32 a = 1, b = a;` is valid.
 ```c
 constexpr usize PAGE_SIZE = 4096;          // compile-time constant, no address
 static const str BANNER = "NovaC";         // immutable global, readable from safe code
-static atomic<u64> ticks = 0;              // Sync interior mutability: safe to use
+static const atomic<u64> ticks = {};       // interior mutability (core.sync, D-070)
 static i32 legacy_counter = 0;             // mutable, non-Sync: access is unsafe
 typedef u64 PhysAddr;
 ```
@@ -330,7 +330,8 @@ with `NAME[0] != 0`.
 Recoverable errors are values (`optional<T>`, `result<T, E>`, D-026).
 Unrecoverable errors panic (D-015). Built-in panic sources: arithmetic
 checks, conversion checks, bounds checks, `unwrap` of `none`/`err`, and
-`panic("message")` (a prelude function). A panic never unwinds.
+`panic("message")` (a builtin taking a string literal; a call ends the
+path like a `@noreturn` call). A panic never unwinds.
 
 ## 12. Standard library layering
 

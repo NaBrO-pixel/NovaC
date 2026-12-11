@@ -84,6 +84,7 @@ Last updated: Phase 5 (step 5a-1).
 | F-607 | `mmio<T>` in `core.mmio` (volatile `read`/`write`, layout of `T`) over the built-in `Integer` bound; `core.arch`: `spin_hint`, `io_barrier`, `ticks`, `halt`, `irq_save`/`irq_restore`/`irq_enable`/`irq_disable`, x86-64 port I/O, for all three architectures (D-069) | Implemented | 7 | `tests/run/mmio_arch.nc` (run on all three), `tests/diag/mmio_integer.nc`, `tests/driver/arch_all.nc` with `lib/core/arch.nc` assembled for every target |
 | F-804 | `-fstack-probes` (x86-64, AArch64; E7051 on RISC-V), `--emit-stack-sizes` (each function's frame from LLVM), `--max-stack=N` (E7050) | Implemented | 7 | `tests/driver/stack_sizes.nc` with driver cases in `tests/run_tests.py`, `tests/codegen/stack_probes.nc` |
 | F-410 | `@overflow(wrap)` and `@overflow(trap)` on a function or module of a controlled or kernel module: `+ - *`, compound assignment, `++ --` and unary `-` wrap, also in constant folding; division and shift checks remain (D-016, E6001 in a safe module) | Implemented | 5 | `tests/run/overflow_wrap.nc`, `tests/run/panic_overflow_trap.nc`, `tests/run/panic_overflow_wrap_div.nc`, `tests/diag/overflow_attr.nc` |
+| F-700 | Atomic builtins with compile-time orderings (E4050) and fences; `core.sync`: `Ordering`, `atomic<T>`, `atomic_bool`, `atomic_ptr<T>`, `spin_lock` (interior-mutable, D-070); `panic("msg")`. Planned: non-zero constant initial values, `spin_mutex<T>` | Implemented | 8 | `tests/run/atomics.nc`, `tests/run/sync_threads.nc`, `tests/run/panic_explicit.nc`, `tests/codegen/atomics.nc`, `tests/codegen/sync_fold.nc`, `tests/codegen/sync_static.nc`, `tests/diag/atomics.nc`, `tests/diag/sync_types.nc` |
 Programs in the Phase 2 language subset, plus the aggregate types, enums
 and `switch` of F-300, the pointers and unsafe code of F-301 and F-302,
 calls to and from C (F-303 to F-305), and static NovarisOS executables
@@ -110,7 +111,6 @@ Known limitations (each is a later phase's feature, not a defect):
 | F-510 | Constant generic parameters, methods with their own type parameters, generic `impl I for` blocks and impl targets other than `Name<T, U>`, operator interfaces, type arguments holding references, lifetime parameters on generic types, interface objects | Planned | 6 | NOVAC_TYPE_SYSTEM.md §7 |
 | F-507 | `core` beyond `core.fmt` (`core.mem`, `core.num`, `core.ffi` as a module), `alloc`, `std` beyond `std.io` | Planned | 6 | D-021 |
 | F-515 | Formatting other types (a `Display` interface, enums, optionals, pointers), width and padding specs | Planned | 6 | NOVAC_SPEC.md §12.1 |
-| F-700 | `atomic<T>`, fences, memory orderings | Planned | 8 | NOVAC_MEMORY_MODEL.md §8 |
 | F-701 | `Send`/`Sync` | Planned | 8 | NOVAC_MEMORY_MODEL.md §8.2 |
 | F-702 | `std.thread`, `std.sync` (Linux first) | Planned | 8 | NOVAC_MEMORY_MODEL.md §8.3 |
 | F-703 | LTO, PGO | Planned | 8 | NOVAC_COMPILER_ARCHITECTURE.md §10 |
