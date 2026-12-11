@@ -58,6 +58,9 @@ typedef struct nc_fn_info {
     nc_sym section;               /* @section("name"), or 0 */
     bool used;                    /* @used: kept though unreferenced */
     bool naked;                   /* @naked: no prologue or epilogue; the body is assembly (F-606) */
+    /* @interrupt (F-603, NOVAC_ABI.md §6.1): x86_intrcc, or RISC-V's
+     * "interrupt" attribute at supervisor or machine level. */
+    enum { NC_INTR_NONE, NC_INTR_X86, NC_INTR_RISCV_S, NC_INTR_RISCV_M } interrupt;
     bool format;                  /* @format: its last parameter is built from a format string (D-066) */         /* a method of `impl<T> Name<T>` (D-065), or its instance */
     bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */

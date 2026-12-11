@@ -50,6 +50,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "section") == 0 ? NC_ATTR_SECTION
                         : strcmp(name, "used") == 0 ? NC_ATTR_USED
                         : strcmp(name, "naked") == 0 ? NC_ATTR_NAKED
+                        : strcmp(name, "interrupt") == 0 ? NC_ATTR_INTERRUPT
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -70,8 +71,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             nc_diag_help(NC_DIAG(sm), "declare the module `@mode(controlled) module name;` (NOVAC_MEMORY_MODEL.md §2)");
             continue;
         }
-        if (flag == NC_ATTR_NAKED && sm->mode != NC_MODE_KERNEL) {
-            nc_diag_error(NC_DIAG(sm), a[i].span, "E6002", "'@naked' is only allowed in a `@mode(kernel)` module");
+        if ((flag == NC_ATTR_NAKED || flag == NC_ATTR_INTERRUPT) && sm->mode != NC_MODE_KERNEL) {
+            nc_diag_error(NC_DIAG(sm), a[i].span, "E6002", "'@%s' is only allowed in a `@mode(kernel)` module", name);
             nc_diag_help(NC_DIAG(sm), "declare the module `@mode(kernel) module name;` (NOVAC_MEMORY_MODEL.md §2.1)");
             continue;
         }

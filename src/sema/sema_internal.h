@@ -196,6 +196,7 @@ enum {
     NC_ATTR_SECTION = 1u << 12,
     NC_ATTR_USED = 1u << 13,
     NC_ATTR_NAKED = 1u << 14,
+    NC_ATTR_INTERRUPT = 1u << 15,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

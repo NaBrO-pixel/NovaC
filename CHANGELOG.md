@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@interrupt` (Phase 7, F-603)
+
+- x86-64: `@interrupt void h(const Frame& f)` and `(const Frame& f, u64
+  error)` compile to `x86_intrcc` handlers ending in `iretq`.
+- RISC-V: `@interrupt`, `@interrupt(machine)`, `@interrupt(supervisor)`
+  (returning with `mret`/`sret`). AArch64 rejects `@interrupt` (E7040).
+
 ### Added — `@naked` and module-level `asm` (Phase 7, F-606, D-067)
 
 - `@naked` functions of kernel modules: the body is `asm` statements

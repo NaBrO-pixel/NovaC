@@ -1,4 +1,5 @@
 /* Declarations, statements, scopes and the semantic-analysis entry point. */
+#include "target/target.h"
 #include "sema/sema_internal.h"
 
 #include <string.h>
@@ -590,13 +591,76 @@ static void check_format_fn(nc_sema *sm, nc_fn_info *fn)
     fn->format = true;
 }
 
+static const char *interrupt_arch(const nc_sema *sm)
+{
+    const nc_target *t = sm->s->target ? sm->s->target : nc_target_host();
+    if (strncmp(t->name, "x86_64", 6) == 0) return "x86_64";
+    if (strncmp(t->name, "riscv64", 7) == 0) return "riscv64";
+    return t->name;
+}
+
+/* @interrupt (F-603, NOVAC_ABI.md §6.1): the target's interrupt convention
+ * and the signature it requires. */
+static void check_interrupt(nc_sema *sm, nc_fn_info *fn, unsigned attrs)
+{
+    nc_decl *d = fn->decl;
+    const nc_attr *a = NULL;
+    for (uint32_t i = 0; i < d->nattrs; i++)
+        if (strcmp(nc_sema_sym(sm, d->attrs[i].name), "interrupt") == 0) a = &d->attrs[i];
+    const char *arch = interrupt_arch(sm);
+    if (attrs & NC_ATTR_NAKED) {
+        nc_diag_error(NC_DIAG(sm), a->span, "E3041", "a function cannot be both '@interrupt' and '@naked'");
+        return;
+    }
+    const nc_expr *arg = a->nargs == 1 ? a->args[0].value : NULL;
+    const char *level = arg && arg->kind == NC_E_NAME ? nc_sema_sym(sm, arg->u.name) : NULL;
+    bool riscv = strcmp(arch, "riscv64") == 0;
+    if (strcmp(arch, "x86_64") != 0 && !riscv) {
+        nc_diag_error(NC_DIAG(sm), a->span, "E7040", "'@interrupt' is not available on target '%s'", arch);
+        nc_diag_help(NC_DIAG(sm), "write the exception vectors in `asm` and `@naked` functions that call ordinary "
+                                  "functions (NOVAC_ABI.md §6.1)");
+        return;
+    }
+    if (riscv ? a->nargs > 1 || (a->nargs == 1 && (!level || (strcmp(level, "supervisor") != 0 &&
+                                                              strcmp(level, "machine") != 0)))
+              : a->has_parens) {
+        nc_diag_error(NC_DIAG(sm), a->span, "E3041", riscv ? "'@interrupt' takes `supervisor` or `machine`, or no argument"
+                                                           : "'@interrupt' takes no arguments on x86-64");
+        return;
+    }
+    bool ok = nc_ty_is_void(fn->ret) || nc_ty_is_error(fn->ret);
+    if (riscv) {
+        ok = ok && fn->nparams == 0;
+        if (!ok) {
+            nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E7041",
+                          "a RISC-V '@interrupt' handler takes no parameters and returns `void`");
+            return;
+        }
+        fn->interrupt = level && strcmp(level, "supervisor") == 0 ? NC_INTR_RISCV_S : NC_INTR_RISCV_M;
+        return;
+    }
+    const nc_type *frame = fn->nparams ? fn->params[0] : NULL;
+    ok = ok && (fn->nparams == 1 || fn->nparams == 2) && frame && (nc_ty_is_ref(frame) || nc_ty_is_ptr(frame)) &&
+         nc_ty_is_struct(frame->elem);
+    if (ok && fn->nparams == 2)
+        ok = fn->params[1]->kind == NC_TY_PRIM && fn->params[1]->prim == NC_PRIM_U64;
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E7041",
+                      "an x86-64 '@interrupt' handler is `void h(const Frame& f)` or `void h(const Frame& f, u64 error)`");
+        nc_diag_help(NC_DIAG(sm), "`Frame` is a struct of the five words the CPU pushes: rip, cs, rflags, rsp, ss");
+        return;
+    }
+    fn->interrupt = NC_INTR_X86;
+}
+
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 {
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
     unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW | NC_ATTR_SECTION | NC_ATTR_USED) |
-                       (is_import || d->u.fn.impl || d->u.fn.gen.n || d->u.fn.is_constexpr ? 0 : NC_ATTR_NAKED) |
+                       (is_import || d->u.fn.impl || d->u.fn.gen.n || d->u.fn.is_constexpr ? 0
+                                                                                            : NC_ATTR_NAKED | NC_ATTR_INTERRUPT) |
                        (is_c || d->u.fn.impl ? 0 : NC_ATTR_FORMAT) |
                        (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
     sm->attr_overflow = 0;
@@ -777,6 +841,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     if (attrs & NC_ATTR_SECTION) fn->section = nc_sema_attr_string(sm, d->attrs, d->nattrs, "section");
     fn->used = attrs & NC_ATTR_USED;
     fn->naked = attrs & NC_ATTR_NAKED;
+    if (attrs & NC_ATTR_INTERRUPT) check_interrupt(sm, fn, attrs);
     if (attrs & NC_ATTR_NORETURN) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");

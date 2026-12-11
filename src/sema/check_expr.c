@@ -2867,6 +2867,11 @@ arguments:
     }
     if (!fn) return fail(e);
 checked:
+    if (fn->interrupt) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E7042", "the '@interrupt' handler '%s' cannot be called",
+                      nc_sema_sym(sm, fn->decl->u.fn.name));
+        nc_diag_help(NC_DIAG(sm), "the CPU enters it; install its address in the interrupt table instead");
+    }
     check_call_borrows(sm, e, is_method && fn->self_kind == NC_SELF_EXCLUSIVE);
     if (fn->is_import) {
         char what[96];

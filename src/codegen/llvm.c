@@ -1422,6 +1422,7 @@ static LLVMValueRef const_init(cg *g, const nc_expr *e, const nc_type *t)
 
 static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used);
 static void naked_attrs(cg *g, LLVMValueRef fn, bool naked);
+static void interrupt_attrs(cg *g, LLVMValueRef fn, const nc_fn_info *info);
 
 static void gen_statics(cg *g)
 {
@@ -1538,6 +1539,21 @@ static void placement(cg *g, LLVMValueRef v, nc_sym section, bool used)
 {
     if (section) LLVMSetSection(v, nc_sym_str(&g->s->strtab, section));
     if (used) nc_vec_push(&g->used, v);
+}
+
+/* @interrupt (F-603, NOVAC_ABI.md §6.1): x86_intrcc with the frame passed
+ * byval, or RISC-V's "interrupt" attribute. */
+static void interrupt_attrs(cg *g, LLVMValueRef fn, const nc_fn_info *info)
+{
+    if (info->interrupt == NC_INTR_X86) {
+        LLVMSetFunctionCallConv(fn, LLVMX86INTRCallConv);
+        LLVMTypeRef frame = llvm_type(g, info->params[0]->elem);
+        LLVMAddAttributeAtIndex(fn, 1, LLVMCreateTypeAttribute(g->ctx, attr_kind("byval"), frame));
+    } else if (info->interrupt != NC_INTR_NONE) {
+        const char *level = info->interrupt == NC_INTR_RISCV_S ? "supervisor" : "machine";
+        LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex,
+                                LLVMCreateStringAttribute(g->ctx, "interrupt", 9, level, (unsigned)strlen(level)));
+    }
 }
 
 /* @naked (F-606): the body is the assembly alone, never inlined. */
@@ -1690,6 +1706,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
                 common_fn_attrs(&g, fv);
                 placement(&g, fv, f->info->section, f->info->used);
                 naked_attrs(&g, fv, f->info->naked);
+                interrupt_attrs(&g, fv, f->info);
             }
             else add_attr(&g, fv, "nounwind");
             if (f->info->noreturn) add_attr(&g, fv, "noreturn");
@@ -1725,6 +1742,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         if (!f->is_import) placement(&g, g.fn_vals[i], f->info->section, f->info->used);
         common_fn_attrs(&g, g.fn_vals[i]);
         naked_attrs(&g, g.fn_vals[i], f->info->naked && !f->is_import);
+        interrupt_attrs(&g, g.fn_vals[i], f->info);
         if (f->info->noreturn) add_attr(&g, g.fn_vals[i], "noreturn");
     }
     gen_statics(&g); /* after the functions: an initialiser may take one's address */

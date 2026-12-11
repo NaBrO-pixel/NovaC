@@ -169,7 +169,7 @@ C declarations and verified by `tests/abi/` on all three Linux targets:
 | `@callconv(sysv64)` / `@callconv(win64)` | explicit x86-64 conventions | x86-64 | kernel |
 | `@callconv(preserve_all)` | callee saves all registers (LLVM `preserve_allcc`) | x86-64; other targets only where the pinned LLVM version supports it (checked at Phase 7) | kernel |
 | `@interrupt` | hardware interrupt handler (§6.1) | x86-64, RISC-V | kernel |
-| `@naked` | no prologue/epilogue; body must be a single `asm` statement | all | kernel |
+| `@naked` | no prologue/epilogue; the body is `asm` statements without operands (D-067) | all | kernel |
 
 The NovaC-native convention is unstable and may change between compiler
 versions; only `extern "C"` functions have a stable ABI. As implemented
@@ -182,18 +182,31 @@ aggregates. The C ABI lowering for `extern "C"` (§5) is separate.
 
 ### 6.1 Interrupt handlers differ per architecture
 
-- **x86-64:** `@interrupt void handler(const InterruptFrame& f)` and
-  `@interrupt void handler(const InterruptFrame& f, u64 error_code)` map to
-  LLVM's `x86_intrcc`; the compiler saves all registers it uses and
-  returns with `iretq`. Handlers must not use SSE unless the kernel saves
-  that state (the NovarisOS kernel does not, §10.2).
-- **RISC-V:** `@interrupt(supervisor)` / `@interrupt(machine)` map to
-  LLVM's `"interrupt"` function attribute (return with `sret`/`mret`).
-  There is a single trap vector unless vectored mode is configured.
+- **x86-64:** `@interrupt void handler(const Frame& f)` and
+  `@interrupt void handler(const Frame& f, u64 error_code)` map to LLVM's
+  `x86_intrcc`; `Frame` is any struct (the parameter may also be `Frame*`),
+  normally the five words the CPU pushes (`rip`, `cs`, `rflags`, `rsp`,
+  `ss`), and it is passed `byval` at the interrupted stack. Use the
+  error-code form exactly for the vectors where the CPU pushes one (8,
+  10–14, 17, 21, 29, 30): LLVM pops it before `iretq`. The compiler saves
+  every register it uses and returns with `iretq`. Handlers must not use SSE
+  unless the kernel saves that state (the NovarisOS kernel does not, §10.2;
+  the kernel target disables SSE). Other signatures are E7041.
+- **RISC-V:** `@interrupt`, `@interrupt(machine)` and
+  `@interrupt(supervisor)` map to LLVM's `"interrupt"` function attribute
+  (return with `mret`/`sret`); the handler takes no parameters and returns
+  `void` (E7041). There is a single trap vector unless vectored mode is
+  configured.
 - **AArch64:** there is no hardware-defined interrupt calling convention;
   exception vectors are a table of 128-byte assembly stubs that save state
   and call an ordinary function. `@interrupt` is **rejected** on AArch64
   (E7040); kernels write the vector table in `asm` / `@naked` functions.
+
+On every target an `@interrupt` function is a free, non-generic function of
+a kernel module with a body (E6002, E3041). It cannot be called (E7042):
+the CPU enters it, through its address in the interrupt table. A function
+pointer to it has the ordinary function-pointer type, so calling through
+that pointer is not detected; such a call is undefined behaviour.
 
 ## 7. Symbols and mangling
 
@@ -527,3 +540,5 @@ these tests fail (checked while developing Phase 4c).
 | E7034 | ABI string other than `"C"` |
 | E7035 | definition of a variadic function (only C functions may be variadic) |
 | E7040 | `@interrupt` on a target without an interrupt calling convention |
+| E7041 | `@interrupt` handler with a signature the target's interrupt convention does not allow |
+| E7042 | direct call of an `@interrupt` handler |
