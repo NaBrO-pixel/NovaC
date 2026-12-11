@@ -102,6 +102,7 @@ bool nc_constfn_call(nc_sema *sm, const nc_fn_info *fn, const nc_cval *args, nc_
 /* The interface named by a bound, or NULL after a diagnostic. */
 /* A type's code in mangled names (NOVAC_ABI.md §7): "5Point", "4PairI3i32E". */
 const char *nc_sema_type_code(nc_sema *sm, const nc_type *t);
+bool nc_sema_is_fmt_args(nc_sema *sm, const nc_type *t);
 nc_fn_info *nc_sema_impl_method(nc_sema *sm, nc_fn_info *g, const nc_type *owner, nc_span site);
 const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp);
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p);
@@ -191,6 +192,7 @@ enum {
     NC_ATTR_CONFIG = 1u << 8,
     NC_ATTR_NOCOPY = 1u << 9,
     NC_ATTR_OVERFLOW = 1u << 10,
+    NC_ATTR_FORMAT = 1u << 11,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

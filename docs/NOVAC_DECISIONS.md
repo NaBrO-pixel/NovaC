@@ -1539,6 +1539,43 @@ body's parameters (an analysis-only instance) and never emitted.
 
 ---
 
+## D-066 — Formatting: the compiler checks the format string, the library renders it
+
+**Context.** D-004 removes the preprocessor and printf's unchecked `%d`;
+NOVAC_SPEC.md §13.1 promises `io.println("Result: {}", result)` checked at
+compile time. NovaC has no variadic functions of its own (E7035), no
+macros, and generics cannot yet take a variable number of types.
+
+**Alternatives.** (1) Variadic generics: a large type-system feature. (2)
+A compiler built-in `println` that lowers to C `printf` with derived
+conversion specifiers: fast to build, but ties output to libc and cannot
+target a buffer or a kernel console. (3) An attribute marking library
+functions whose last parameter, a fixed `core.fmt.Args` value, the compiler
+builds from a literal format string and the trailing values; the library,
+written in NovaC, renders it into any sink (Rust's `format_args!` shape,
+without macros).
+
+**Decision.** (3). `@format` marks a non-generic free function whose last
+parameter is `core.fmt.Args`. At a call, sema parses the literal (`{}`,
+`{:x}`, `{:X}`, `{:b}`, `{{`, `}}`), checks the count (at most 16) and each
+value's type (integer, float, `bool`, `str`), widens the values losslessly
+(`i64`, `u64`, `f64`), and replaces the trailing arguments with an `Args`
+aggregate: 17 `Arg` pieces (literal text, kind, radix, value) and a count.
+`core.fmt.write<W: Write>` renders pieces into a sink; `std.io` binds
+standard output to the C library's `printf("%.*s")`, so NovaC and C output
+interleave in order. The library sources live in `lib/` and are found
+without `-I`.
+
+**Consequences.** Every `@format` call passes a fixed-size value (about
+1 KiB) by value: acceptable for printing, wasteful in hot loops. Floats use
+a simple fixed six-decimal algorithm, not shortest round-trip output.
+User types cannot be formatted until a `Display` interface exists, which
+needs generic methods or function pointers to methods (F-515). `std.io`
+needs a hosted target with `printf`; freestanding code uses
+`core.fmt.format` into a buffer.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

@@ -269,6 +269,11 @@ belongs to the object being compiled (`session.unit`). Lowering adds a
 declaration for each function or static of another module on first use;
 code generation mangles every symbol with its own module's path.
 
+**Library modules (D-066).** The loader's last directory is the library:
+`$NOVAC_LIB`, else `lib/` of the source tree `ncc` was built in (found from
+`/proc/self/exe`), else `<prefix>/lib/novac`. `core.fmt` and `std.io` are
+ordinary NovaC modules there.
+
 **Implemented (Phase 6, D-064): interface files.** `--emit=nci`
 (`src/driver/interface.c`) prints the checked module's declarations as
 written (after `@cfg`), each declaration's source text with the bodies of

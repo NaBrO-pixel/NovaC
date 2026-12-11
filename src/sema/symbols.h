@@ -54,7 +54,8 @@ typedef struct nc_fn_info {
      * copy of its declaration checked and lowered with the type arguments. */
     bool is_generic;
     const char *owner_code;       /* a method: its owner's code for the symbol ("4PairI3i32E") */
-    bool in_generic_impl;         /* a method of `impl<T> Name<T>` (D-065), or its instance */
+    bool in_generic_impl;
+    bool format;                  /* @format: its last parameter is built from a format string (D-066) */         /* a method of `impl<T> Name<T>` (D-065), or its instance */
     bool body_failed;             /* generic: its body had errors, so its instances are not checked */
     bool analysis_only;           /* a generic function or a bound's method: lowered for the checks, never emitted */
     uint32_t ntparams;

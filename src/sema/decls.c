@@ -19,7 +19,7 @@
 static const char *const known_attrs[] = {
     "mode", "cfg", "export", "link_name", "callconv", "interrupt", "naked", "section", "used", "align",
     "packed", "repr", "nocopy", "inline", "cold", "noreturn", "must_use", "deprecated", "thread_local",
-    "overflow", "panic_handler", "asm_syntax", "unsafe_impl", "config",
+    "overflow", "panic_handler", "asm_syntax", "unsafe_impl", "config", "format",
 };
 
 unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allowed)
@@ -46,6 +46,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "config") == 0 ? NC_ATTR_CONFIG
                         : strcmp(name, "nocopy") == 0 ? NC_ATTR_NOCOPY
                         : strcmp(name, "overflow") == 0 ? NC_ATTR_OVERFLOW
+                        : strcmp(name, "format") == 0 ? NC_ATTR_FORMAT
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -56,7 +57,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             continue;
         }
         if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG ||
-             flag == NC_ATTR_NOCOPY) &&
+             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT) &&
             a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;

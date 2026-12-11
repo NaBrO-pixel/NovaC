@@ -576,12 +576,26 @@ static void result_lifetimes(nc_sema *sm, nc_fn_info *fn, uint64_t ret_lts, bool
                                        : "return the value itself; a reference needs something to borrow from");
 }
 
+/* @format (D-066): the last parameter is a core.fmt.Args, which each call
+ * builds from a format string and the arguments after it. */
+static void check_format_fn(nc_sema *sm, nc_fn_info *fn)
+{
+    const nc_type *last = fn->nparams ? fn->params[fn->nparams - 1] : NULL;
+    bool ok = last && nc_ty_is_struct(last) && !fn->is_generic && nc_sema_is_fmt_args(sm, last);
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), fn->decl->u.fn.name_span, "E3041",
+                      "a '@format' function takes a `core.fmt.Args` as its last parameter and is not generic");
+        return;
+    }
+    fn->format = true;
+}
+
 static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
 {
     const char *name = nc_sema_sym(sm, d->u.fn.name);
     bool is_c = d->u.fn.has_extern;
     bool is_import = is_c && !d->u.fn.body;
-    unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW) |
+    unsigned allowed = NC_ATTR_NORETURN | (is_import ? 0 : NC_ATTR_OVERFLOW) | (is_c || d->u.fn.impl ? 0 : NC_ATTR_FORMAT) |
                        (!is_c ? (d->u.fn.impl ? 0 : NC_ATTR_PANIC_HANDLER) : is_import ? NC_ATTR_LINK_NAME : NC_ATTR_EXPORT);
     sm->attr_overflow = 0;
     unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, allowed);
@@ -757,6 +771,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     if (!nc_ty_is_error(fn->ret) && nc_ty_has_ref(fn->ret)) result_lifetimes(sm, fn, ret_lts, ret_elided, param_lts);
     free(param_lts);
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
+    if (attrs & NC_ATTR_FORMAT) check_format_fn(sm, fn);
     if (attrs & NC_ATTR_NORETURN) {
         if (!nc_ty_is_void(fn->ret) && !nc_ty_is_error(fn->ret))
             nc_diag_error(NC_DIAG(sm), d->u.fn.name_span, "E3041", "a '@noreturn' function must have result type 'void'");

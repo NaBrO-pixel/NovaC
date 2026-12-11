@@ -243,12 +243,42 @@ static void *load_module(nc_session *s, const nc_path *path, nc_span from)
     return check_unit(s, u) ? u->sema : NULL;
 }
 
+/* The library directory holding core/ and std/ (D-066): $NOVAC_LIB, else
+ * lib/ of the source tree ncc was built in (<tree>/build/<dir>/ncc), else
+ * <prefix>/lib/novac for an installed <prefix>/bin/ncc. */
+static void add_library_root(loader *L)
+{
+    const char *env = getenv("NOVAC_LIB");
+    if (env && *env) {
+        add_root(L, env);
+        return;
+    }
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return;
+    exe[n] = 0;
+    char *slash = strrchr(exe, '/');
+    if (!slash) return;
+    *slash = 0;
+    static const char *const rel[] = {"/../../lib", "/../lib/novac"};
+    for (size_t i = 0; i < sizeof rel / sizeof rel[0]; i++) {
+        char cand[PATH_MAX + 32], probe[PATH_MAX + 64], real[PATH_MAX];
+        snprintf(cand, sizeof cand, "%s%s", exe, rel[i]);
+        snprintf(probe, sizeof probe, "%s/core/fmt.nc", cand);
+        if (access(probe, R_OK) == 0 && realpath(cand, real)) {
+            add_root(L, real);
+            return;
+        }
+    }
+}
+
 void nc_frontend_init_modules(nc_session *s, const char *const *dirs, int ndirs)
 {
     loader *L = nc_xcalloc(1, sizeof *L);
     s->loader = L;
     s->load_module = load_module;
     for (int i = 0; i < ndirs; i++) add_root(L, dirs[i]);
+    add_library_root(L);
 }
 
 void nc_frontend_free_modules(nc_session *s)

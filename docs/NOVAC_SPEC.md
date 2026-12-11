@@ -273,6 +273,7 @@ they apply to. Unknown attributes are E3040.
 | `@overflow(wrap\|trap)` | module, function | controlled | overflow policy (D-016) | 5 |
 | `@panic_handler` | function | controlled | defines `__nova_panic` (NOVAC_ABI.md §9.1) | 7 |
 | `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050, D-052) | 5 |
+| `@format` | function (not a method or `extern`) | safe | its last parameter, a `core.fmt.Args`, is built at each call from a checked format string (§12.1, D-066) | 6 |
 | `@asm_syntax(att\|intel)` | function, module | kernel | x86 assembly dialect | 7 |
 | `@unsafe_impl(Send\|Sync)` | struct | controlled | assert thread safety | 8 |
 
@@ -344,8 +345,35 @@ Linux it is initially implemented over the C library (LibNovaC or glibc)
 through `extern "C"`; it will be re-targeted to libNova-Sys when that
 exists (D-021, Q-02).
 
-The library modules themselves are Planned (Phase 6 onwards); see
-FEATURE_STATUS.md.
+The library lives in `lib/` (`lib/core/fmt.nc` is `core.fmt`); `ncc`
+finds it without `-I`: `$NOVAC_LIB`, else the `lib/` of the source tree it
+was built in, else `<prefix>/lib/novac` beside an installed
+`<prefix>/bin/ncc`. Linking an executable compiles the library modules it
+imports, as any imported source. Implemented: `core.fmt` and `std.io`
+(D-066); the rest is planned (FEATURE_STATUS.md).
+
+### 12.1 Formatting (D-066)
+
+A call of a function marked `@format`, such as `io.println("x = {}, y =
+{:x}", x, y)`, passes its leading arguments, then a **string literal**
+format (E4110 otherwise), then one value per placeholder. The compiler
+checks the format string: `{}` formats any integer, float, `bool` or
+`str`; `{:x}`, `{:X}` and `{:b}` format an integer in hexadecimal or
+binary; `{{` and `}}` are literal braces; anything else is E4110. The
+placeholder count must equal the values given, at most 16 (E4111), and
+each value must have a type it can format (E4112; other types are planned,
+F-515). The call then passes a `core.fmt.Args` holding the literal pieces
+and the values (integers widened to `i64`/`u64`, floats to `f64`); the
+library renders it. Floats print in fixed notation with six decimals
+(`nan`, `inf`, `-inf`).
+
+| Function | Output |
+| --- | --- |
+| `std.io.print`, `println` | standard output, through the C library's `printf` (so it interleaves with C output) |
+| `std.io.eprintln` | standard error, after flushing standard output |
+| `core.fmt.format(slice<u8> buf, ...)` | into `buf`, cut at its end; returns the bytes written |
+| `core.fmt.formatted_len(...)` | the length the output needs |
+| `core.fmt.write<W: Write>(W& w, const Args& a)` | into any sink with `void write_str(Self& self, str s)` |
 
 ## 13. Examples
 
@@ -372,7 +400,7 @@ int main(void) {
     int a = 10;
     int b = 20;
     int result = a + b;            // panics on overflow instead of UB
-    io.println("Result: {}", result);   // format checked at compile time (Phase 6)
+    io.println("Result: {}", result);   // format checked at compile time (D-066; examples/hello.nc)
     return 0;
 }
 ```
@@ -456,7 +484,7 @@ object links into the existing C kernel (NOVAC_ABI.md §10.2).
 | Proposed | Decision | Record |
 | --- | --- | --- |
 | `#include <nova/stdio.h>` | replaced by `import` | D-004 |
-| `nova_print("...%d", x)` | compile-time-checked formatting, Phase 6 | D-004 |
+| `nova_print("...%d", x)` | compile-time-checked formatting (`io.println("...{}", x)`, implemented) | D-004, D-066 |
 | `optional int result;` | `optional<i32> result;` | D-008 |
 | `slice<int> numbers;` | kept: `slice<i32>` (exclusive) / `slice<const i32>` (shared) | D-008 |
 | `atomic int counter = 0;` | `atomic<i32> counter = 0;` with explicit orderings | D-008 |
@@ -498,4 +526,7 @@ here:
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |
+| E4110 | a `@format` call's format string is not a string literal, or has a malformed placeholder or an unmatched `}` |
+| E4111 | a format string's placeholders do not match the values given, or more than 16 values |
+| E4112 | a value whose type the placeholder cannot format |
 | W3001 | prelude name shadowed |

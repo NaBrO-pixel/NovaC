@@ -6,6 +6,16 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — checked formatting and the first library modules (Phase 6, D-066)
+
+- `import std.io; io.println("x = {}, y = {:x}", x, y);`: the format string
+  is checked at compile time (E4110–E4112). `core.fmt.format` writes into a
+  caller's buffer; `core.fmt.write` into any `Write` sink.
+- `@format` marks functions whose last parameter, a `core.fmt.Args`, is
+  built at each call from the format string.
+- The library (`lib/core`, `lib/std`) is found without `-I` (`$NOVAC_LIB`
+  overrides it).
+
 ### Added — generic impl blocks (Phase 6, D-065)
 
 - `impl<T: B> Name<T> { ... }`: methods and associated functions of every

@@ -1835,6 +1835,214 @@ static void check_args_unbound(nc_sema *sm, nc_expr *e)
     }
 }
 
+/* ---- format strings (D-066) ---------------------------------------------------------------- */
+
+bool nc_sema_is_fmt_args(nc_sema *sm, const nc_type *t)
+{
+    if (!nc_ty_is_struct(t) || t->agg->generic || !t->agg->home) return false;
+    const nc_sema *home = t->agg->home;
+    return strcmp(nc_sema_sym(sm, t->agg->name), "Args") == 0 && home->path.count == 2 &&
+           strcmp(nc_sema_sym(sm, home->path.parts[0]), "core") == 0 && strcmp(nc_sema_sym(sm, home->path.parts[1]), "fmt") == 0;
+}
+
+static int field_index(nc_sema *sm, const nc_type *t, const char *name)
+{
+    for (uint32_t i = 0; i < t->agg->nfields; i++)
+        if (strcmp(nc_sema_sym(sm, t->agg->fields[i].name), name) == 0) return (int)i;
+    return -1;
+}
+
+static nc_expr *new_expr(nc_sema *sm, nc_expr_kind kind, nc_span span)
+{
+    nc_expr *x = nc_arena_alloc(&sm->s->arena, sizeof *x);
+    x->kind = kind;
+    x->span = span;
+    return x;
+}
+
+/* An integer constant of type t. */
+static nc_expr *int_const(nc_sema *sm, uint64_t v, const nc_type *t, nc_span span)
+{
+    nc_expr *x = new_expr(sm, NC_E_INT, span);
+    x->u.int_lit.value = v;
+    nc_check_value(sm, &x, t);
+    nc_coerce(sm, &x, t, "a format argument");
+    return x;
+}
+
+/* Sets field `name` of the Arg aggregate `arg` to *x, converted to its type:
+ * integers and floats are widened (lossless: i64, u64, f64) without the
+ * implicit-conversion rules, which keep usize from u64 (D-010). */
+static void set_field(nc_sema *sm, nc_expr *arg, const char *name, nc_expr *x)
+{
+    int i = field_index(sm, arg->type, name);
+    if (i < 0) nc_ice("sema", "core.fmt.Arg lacks a field the compiler fills");
+    const nc_type *ft = arg->type->agg->fields[i].type;
+    if (x->type != ft && ((nc_ty_is_integer(x->type) && nc_ty_is_integer(ft)) || (nc_ty_is_float(x->type) && nc_ty_is_float(ft)))) {
+        nc_expr *w = new_expr(sm, NC_E_IMPLICIT, x->span);
+        w->u.convert.operand = x;
+        w->type = ft;
+        x = w;
+    }
+    nc_coerce(sm, &x, ft, "a format argument");
+    arg->u.agg.elems[i] = x;
+}
+
+typedef struct fmt_piece {
+    char *text;     /* the literal before the argument, unescaped */
+    size_t len;
+    char spec;      /* 0, 'x', 'X' or 'b' */
+    bool has_arg;
+} fmt_piece;
+
+/* A call of a @format function: `f(a, b, "x = {}", x)` becomes
+ * `f(a, b, core.fmt.Args{...})`, after checking the format string and the
+ * arguments against it. False after reporting an error. */
+static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
+{
+    const char *fname = nc_sema_sym(sm, fn->decl->u.fn.name);
+    uint32_t k = fn->nparams - 1;
+    if (e->u.call.nargs <= k) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'%s' takes %u argument%s and then a format string", fname, k,
+                      k == 1 ? "" : "s");
+        return false;
+    }
+    nc_expr *lit = e->u.call.args[k];
+    if (lit->kind != NC_E_STRING) {
+        nc_diag_error(NC_DIAG(sm), lit->span, "E4110", "the format string of '%s' must be a string literal", fname);
+        nc_diag_help(NC_DIAG(sm), "to print a string value, write `%s(\"{}\", s)`", fname);
+        return false;
+    }
+    const char *fs = nc_sym_str(&sm->s->strtab, lit->u.str);
+    size_t flen = nc_sym_len(&sm->s->strtab, lit->u.str);
+    uint32_t nvals = e->u.call.nargs - k - 1;
+    NC_VEC(fmt_piece) pieces = {0};
+    NC_VEC(char) cur = {0};
+    bool ok = true;
+    for (size_t i = 0; i < flen && ok; i++) {
+        char c = fs[i];
+        if (c == '{' && i + 1 < flen && fs[i + 1] == '{') {
+            nc_vec_push(&cur, '{');
+            i++;
+        } else if (c == '}' && i + 1 < flen && fs[i + 1] == '}') {
+            nc_vec_push(&cur, '}');
+            i++;
+        } else if (c == '{') {
+            size_t j = i + 1;
+            char spec = 0;
+            if (j < flen && fs[j] == ':') {
+                if (j + 1 < flen && (fs[j + 1] == 'x' || fs[j + 1] == 'X' || fs[j + 1] == 'b')) spec = fs[j + 1];
+                j += spec ? 2 : 1;
+            }
+            if (j >= flen || fs[j] != '}') {
+                nc_diag_error(NC_DIAG(sm), lit->span, "E4110", "invalid placeholder in the format string of '%s'", fname);
+                nc_diag_help(NC_DIAG(sm), "write `{}`, `{:x}`, `{:X}` or `{:b}`; `{{` and `}}` are literal braces");
+                ok = false;
+                break;
+            }
+            fmt_piece p = {nc_xmalloc(cur.len + 1), cur.len, spec, true};
+            if (cur.len) memcpy(p.text, cur.data, cur.len);
+            cur.len = 0;
+            nc_vec_push(&pieces, p);
+            i = j;
+        } else if (c == '}') {
+            nc_diag_error(NC_DIAG(sm), lit->span, "E4110", "unmatched '}' in the format string of '%s'", fname);
+            nc_diag_help(NC_DIAG(sm), "write `}}` for a literal brace");
+            ok = false;
+        } else {
+            nc_vec_push(&cur, c);
+        }
+    }
+    fmt_piece tail = {nc_xmalloc(cur.len + 1), cur.len, 0, false};
+    if (cur.len) memcpy(tail.text, cur.data, cur.len);
+    nc_vec_push(&pieces, tail);
+    nc_vec_free(&cur);
+    uint32_t nholes = (uint32_t)pieces.len - 1;
+    const nc_type *args_t = fn->params[k];
+    int pf = field_index(sm, args_t, "pieces"), nf = field_index(sm, args_t, "n");
+    if (pf < 0 || nf < 0 || !nc_ty_is_array(args_t->agg->fields[pf].type)) nc_ice("sema", "core.fmt.Args has an unexpected shape");
+    const nc_type *arr_t = args_t->agg->fields[pf].type;
+    const nc_type *arg_t = arr_t->elem;
+    if (ok && nholes != nvals) {
+        nc_diag_error(NC_DIAG(sm), lit->span, "E4111", "the format string of '%s' has %u placeholder%s, but %u argument%s %s given",
+                      fname, nholes, nholes == 1 ? "" : "s", nvals, nvals == 1 ? "" : "s", nvals == 1 ? "was" : "were");
+        ok = false;
+    }
+    if (ok && pieces.len > arr_t->len) {
+        nc_diag_error(NC_DIAG(sm), lit->span, "E4111", "'%s' takes at most %llu arguments after its format string", fname,
+                      (unsigned long long)(arr_t->len - 1));
+        ok = false;
+    }
+    /* The values: each checked on its own, then by what it formats as. */
+    nc_expr *args_agg = new_aggregate(sm, args_t, args_t->agg->nfields, e->span);
+    nc_expr *arr = new_aggregate(sm, arr_t, (uint32_t)arr_t->len, e->span);
+    for (uint32_t v = 0; v < nvals; v++) {
+        nc_expr **slot = &e->u.call.args[k + 1 + v];
+        nc_check_value(sm, slot, NULL);
+        nc_default_untyped(sm, slot);
+    }
+    for (size_t p = 0; ok && p < pieces.len; p++) {
+        nc_expr *a = new_aggregate(sm, arg_t, arg_t->agg->nfields, e->span);
+        nc_expr *text = new_expr(sm, NC_E_STRING, lit->span);
+        text->u.str = nc_intern(&sm->s->strtab, pieces.data[p].text, pieces.data[p].len);
+        nc_check_value(sm, &text, NULL);
+        set_field(sm, a, "lit", text);
+        uint8_t kind = 0, radix = 10;
+        if (pieces.data[p].has_arg) {
+            nc_expr *x = e->u.call.args[k + 1 + p];
+            const nc_type *t = x->type;
+            char spec = pieces.data[p].spec;
+            if (nc_ty_is_error(t)) {
+                ok = false;
+                continue;
+            }
+            const char *field = NULL;
+            if (nc_ty_is_integer(t)) {
+                kind = nc_ty_is_signed(t) ? 1 : 2;
+                field = kind == 1 ? "i" : "u";
+                radix = spec == 'x' || spec == 'X' ? 16 : spec == 'b' ? 2 : 10;
+            } else if (spec) {
+                nc_diag_error(NC_DIAG(sm), x->span, "E4112", "'{:%c}' formats an integer, not '%s'", spec, nc_type_name(t));
+                ok = false;
+                continue;
+            } else if (nc_ty_is_float(t)) {
+                kind = 3;
+                field = "f";
+            } else if (nc_ty_is_bool(t)) {
+                kind = 4;
+                field = "b";
+            } else if (nc_ty_is_slice(t) && t->elem == nc_ty_prim(NC_PRIM_U8)) {
+                kind = 5;
+                field = "s";
+            } else {
+                nc_diag_error(NC_DIAG(sm), x->span, "E4112", "'%s' cannot format a value of type '%s'", fname, nc_type_name(t));
+                nc_diag_help(NC_DIAG(sm), "integers, floats, bool and str can be formatted; convert the value, "
+                                          "or format its fields (formatting other types is planned, F-515)");
+                ok = false;
+                continue;
+            }
+            set_field(sm, a, field, x);
+            if (spec == 'X') {
+                nc_expr *b = new_expr(sm, NC_E_BOOL, e->span);
+                b->u.bool_lit = true;
+                nc_check_value(sm, &b, NULL);
+                set_field(sm, a, "upper", b);
+            }
+        }
+        set_field(sm, a, "kind", int_const(sm, kind, nc_ty_prim(NC_PRIM_U8), e->span));
+        set_field(sm, a, "radix", int_const(sm, radix, nc_ty_prim(NC_PRIM_U8), e->span));
+        arr->u.agg.elems[p] = a;
+    }
+    args_agg->u.agg.elems[pf] = arr;
+    args_agg->u.agg.elems[nf] = int_const(sm, pieces.len, nc_ty_prim(NC_PRIM_USIZE), e->span);
+    for (size_t p = 0; p < pieces.len; p++) free(pieces.data[p].text);
+    nc_vec_free(&pieces);
+    if (!ok) return false;
+    e->u.call.args[k] = args_agg;
+    e->u.call.nargs = k + 1;
+    return true;
+}
+
 /* `x.m(...)`, `r->m(...)`, `T.f(...)`. Returns false if the call is not of
  * this form. Otherwise *out is the function (NULL after an error), the
  * receiver has been checked and prepended to the arguments, and *first is
@@ -2629,6 +2837,14 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
 
 arguments:
     ret = fn ? fn->ret : NULL;
+    if (fn && fn->format && first == 0 && !format_call(sm, e, fn)) {
+        for (uint32_t i = 0; i < e->u.call.nargs; i++)
+            if (!e->u.call.args[i]->type) {
+                nc_check_value(sm, &e->u.call.args[i], NULL);
+                nc_default_untyped(sm, &e->u.call.args[i]);
+            }
+        return fail(e);
+    }
     if (fn && (fn->variadic ? e->u.call.nargs < fn->nparams : e->u.call.nargs != fn->nparams)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4002", "function '%s' takes %s%u argument%s, but %u %s given",
                       nc_sema_sym(sm, fn->decl->u.fn.name), fn->variadic ? "at least " : "", fn->nparams,
