@@ -23,6 +23,7 @@ static nc_iface integer_iface = {.is_integer = true, .display = "Integer"};
 static nc_iface send_iface = {.is_send = true, .display = "Send"};
 static nc_iface sync_iface = {.is_sync = true, .display = "Sync"};
 static nc_iface owned_iface = {.is_owned = true, .display = "Owned"};
+static nc_iface format_iface = {.is_format = true, .display = "Format"};
 
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
 {
@@ -39,6 +40,7 @@ nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
     if (strcmp(name, "Send") == 0) return &send_iface;
     if (strcmp(name, "Sync") == 0) return &sync_iface;
     if (strcmp(name, "Owned") == 0) return &owned_iface;
+    if (strcmp(name, "Format") == 0) return &format_iface;
     nc_diag_error(NC_DIAG(sm), p->span, "E3001", "unknown interface '%s'", name);
     return NULL;
 }
@@ -97,6 +99,31 @@ static bool is_owned(const nc_type *t)
     }
 }
 
+/* `Format` (D-089): what a `{}` placeholder formats. Integers, floats,
+ * bool, str, enums, raw pointers, optionals and results of such types,
+ * types implementing core.fmt.Display, and type parameters bounded by
+ * Format, Integer or Display. */
+bool nc_sema_formattable(nc_sema *sm, const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_PRIM: return nc_ty_is_integer(t) || nc_ty_is_float(t) || nc_ty_is_bool(t);
+    case NC_TY_ENUM:
+    case NC_TY_PTR: return true;
+    case NC_TY_SLICE: return t->elem == nc_ty_prim(NC_PRIM_U8);
+    case NC_TY_REF:
+    case NC_TY_OPTIONAL: return nc_sema_formattable(sm, t->elem);
+    case NC_TY_RESULT: return nc_sema_formattable(sm, t->elem) && nc_sema_formattable(sm, t->err);
+    case NC_TY_PARAM:
+        if (t->param_bounds & (NC_PB_FORMAT | NC_PB_INTEGER)) return true;
+        for (uint32_t i = 0; i < t->nbounds; i++)
+            if (t->bounds[i] == sm->s->fmt_display) return true;
+        return false;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION: return sm->s->fmt_display && nc_sema_implements(sm, t, sm->s->fmt_display);
+    default: return false;
+    }
+}
+
 /* Does t have operator interface op's operator built in (D-084)? The
  * numeric types and `T: Integer` have the arithmetic and comparison
  * operators (`%` only for integers, unary `-` only for signed integers
@@ -126,6 +153,7 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
     if (ifc->is_send) return nc_ty_is_send(t);
     if (ifc->is_sync) return nc_ty_is_sync(t);
     if (ifc->is_owned) return is_owned(t);
+    if (ifc->is_format) return nc_sema_formattable(sm, t);
     if (ifc->op && nc_sema_native_op(t, ifc->op)) return true;
     if (t->kind == NC_TY_PARAM) {
         for (uint32_t i = 0; i < t->nbounds; i++)
@@ -539,6 +567,9 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
             else if (p->bounds[b]->is_integer) nc_diag_help(NC_DIAG(sm), "Integer is satisfied by the integer types i8 to u64, isize and usize");
             else if (p->bounds[b]->is_owned)
                 nc_diag_help(NC_DIAG(sm), "an Owned type holds no references; the value may outlive any borrow it would hold (D-082)");
+            else if (p->bounds[b]->is_format)
+                nc_diag_help(NC_DIAG(sm), "Format is satisfied by integers, floats, bool, str, enums, raw pointers, optionals and "
+                                          "results of Format types, and types implementing `core.fmt.Display` (D-089)");
             else if (p->bounds[b]->is_send || p->bounds[b]->is_sync)
                 nc_diag_help(NC_DIAG(sm), "raw pointers are neither Send nor Sync, and a `const T&` is Send only if T is Sync; "
                                           "a type that is thread-safe by construction asserts it with `@unsafe_impl(%s)` (D-071)",
@@ -953,6 +984,7 @@ const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
             if (ifc->is_send) pt->param_bounds |= NC_PB_SEND;
             if (ifc->is_sync) pt->param_bounds |= NC_PB_SYNC;
             if (ifc->is_owned) pt->param_bounds |= NC_PB_OWNED;
+            if (ifc->is_format) pt->param_bounds |= NC_PB_FORMAT;
             bounds[pt->nbounds++] = ifc;
         }
         pt->bounds = bounds;

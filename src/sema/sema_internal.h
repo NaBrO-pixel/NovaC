@@ -271,6 +271,7 @@ void nc_default_untyped(nc_sema *sm, nc_expr **slot);
 bool nc_const_has_fn_addr(const nc_expr *e);
 bool nc_sema_mentions_cparam(const nc_expr *e);
 bool nc_sema_native_op(const nc_type *t, uint8_t op);
+bool nc_sema_formattable(nc_sema *sm, const nc_type *t);
 nc_fn_info *nc_sema_fn_instance_value(nc_sema *sm, nc_fn_info *g, const nc_type **targs, nc_span site, const nc_type **type);
 /* Check a `bool` condition (E4020). */
 void nc_check_condition(nc_sema *sm, nc_expr **slot);

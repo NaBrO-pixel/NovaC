@@ -2285,7 +2285,7 @@ today and costs one indirect call per piece. For specs: Rust's
 `[[fill]align][0][width]` is familiar and covers C's `%-8s`/`%08x`.
 
 **Decision.** (1) with `fmt.Out`, and Rust's spec syntax without `+`,
-`#`, precision or argument widths (F-522).
+`#`, precision or argument widths (F-522; precision and argument widths since D-089).
 - `interface Display { void fmt(const Self& self, Out& out); }`;
   `fmt.put(o, ...)` is `@format`, so a `fmt` writes with checked format
   strings, nested `Display` values included.
@@ -2306,7 +2306,7 @@ today and costs one indirect call per piece. For specs: Rust's
 **Consequences.** `Args` grows by about 30 bytes per piece. A padded user
 value is formatted twice; `fmt` should have no side effects. Enums by
 name, optionals, pointers, precision and widths from arguments are
-planned (F-522). Tests: `tests/run/fmt_user.nc` (with
+planned (F-522), since done by D-089. Tests: `tests/run/fmt_user.nc` (with
 `tests/run/mods/shape/pt.nc`), `tests/diag/format.nc`,
 `tests/diag/fmt_display.nc`, `tests/diag/fmt_display_borrow.nc`,
 `tests/diag/fmt_display_move.nc`.
@@ -2436,6 +2436,53 @@ Comparison of function pointers remains planned. Tests:
 `tests/run/fn_pointer_kinds.nc`, `tests/diag/fn_pointer_kinds.nc`,
 `tests/diag/fn_pointer_borrow.nc`, `tests/diag/fn_pointers.nc`,
 `tests/unit/test_types.c`.
+
+---
+
+## D-089 — Formatting without Display: enums, optionals, pointers, precision, `Format`
+
+**Status:** Accepted (Phase 6, F-522).
+
+**Context.** D-085 formats user types through `core.fmt.Display`; enums,
+optionals, results and pointers still needed an impl or could not be
+formatted at all, generic code could not format a `T` unless it was
+bounded by `Display` (which primitives cannot implement), and floats
+always printed six decimals.
+
+**Alternatives.**
+- For generic formatting: (1) a built-in bound `Format`, satisfied by
+  every type `{}` accepts, checked like `Owned`; (2) let primitives
+  implement `Display` through library impls: needs impls on built-in
+  types, not supported; (3) check format calls in generic bodies only
+  per instance: contrary to D-033/D-061.
+- For optionals and results: (a) library functions `show_opt<T: Format>`
+  and `show_res<T, E>` called through `Arg.show`, as for `Display`;
+  (b) compiler-generated code per optional type. (a) reuses D-085; it needs
+  a way to look at a payload through a reference without moving it, so
+  `x.as_ref()` (`optional<const T&>`) is added rather than reference
+  bindings in patterns (a larger change).
+- For enums: a compiler builtin mapping a value to its name (a chain of
+  comparisons, `?` for a value that is no enumerator) versus generated
+  name tables; the chain needs no data layout and only runs when
+  formatting.
+- For widths from arguments: `{:*}` (C's `%*d`, the argument before the
+  value) versus Rust's positional `{:1$}`; NovaC has no positional
+  arguments, so `*`.
+
+**Decision.** (1), (a), the builtin, `*`.
+- `{:.N}` (N at most 18) and `{:.*}` set a float's digits after the
+  point; `{:*}` the width; `*` arguments are unsigned integers of at most
+  64 bits, evaluated before the value.
+- An enum without `Display` prints its enumerator's name; a raw pointer
+  prints `0x` and lower-case hexadecimal; a reference formats its target.
+- `Format` cannot be implemented by an impl block (E4104).
+
+**Consequences.** Format arguments are evaluated in order, each
+placeholder's `*` arguments first. `core.fmt.Arg.width` is a `usize`.
+`core.fmt` still needs floating point, so it is unavailable on
+`x86_64-unknown-none` (unchanged). Tests: `tests/run/fmt_more.nc`,
+`tests/diag/fmt_more.nc`, `tests/diag/fmt_more_borrow.nc`,
+`tests/diag/format.nc`.
 
 ---
 

@@ -379,22 +379,37 @@ and `std.time` (D-087); the rest is planned (FEATURE_STATUS.md, F-523).
 A call of a function marked `@format`, such as `io.println("x = {}, y =
 {:x}", x, y)`, passes its leading arguments, then a **string literal**
 format (E4110 otherwise), then one value per placeholder. The compiler
-checks the format string: `{}` formats any integer, float, `bool`, `str`
-or value whose type implements `core.fmt.Display`; `{:x}`, `{:X}` and
-`{:b}` format an integer in hexadecimal or binary; `{{` and `}}` are
-literal braces. A placeholder may give a width (D-085):
-`{:[[fill]align][0][width][x|X|b]}`, where `align` is `<` (left), `>`
-(right) or `^` (centre), `fill` is any printable ASCII character but `{`
-(default space), and `width` is at most 255. Numbers align right by
-default and everything else left; the `0` flag pads a number with zeros
-after its sign, unless an alignment is given. Anything else is E4110. The
-placeholder count must equal the values given, at most 16 (E4111), and
-each value must have a type it can format (E4112; enums without an impl,
-optionals and pointers are planned, F-522). The call then passes a
-`core.fmt.Args` holding the literal pieces and the values (integers
-widened to `i64`/`u64`, floats to `f64`, a `Display` value as its address
-and the instance `core.fmt.show::<T>`); the library renders it. Floats
-print in fixed notation with six decimals (`nan`, `inf`, `-inf`).
+checks the format string. `{}` formats (D-089):
+- any integer, float, `bool` or `str`;
+- an enum by its enumerator's name, a raw pointer as `0x` and its
+  address in hexadecimal, and a reference as its target;
+- an optional as `none` or `some(v)` and a result as `ok(v)` or `err(e)`,
+  when the payloads can be formatted;
+- a value whose type implements `core.fmt.Display` (which takes priority
+  over the rules above for enums);
+- a value of a type parameter bounded by `Format` (any of the above),
+  `Integer` or `Display`.
+
+`{:x}`, `{:X}` and `{:b}` format an integer in hexadecimal or binary;
+`{{` and `}}` are literal braces. A placeholder may give a width and a
+precision (D-085, D-089): `{:[[fill]align][0][width|*][.prec|.*][x|X|b]}`,
+where `align` is `<` (left), `>` (right) or `^` (centre), `fill` is any
+printable ASCII character but `{` (default space), `width` is at most
+255 and `prec`, the digits after a float's point, at most 18 (default 6;
+`.0` prints no point). `*` takes the width or precision from the argument
+before the value (width first), an unsigned integer of at most 64 bits
+(E4112); a precision applies only to floats (E4112). Numbers and pointers
+align right by default and everything else left; the `0` flag pads a
+number with zeros after its sign or `0x`, unless an alignment is given.
+Anything else is E4110. The arguments must match the placeholders, at
+most 16 placeholders (E4111), and each value must have a type it can
+format (E4112). The call then passes a `core.fmt.Args` holding the
+literal pieces and the values (integers widened to `i64`/`u64`, floats
+to `f64`, a `Display` value, optional or result as its address and an
+instance of `core.fmt.show`, `show_opt` or `show_res`); the library
+renders it, evaluating each placeholder's width and precision arguments
+before its value. Floats print in fixed notation, rounded half away from
+zero (`nan`, `inf`, `-inf`).
 
 A type implements `Display` with `void fmt(const Self& self, fmt.Out& o)`,
 writing with the `@format` function `fmt.put(o, ...)`:

@@ -6,6 +6,15 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — formatting without Display (Phase 6, F-522, D-089)
+
+- `{}` formats enums by name, optionals (`some(v)`, `none`), results,
+  raw pointers (`0x...`) and references.
+- Float precision `{:.3}`; width and precision from arguments (`{:*}`,
+  `{:.*}`).
+- The built-in `Format` bound, so generic code can format a `T`.
+- `x.as_ref()` on optionals and results borrows the payload.
+
 ### Added — more function pointer kinds (Phase 6, F-312, D-088)
 
 - `R unsafe fn(P...)`, with implicit conversion from safe pointers.

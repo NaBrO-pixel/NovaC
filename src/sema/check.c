@@ -1161,7 +1161,7 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         }
         ifc = nc_sema_bound(sm, &ite->u.path.path);
         if (!ifc) return;
-        if (ifc->is_copy || ifc->is_integer || ifc->is_send || ifc->is_sync || ifc->is_owned) {
+        if (ifc->is_copy || ifc->is_integer || ifc->is_send || ifc->is_sync || ifc->is_owned || ifc->is_format) {
             nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "'%s' is implemented by the compiler, not by an impl block (D-014, D-069)",
                           ifc->display);
             if (ifc->is_send || ifc->is_sync)

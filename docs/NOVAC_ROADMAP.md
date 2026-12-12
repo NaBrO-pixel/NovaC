@@ -241,7 +241,8 @@ D-077), and with them the data-owning `mutex<T>` and `spin_mutex<T>`
 (D-078), `public import` (F-512, D-079). Remaining: the rest of the
 generics list (F-510), the rest of `core`, `alloc` and `std` (F-507: done
 by D-087; the rest is F-523), and
-formatting of user types (F-515, done: D-085; the rest is F-522), and
+formatting of user types (F-515, done: D-085) and of other values
+(F-522, done: D-089), and
 pointers to unsafe functions, methods and variadic C functions (F-312,
 done: D-088).
 

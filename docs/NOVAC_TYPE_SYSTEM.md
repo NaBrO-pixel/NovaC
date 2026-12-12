@@ -335,6 +335,11 @@ bool is_err; }` with C layout. `try` (D-026) propagates `err`.
 - Methods: `unwrap()` (panics "unwrapped `none`" / "unwrapped an `err`"),
   `or(d)` (`d` is always evaluated), `is_some()`, `is_none()`;
   `unwrap_err()`, `is_ok()`, `is_err()` for results. Other names: E4084.
+- `x.as_ref()` (D-089) borrows the payload without moving `x`:
+  `optional<const T&>` for an optional, `result<const T&, const E&>` for
+  a result (a reference payload is copied, a `void` one stays `void`).
+  It is a shared borrow of `x`, checked like `&x`, so
+  `if (x.as_ref() is some(v))` inspects a value whose type moves.
 - `x is some(v)`, `x is none`, `x is ok(v)`, `x is err(e)` (E4098). A
   binding is allowed in the condition of an `if` or `while`, also as an
   operand of `&&` (later operands see it), and is in scope in the then

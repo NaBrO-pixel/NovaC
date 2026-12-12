@@ -96,6 +96,7 @@ typedef struct nc_iface {
     bool is_integer; /* the built-in `Integer` bound (D-069) */
     bool is_send, is_sync; /* the built-in `Send` and `Sync` bounds (D-071) */
     bool is_owned;         /* the built-in `Owned` bound: holds no references (D-082) */
+    bool is_format;        /* the built-in `Format` bound: `{}` can format it (D-089) */
     uint8_t op;            /* one of core.ops' operator interfaces (nc_op_iface, D-084), else 0 */
     NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
     const char *display;

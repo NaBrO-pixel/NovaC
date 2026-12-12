@@ -2305,32 +2305,43 @@ static void set_field(nc_sema *sm, nc_expr *arg, const char *name, nc_expr *x)
     arg->u.agg.elems[i] = x;
 }
 
-/* A format argument x of type t implementing core.fmt.Display (D-085):
- * Arg.obj is its address and Arg.show the instance core.fmt.show::<t>.
+/* A format argument x of type t shown through a function of core.fmt
+ * (D-085, D-089): Arg.obj is its address and Arg.show the instance
+ * `core.fmt.<fn>::<targs>`, or nothing when fn is NULL (a type parameter
+ * bounded by Format or Integer, in a generic definition: instances see the
+ * type argument). */
+static void show_arg(nc_sema *sm, nc_expr *arg, nc_expr *x, const char *fn, const nc_type **targs)
+{
+    const nc_type *t = x->type;
+    if (root_is_mutable_static(x) && !nc_sema_require_unsafe(sm, x->span, "borrowing a mutable static")) return;
+    nc_expr *addr = synth_unary(sm, NC_UN_ADDR, x, nc_ty_ref(sm->s, t, true));
+    nc_expr *obj = new_expr(sm, NC_E_IMPLICIT, x->span); /* const T& -> const u8*: a raw pointer, read by show::<T> */
+    obj->u.convert.operand = addr;
+    obj->type = nc_ty_ptr(sm->s, nc_ty_prim(NC_PRIM_U8), true);
+    set_field(sm, arg, "obj", obj);
+    if (!fn) return;
+    nc_sema *home = arg->type->agg->home;
+    nc_module_sym *ms = nc_sema_find_module_sym(home, nc_intern_cstr(&sm->s->strtab, fn));
+    if (!ms || ms->kind != NC_MSYM_FN) nc_ice("sema", "core.fmt lacks a function the compiler calls");
+    const nc_type *ft = NULL;
+    nc_fn_info *f = nc_sema_fn_instance_value(sm, ms->info, targs, x->span, &ft);
+    if (!f) return; /* reported */
+    nc_expr *fv = synth(sm, NC_E_NAME, x->span, ft);
+    fv->u.name = ms->name;
+    fv->binding_kind = NC_BIND_FN;
+    fv->binding = f;
+    set_field(sm, arg, "show", fv);
+}
+
+/* A format argument x of type t implementing core.fmt.Display (D-085).
  * False, with nothing reported, when t does not implement it. */
 static bool display_arg(nc_sema *sm, nc_expr *arg, nc_expr *x, const nc_type *t)
 {
     nc_iface *ifc = sm->s->fmt_display;
     if (!ifc || !(nc_ty_is_struct(t) || nc_ty_is_union(t) || nc_ty_is_enum(t) || t->kind == NC_TY_PARAM)) return false;
     if (!nc_sema_implements(sm, t, ifc)) return false;
-    nc_sema *home = arg->type->agg->home;
-    nc_module_sym *ms = nc_sema_find_module_sym(home, nc_intern_cstr(&sm->s->strtab, "show"));
-    if (!ms || ms->kind != NC_MSYM_FN) nc_ice("sema", "core.fmt lacks show");
-    const nc_type *ft = NULL;
     const nc_type *targs[1] = {t};
-    nc_fn_info *f = nc_sema_fn_instance_value(sm, ms->info, targs, x->span, &ft);
-    if (!f) return true; /* reported */
-    if (root_is_mutable_static(x) && !nc_sema_require_unsafe(sm, x->span, "borrowing a mutable static")) return true;
-    nc_expr *addr = synth_unary(sm, NC_UN_ADDR, x, nc_ty_ref(sm->s, t, true));
-    nc_expr *obj = new_expr(sm, NC_E_IMPLICIT, x->span); /* const T& -> const u8*: a raw pointer, read by show::<T> */
-    obj->u.convert.operand = addr;
-    obj->type = nc_ty_ptr(sm->s, nc_ty_prim(NC_PRIM_U8), true);
-    set_field(sm, arg, "obj", obj);
-    nc_expr *fv = synth(sm, NC_E_NAME, x->span, ft);
-    fv->u.name = ms->name;
-    fv->binding_kind = NC_BIND_FN;
-    fv->binding = f;
-    set_field(sm, arg, "show", fv);
+    show_arg(sm, arg, x, "show", targs);
     return true;
 }
 
@@ -2342,7 +2353,31 @@ typedef struct fmt_piece {
     uint8_t width;  /* D-085: 0 for none */
     uint8_t align;  /* core.fmt's DEFAULT, LEFT, RIGHT, CENTER or ZERO */
     char fill;      /* 0 for ' ' */
+    bool width_arg; /* `{:*}`: the width is the argument before the value (D-089) */
+    bool has_prec;  /* `{:.3}` or `{:.*}` */
+    bool prec_arg;  /* `{:.*}`: the precision is the argument before the value */
+    uint8_t prec;
 } fmt_piece;
+
+/* A `*` width or precision argument: an unsigned integer of at most 64
+ * bits, widened to usize. */
+static bool star_arg(nc_sema *sm, nc_expr *arg, const char *field, nc_expr *x, const char *what)
+{
+    const nc_type *t = x->type;
+    if (nc_ty_is_error(t)) return false;
+    if (!nc_ty_is_integer(t) || nc_ty_is_signed(t) || nc_ty_bits(nc_ty_repr(t)) > 64) {
+        nc_diag_error(NC_DIAG(sm), x->span, "E4112", "a `*` %s takes an unsigned integer, not '%s'", what, nc_type_name(t));
+        return false;
+    }
+    if (x->type != nc_ty_prim(NC_PRIM_USIZE)) {
+        nc_expr *w = new_expr(sm, NC_E_IMPLICIT, x->span);
+        w->u.convert.operand = x;
+        w->type = nc_ty_prim(NC_PRIM_USIZE);
+        x = w;
+    }
+    set_field(sm, arg, field, x);
+    return true;
+}
 
 /* A call of a @format function: `f(a, b, "x = {}", x)` becomes
  * `f(a, b, core.fmt.Args{...})`, after checking the format string and the
@@ -2380,9 +2415,9 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
             size_t j = i + 1;
             char spec = 0, fill = 0;
             uint8_t align = 0;
-            unsigned width = 0;
-            bool zero = false, bad = false;
-            /* `{:[[fill]align][0][width][x|X|b]}` (D-085) */
+            unsigned width = 0, prec = 0;
+            bool zero = false, bad = false, width_arg = false, has_prec = false, prec_arg = false;
+            /* `{:[[fill]align][0][width|*][.prec|.*][x|X|b]}` (D-085, D-089) */
             if (j < flen && fs[j] == ':') {
                 j++;
                 #define NC_ALIGN(c) ((c) == '<' ? 1 : (c) == '>' ? 2 : (c) == '^' ? 3 : 0)
@@ -2400,22 +2435,43 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
                     zero = true;
                     j++;
                 }
-                while (j < flen && fs[j] >= '0' && fs[j] <= '9') {
+                if (j < flen && fs[j] == '*') {
+                    width_arg = true;
+                    j++;
+                }
+                while (!width_arg && j < flen && fs[j] >= '0' && fs[j] <= '9') {
                     width = width * 10 + (unsigned)(fs[j] - '0');
                     if (width > 255) bad = true;
                     j++;
+                }
+                if (j < flen && fs[j] == '.') {
+                    has_prec = true;
+                    j++;
+                    if (j < flen && fs[j] == '*') {
+                        prec_arg = true;
+                        j++;
+                    } else if (j >= flen || fs[j] < '0' || fs[j] > '9') {
+                        bad = true;
+                    }
+                    while (!prec_arg && j < flen && fs[j] >= '0' && fs[j] <= '9') {
+                        prec = prec * 10 + (unsigned)(fs[j] - '0');
+                        if (prec > 18) bad = true;
+                        j++;
+                    }
                 }
                 if (j < flen && (fs[j] == 'x' || fs[j] == 'X' || fs[j] == 'b')) spec = fs[j++];
             }
             if (bad || j >= flen || fs[j] != '}') {
                 nc_diag_error(NC_DIAG(sm), lit->span, "E4110", "invalid placeholder in the format string of '%s'", fname);
-                nc_diag_help(NC_DIAG(sm), "write `{}` or `{:[[fill]align][0][width][x|X|b]}`, as in `{:>8}`, `{:08x}` or "
-                                          "`{:*^9}` (width at most 255); `{{` and `}}` are literal braces");
+                nc_diag_help(NC_DIAG(sm), "write `{}` or `{:[[fill]align][0][width|*][.prec|.*][x|X|b]}`, as in `{:>8}`, "
+                                          "`{:08x}`, `{:*^9}`, `{:.3}` or `{:>*}` (width at most 255, precision at most 18; "
+                                          "`*` takes it from the argument before the value); `{{` and `}}` are literal braces");
                 ok = false;
                 break;
             }
             if (zero && !align) align = 4;
-            fmt_piece p = {nc_xmalloc(cur.len + 1), cur.len, spec, true, (uint8_t)width, align, fill};
+            fmt_piece p = {nc_xmalloc(cur.len + 1), cur.len, spec, true, (uint8_t)width, align, fill,
+                           width_arg, has_prec, prec_arg, (uint8_t)prec};
             if (cur.len) memcpy(p.text, cur.data, cur.len);
             cur.len = 0;
             nc_vec_push(&pieces, p);
@@ -2428,19 +2484,20 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
             nc_vec_push(&cur, c);
         }
     }
-    fmt_piece tail = {nc_xmalloc(cur.len + 1), cur.len, 0, false, 0, 0, 0};
+    fmt_piece tail = {nc_xmalloc(cur.len + 1), cur.len, 0, false, 0, 0, 0, false, false, false, 0};
     if (cur.len) memcpy(tail.text, cur.data, cur.len);
     nc_vec_push(&pieces, tail);
     nc_vec_free(&cur);
-    uint32_t nholes = (uint32_t)pieces.len - 1;
+    uint32_t nholes = 0; /* the arguments the placeholders take */
+    for (size_t p = 0; p + 1 < pieces.len; p++) nholes += 1 + pieces.data[p].width_arg + pieces.data[p].prec_arg;
     const nc_type *args_t = fn->params[k];
     int pf = field_index(sm, args_t, "pieces"), nf = field_index(sm, args_t, "n");
     if (pf < 0 || nf < 0 || !nc_ty_is_array(args_t->agg->fields[pf].type)) nc_ice("sema", "core.fmt.Args has an unexpected shape");
     const nc_type *arr_t = args_t->agg->fields[pf].type;
     const nc_type *arg_t = arr_t->elem;
     if (ok && nholes != nvals) {
-        nc_diag_error(NC_DIAG(sm), lit->span, "E4111", "the format string of '%s' has %u placeholder%s, but %u argument%s %s given",
-                      fname, nholes, nholes == 1 ? "" : "s", nvals, nvals == 1 ? "" : "s", nvals == 1 ? "was" : "were");
+        nc_diag_error(NC_DIAG(sm), lit->span, "E4111", "the format string of '%s' takes %u argument%s, but %u %s given",
+                      fname, nholes, nholes == 1 ? "" : "s", nvals, nvals == 1 ? "was" : "were");
         ok = false;
     }
     if (ok && pieces.len > arr_t->len) {
@@ -2451,11 +2508,22 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
     /* The values: each checked on its own, then by what it formats as. */
     nc_expr *args_agg = new_aggregate(sm, args_t, args_t->agg->nfields, e->span);
     nc_expr *arr = new_aggregate(sm, arr_t, (uint32_t)arr_t->len, e->span);
+    /* `*` arguments expect usize, so that `{:*}` takes a literal width. */
+    bool *star = nc_xcalloc(nvals + 1, sizeof *star);
+    for (size_t p = 0, at = 0; p + 1 < pieces.len && at < nvals; p++) {
+        if (pieces.data[p].width_arg && at < nvals) star[at++] = true;
+        if (pieces.data[p].prec_arg && at < nvals) star[at++] = true;
+        at++;
+    }
     for (uint32_t v = 0; v < nvals; v++) {
         nc_expr **slot = &e->u.call.args[k + 1 + v];
-        nc_check_value(sm, slot, NULL);
+        nc_check_value(sm, slot, star[v] ? nc_ty_prim(NC_PRIM_USIZE) : NULL);
+        if (star[v] && (*slot)->type && (*slot)->type->kind == NC_TY_UNTYPED_INT)
+            nc_coerce(sm, slot, nc_ty_prim(NC_PRIM_USIZE), "a `*` width or precision");
         nc_default_untyped(sm, slot);
     }
+    free(star);
+    uint32_t next = 0; /* the next value argument */
     for (size_t p = 0; ok && p < pieces.len; p++) {
         nc_expr *a = new_aggregate(sm, arg_t, arg_t->agg->nfields, e->span);
         nc_expr *text = new_expr(sm, NC_E_STRING, lit->span);
@@ -2464,15 +2532,34 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
         set_field(sm, a, "lit", text);
         uint8_t kind = 0, radix = 10;
         if (pieces.data[p].has_arg) {
-            nc_expr *x = e->u.call.args[k + 1 + p];
+            const fmt_piece *fp = &pieces.data[p];
+            if (fp->width_arg && !star_arg(sm, a, "width", e->u.call.args[k + 1 + next++], "width")) ok = false;
+            if (fp->prec_arg && !star_arg(sm, a, "prec", e->u.call.args[k + 1 + next++], "precision")) ok = false;
+            nc_expr *x = e->u.call.args[k + 1 + next++];
+            /* A reference formats as its target (D-089). */
+            while (x->type && nc_ty_is_ref(x->type)) x = synth_unary(sm, NC_UN_DEREF, x, x->type->elem);
             const nc_type *t = x->type;
             char spec = pieces.data[p].spec;
-            if (nc_ty_is_error(t)) {
+            if (!ok || nc_ty_is_error(t)) {
+                ok = false;
+                continue;
+            }
+            /* A type parameter bounded by Format or Integer, in its generic
+             * definition: checked here by its bounds, formatted in each
+             * instance by its type argument. */
+            bool param = t->kind == NC_TY_PARAM && (t->param_bounds & (NC_PB_FORMAT | NC_PB_INTEGER)) &&
+                         !(sm->s->fmt_display && nc_sema_implements(sm, t, sm->s->fmt_display));
+            bool param_int = param && (t->param_bounds & NC_PB_INTEGER);
+            if (fp->has_prec && !nc_ty_is_float(t)) {
+                nc_diag_error(NC_DIAG(sm), x->span, "E4112", "a precision formats a float, not '%s'", nc_type_name(t));
                 ok = false;
                 continue;
             }
             const char *field = NULL;
-            if (nc_ty_is_integer(t)) {
+            if (param_int || (param && !spec)) {
+                kind = 8; /* placeholder: core.fmt.USER without show */
+                show_arg(sm, a, x, NULL, NULL);
+            } else if (nc_ty_is_integer(t)) {
                 bool wide = nc_ty_bits(nc_ty_repr(t)) == 128;
                 kind = nc_ty_is_signed(t) ? (wide ? 6 : 1) : (wide ? 7 : 2);
                 field = kind == 1 ? "i" : kind == 2 ? "u" : kind == 6 ? "wi" : "wu";
@@ -2490,18 +2577,49 @@ static bool format_call(nc_sema *sm, nc_expr *e, nc_fn_info *fn)
             } else if (nc_ty_is_slice(t) && t->elem == nc_ty_prim(NC_PRIM_U8)) {
                 kind = 5;
                 field = "s";
-            } else if (!display_arg(sm, a, x, t)) {
+            } else if (nc_ty_is_ptr(t)) {
+                kind = 9; /* core.fmt.POINTER: its address */
+                field = "u";
+                nc_expr *ad = new_expr(sm, NC_E_BUILTIN, x->span);
+                ad->u.builtin.kind = NC_BUILTIN_ADDR;
+                ad->u.builtin.operand = x;
+                ad->type = nc_ty_prim(NC_PRIM_USIZE);
+                x = ad;
+            } else if (display_arg(sm, a, x, t)) {
+                kind = 8; /* core.fmt.USER: obj and show are set */
+            } else if (nc_ty_is_enum(t)) {
+                kind = 5; /* the enumerator's name */
+                field = "s";
+                nc_expr *nm = new_expr(sm, NC_E_BUILTIN, x->span);
+                nm->u.builtin.kind = NC_BUILTIN_ENUM_NAME;
+                nm->u.builtin.operand = x;
+                nm->type = nc_ty_slice(sm->s, nc_ty_prim(NC_PRIM_U8), true);
+                x = nm;
+            } else if ((t->kind == NC_TY_OPTIONAL || t->kind == NC_TY_RESULT) && nc_sema_formattable(sm, t)) {
+                kind = 8;
+                const nc_type *targs[2] = {t->elem, t->err};
+                show_arg(sm, a, x, t->kind == NC_TY_OPTIONAL ? "show_opt" : "show_res", targs);
+            } else {
                 nc_diag_error(NC_DIAG(sm), x->span, "E4112", "'%s' cannot format a value of type '%s'", fname, nc_type_name(t));
-                nc_diag_help(NC_DIAG(sm), "integers, floats, bool, str and types implementing `core.fmt.Display` can be "
-                                          "formatted (D-085)");
+                nc_diag_help(NC_DIAG(sm), "integers, floats, bool, str, enums, raw pointers, optionals and results of those, "
+                                          "types implementing `core.fmt.Display` and type parameters bounded by `Format` can be "
+                                          "formatted (D-085, D-089)");
                 ok = false;
                 continue;
-            } else {
-                kind = 8; /* core.fmt.USER: obj and show are set */
             }
             if (field) set_field(sm, a, field, x);
-            if (pieces.data[p].width) {
-                set_field(sm, a, "width", int_const(sm, pieces.data[p].width, nc_ty_prim(NC_PRIM_U8), e->span));
+            if (fp->has_prec) {
+                nc_expr *b = new_expr(sm, NC_E_BOOL, e->span);
+                b->u.bool_lit = true;
+                nc_check_value(sm, &b, NULL);
+                set_field(sm, a, "has_prec", b);
+                if (!fp->prec_arg) set_field(sm, a, "prec", int_const(sm, fp->prec, nc_ty_prim(NC_PRIM_USIZE), e->span));
+            }
+            if (fp->width_arg) {
+                set_field(sm, a, "align", int_const(sm, fp->align, nc_ty_prim(NC_PRIM_U8), e->span));
+                set_field(sm, a, "fill", int_const(sm, (uint8_t)fp->fill, nc_ty_prim(NC_PRIM_U8), e->span));
+            } else if (pieces.data[p].width) {
+                set_field(sm, a, "width", int_const(sm, pieces.data[p].width, nc_ty_prim(NC_PRIM_USIZE), e->span));
                 set_field(sm, a, "align", int_const(sm, pieces.data[p].align, nc_ty_prim(NC_PRIM_U8), e->span));
                 set_field(sm, a, "fill", int_const(sm, (uint8_t)pieces.data[p].fill, nc_ty_prim(NC_PRIM_U8), e->span));
             }
@@ -2675,14 +2793,15 @@ static void variant_method(nc_sema *sm, nc_expr *e, const nc_type *t)
     static const struct { const char *name; nc_builtin kind; int which; } tab[] = {
         {"unwrap", NC_BUILTIN_UNWRAP, 2}, {"or", NC_BUILTIN_OR, 2},          {"is_some", NC_BUILTIN_IS_SOME, 0},
         {"is_none", NC_BUILTIN_IS_NONE, 0}, {"unwrap_err", NC_BUILTIN_UNWRAP_ERR, 1}, {"is_ok", NC_BUILTIN_IS_OK, 1},
-        {"is_err", NC_BUILTIN_IS_ERR, 1},
+        {"is_err", NC_BUILTIN_IS_ERR, 1}, {"as_ref", NC_BUILTIN_AS_REF, 2},
     };
     int k = -1;
     for (int i = 0; i < (int)(sizeof tab / sizeof tab[0]); i++)
         if (strcmp(m, tab[i].name) == 0 && (tab[i].which == 2 || tab[i].which == (int)res)) k = i;
     if (k < 0) {
         nc_diag_error(NC_DIAG(sm), callee->u.member.name_span, "E4084", "'%s' has no method '%s'; it has %s", nc_type_name(t), m,
-                      res ? "`unwrap`, `unwrap_err`, `or`, `is_ok` and `is_err`" : "`unwrap`, `or`, `is_some` and `is_none`");
+                      res ? "`unwrap`, `unwrap_err`, `or`, `is_ok`, `is_err` and `as_ref`"
+                          : "`unwrap`, `or`, `is_some`, `is_none` and `as_ref`");
         for (uint32_t i = 0; i < nargs; i++) nc_check_value(sm, &args[i], NULL);
         fail(e);
         return;
@@ -2701,6 +2820,24 @@ static void variant_method(nc_sema *sm, nc_expr *e, const nc_type *t)
         return;
     }
     nc_expr *base = callee->u.member.base;
+    if (kind == NC_BUILTIN_AS_REF) {
+        /* A shared borrow of the payload (D-089); a reference payload is
+         * copied, as is a void one's absence. */
+        if (root_is_mutable_static(base) && !nc_sema_require_unsafe(sm, base->span, "borrowing a mutable static")) {
+            fail(e);
+            return;
+        }
+        const nc_type *v = nc_ty_is_void(t->elem) || nc_ty_is_ref(t->elem) ? t->elem : nc_ty_ref(sm->s, t->elem, true);
+        const nc_type *rt = res ? nc_ty_result(sm->s, v, nc_ty_is_ref(t->err) ? t->err : nc_ty_ref(sm->s, t->err, true))
+                                : nc_ty_optional(sm->s, v);
+        e->kind = NC_E_BUILTIN;
+        e->u.builtin.kind = kind;
+        e->u.builtin.operand = base;
+        e->u.builtin.value = e->u.builtin.value2 = NULL;
+        e->u.builtin.type = NULL;
+        set_type(e, rt);
+        return;
+    }
     if (kind == NC_BUILTIN_OR) {
         nc_check_value(sm, &args[0], t->elem);
         if (!nc_coerce(sm, &args[0], t->elem, "the default of `or`")) {

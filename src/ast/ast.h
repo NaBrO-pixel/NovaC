@@ -198,6 +198,7 @@ typedef enum nc_builtin {
     NC_BUILTIN_IS_NONE,
     NC_BUILTIN_IS_OK,
     NC_BUILTIN_IS_ERR,
+    NC_BUILTIN_AS_REF,          /* x.as_ref(): optional<const T&> / result<const T&, const E&>, borrowing x (D-089) */
     /* Atomics (F-700, D-070): unsafe operations on a T* (T an integer or raw
      * pointer type) with orderings fixed at compile time; fences are safe. */
     NC_BUILTIN_ATOMIC_LOAD,     /* atomic_load::<T>(p, ord): T */
@@ -209,6 +210,7 @@ typedef enum nc_builtin {
     NC_BUILTIN_PANIC,           /* panic("message"): operand is the string literal; never returns */
     NC_BUILTIN_PTR_READ,        /* ptr_read::<T>(p): a bitwise copy of *p, which keeps its value (D-072) */
     NC_BUILTIN_PTR_WRITE,       /* ptr_write::<T>(p, v): moves v into *p without dropping the old value */
+    NC_BUILTIN_ENUM_NAME,       /* from format arguments only (D-089): the str name of enum value operand, "?" if none */
 } nc_builtin;
 
 /* Memory orderings of the atomic builtins (NOVAC_MEMORY_MODEL.md §8.1). */

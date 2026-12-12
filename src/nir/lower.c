@@ -758,7 +758,8 @@ static nc_operand lower_variant_builtin(lowerer *lx, nc_expr *e)
         return make_variant(lx, e->type, k == NC_BUILTIN_ERR, e->u.builtin.operand ? &v : NULL, e->span);
     }
     /* is_some() and the like only read the tag: they do not consume x. */
-    bool test_only = k == NC_BUILTIN_IS_SOME || k == NC_BUILTIN_IS_NONE || k == NC_BUILTIN_IS_OK || k == NC_BUILTIN_IS_ERR;
+    bool test_only = k == NC_BUILTIN_IS_SOME || k == NC_BUILTIN_IS_NONE || k == NC_BUILTIN_IS_OK || k == NC_BUILTIN_IS_ERR ||
+                     k == NC_BUILTIN_AS_REF;
     nc_place p = test_only ? place_of(lx, e->u.builtin.operand) : variant_place(lx, e->u.builtin.operand);
     nc_operand ok = variant_test(lx, p, e->span);
     const nc_type *b = nc_ty_prim(NC_PRIM_BOOL);
@@ -774,6 +775,47 @@ static nc_operand lower_variant_builtin(lowerer *lx, nc_expr *e)
     case NC_BUILTIN_UNWRAP_ERR:
         emit_assert(lx, ok, false, "unwrap_err() on an `ok`", e->span);
         return variant_payload(lx, p, 1, e->span);
+    case NC_BUILTIN_AS_REF: { /* borrows x's payload: x is neither moved nor copied */
+        nc_local_id res = new_local(lx, e->type, 0, e->span, false);
+        nc_block_id yes = new_block(lx), no = new_block(lx), join = new_block(lx);
+        nc_terminator t = {0};
+        t.kind = NC_TERM_BRANCH;
+        t.cond = ok;
+        t.target = yes;
+        t.other = no;
+        t.span = e->span;
+        terminate(lx, t);
+        for (int which = 0; which < 2; which++) {
+            switch_to(lx, which ? no : yes);
+            const nc_type *pt = which ? (opt ? NULL : p.type->err) : p.type->elem;
+            const nc_type *rt = which ? (opt ? NULL : e->type->err) : e->type->elem;
+            nc_operand v = {0};
+            if (pt && !nc_ty_is_void(pt)) {
+                nc_place f = slice_field(lx, p, (uint32_t)which);
+                if (nc_ty_is_ref(pt)) {
+                    v = op_place(f, e->span);
+                } else {
+                    nc_rvalue rv = {0};
+                    rv.kind = NC_RV_ADDR;
+                    rv.a = op_place(f, e->span);
+                    if (f.base == NC_PLACE_LOCAL) {
+                        bool through_deref = false;
+                        for (uint32_t i = 0; i < f.nprojs; i++)
+                            if (f.projs[i].kind == NC_PROJ_DEREF) through_deref = true;
+                        if (!through_deref) lx->fn->locals[f.id].borrowed = true;
+                    }
+                    v = emit_rv(lx, rt, rv, e->span);
+                }
+            }
+            copy_to(lx, place_local(lx, res),
+                    opt && which ? op_zero(e->type, e->span)
+                                 : make_variant(lx, e->type, which, pt && !nc_ty_is_void(pt) ? &v : NULL, e->span),
+                    e->span);
+            goto_block(lx, join, e->span);
+        }
+        switch_to(lx, join);
+        return op_local(lx, res, e->span);
+    }
     case NC_BUILTIN_OR: {
         nc_operand d = lower_expr(lx, e->u.builtin.value);
         nc_local_id res = new_local(lx, e->type, 0, e->span, false);
@@ -1086,6 +1128,47 @@ static nc_operand lower_unary(lowerer *lx, nc_expr *e)
     }
 }
 
+/* The name of an enum value as a str (D-089): a chain of comparisons, the
+ * first matching enumerator winning; "?" for a value that is none (only
+ * unsafe code can make one). */
+static nc_operand lower_enum_name(lowerer *lx, nc_expr *e)
+{
+    const nc_type *et = e->u.builtin.operand->type, *b = nc_ty_prim(NC_PRIM_BOOL);
+    nc_operand u = emit_cast(lx, NC_CAST_NOP, lower_expr(lx, e->u.builtin.operand), et->en->underlying, e->span);
+    nc_local_id res = new_local(lx, e->type, 0, e->span, false);
+    nc_block_id join = new_block(lx);
+    for (uint32_t i = 0; i <= et->en->nitems; i++) {
+        nc_sym name = i < et->en->nitems ? et->en->items[i].name : nc_intern_cstr(&lx->s->strtab, "?");
+        nc_block_id then_b = 0, else_b = 0;
+        if (i < et->en->nitems) {
+            then_b = new_block(lx);
+            else_b = new_block(lx);
+            nc_terminator t = {0};
+            t.kind = NC_TERM_BRANCH;
+            t.cond = emit_binary(lx, NC_NB_EQ, u, op_const(et->en->items[i].value, et->en->underlying, e->span), b, e->span);
+            t.target = then_b;
+            t.other = else_b;
+            t.span = e->span;
+            terminate(lx, t);
+            switch_to(lx, then_b);
+        }
+        nc_operand o = {0};
+        o.kind = NC_OP_CSTRING;
+        o.str = name;
+        o.type = e->type->slice_ptr;
+        o.span = e->span;
+        nc_rvalue use = {0};
+        use.kind = NC_RV_USE;
+        use.a = make_slice(lx, e->type, o, op_int((int64_t)nc_sym_len(&lx->s->strtab, name), nc_ty_prim(NC_PRIM_USIZE), e->span),
+                           e->span);
+        assign(lx, res, use, e->span);
+        goto_block(lx, join, e->span);
+        if (i < et->en->nitems) switch_to(lx, else_b);
+    }
+    switch_to(lx, join);
+    return op_local(lx, res, e->span);
+}
+
 static nc_operand lower_cond_expr(lowerer *lx, nc_expr *e)
 {
     nc_local_id res = new_local(lx, e->type, 0, e->span, false);
@@ -1336,7 +1419,8 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
             return op_bool(false, e->span);
         }
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_SUB) return lower_slice_sub(lx, e);
-        if (e->u.builtin.kind >= NC_BUILTIN_OK && e->u.builtin.kind <= NC_BUILTIN_IS_ERR) return lower_variant_builtin(lx, e);
+        if (e->u.builtin.kind == NC_BUILTIN_ENUM_NAME) return lower_enum_name(lx, e);
+        if (e->u.builtin.kind >= NC_BUILTIN_OK && e->u.builtin.kind <= NC_BUILTIN_AS_REF) return lower_variant_builtin(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_PTR)
             return op_place(slice_field(lx, place_of(lx, e->u.builtin.operand), 0), e->span);
         nc_operand x = lower_expr(lx, e->u.builtin.operand);
