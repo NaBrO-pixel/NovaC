@@ -120,7 +120,7 @@ static bool check_place(const nc_nir_module *m, const nc_nir_fn *f, const nc_pla
         } else if (pr->kind == NC_PROJ_DEREF) {
             if (nc_ty_is_addr(t) && !nc_ty_is_void(t->elem)) next = t->elem;
         } else if (nc_ty_is_array(t)) {
-            bool ok_index = pr->index_is_const ? pr->index < t->len
+            bool ok_index = pr->index_is_const ? t->len_param || pr->index < t->len
                                                : pr->index_local < f->nlocals &&
                                                      f->locals[pr->index_local].type == nc_ty_prim(NC_PRIM_USIZE);
             if (ok_index) next = t->elem;

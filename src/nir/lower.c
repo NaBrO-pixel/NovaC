@@ -980,9 +980,13 @@ static nc_place lower_place(lowerer *lx, nc_expr *e)
             nc_local_id t = new_local(lx, usize, 0, e->span, false);
             copy_to(lx, place_local(lx, t), ix, e->span);
             uint64_t len = nc_ty_is_array(base.type) ? base.type->len : 0;
-            nc_operand ok = emit_binary(lx, NC_NB_LT, op_local(lx, t, e->span), op_int((int64_t)len, usize, e->span),
-                                        nc_ty_prim(NC_PRIM_BOOL), e->span);
-            emit_assert(lx, ok, true, "index out of bounds", e->u.index.index->span);
+            /* `T[N]` (D-083) exists only in generic definitions, lowered for
+             * analysis and never emitted: its length is unknown there. */
+            if (!(nc_ty_is_array(base.type) && base.type->len_param)) {
+                nc_operand ok = emit_binary(lx, NC_NB_LT, op_local(lx, t, e->span), op_int((int64_t)len, usize, e->span),
+                                            nc_ty_prim(NC_PRIM_BOOL), e->span);
+                emit_assert(lx, ok, true, "index out of bounds", e->u.index.index->span);
+            }
             pr.index_local = t;
         }
         return project(lx, base, pr);
@@ -1281,6 +1285,9 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
     }
     case NC_E_IS: return lower_is(lx, e);
     case NC_E_NAME:
+        /* A constant parameter in a generic definition, lowered for analysis
+         * only: its value is unknown and irrelevant there (D-083). */
+        if (e->binding_kind == NC_BIND_CPARAM) return op_zero(e->type, e->span);
         if (e->binding_kind == NC_BIND_FN) { /* a function as a value */
             nc_operand o = {0};
             o.kind = NC_OP_FNADDR;

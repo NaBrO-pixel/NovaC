@@ -684,7 +684,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     const nc_type *const *targs = sm->pending_targs;
     sm->pending_targs = NULL;
     uint32_t own = 0;
-    for (uint32_t i = 0; i < d->u.fn.gen.n; i++) own += d->u.fn.gen.params[i].kind == NC_GP_TYPE;
+    for (uint32_t i = 0; i < d->u.fn.gen.n; i++) own += d->u.fn.gen.params[i].kind != NC_GP_LIFETIME;
     /* Invalid: the parameters stand for the error type, so that their uses
      * are not reported again. */
     bool tp_error = own && !gen_ok;
@@ -702,7 +702,7 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
         uint32_t k = impl_ntp;
         for (uint32_t i = 0; i < d->u.fn.gen.n; i++) {
             const nc_generic_param *gp = &d->u.fn.gen.params[i];
-            if (gp->kind != NC_GP_TYPE) continue;
+            if (gp->kind == NC_GP_LIFETIME) continue;
             tnames[k] = gp->name;
             tps[k] = tp_error ? nc_ty_error() : targs ? targs[k] : nc_sema_new_param(sm, gp);
             k++;
@@ -1174,7 +1174,7 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
     /* `impl<T: B> Name<T>` (D-065): the type parameters, in scope for the
      * target and every method. */
     uint32_t ntp = 0;
-    for (uint32_t i = 0; i < d->u.impl.gen.n; i++) ntp += d->u.impl.gen.params[i].kind == NC_GP_TYPE;
+    for (uint32_t i = 0; i < d->u.impl.gen.n; i++) ntp += d->u.impl.gen.params[i].kind != NC_GP_LIFETIME;
     nc_sym *tnames = NULL;
     const nc_type **tps = NULL;
     if (ntp) {
@@ -1183,7 +1183,7 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         uint32_t k = 0;
         for (uint32_t i = 0; i < d->u.impl.gen.n; i++) {
             const nc_generic_param *gp = &d->u.impl.gen.params[i];
-            if (gp->kind != NC_GP_TYPE) continue;
+            if (gp->kind == NC_GP_LIFETIME) continue;
             tnames[k] = gp->name;
             tps[k++] = nc_sema_new_param(sm, gp);
         }

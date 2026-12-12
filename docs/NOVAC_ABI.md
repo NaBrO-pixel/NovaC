@@ -249,7 +249,10 @@ that pointer is not detected; such a call is undefined behaviour.
   `S` slice, each followed by `K` when the pointee is const, then the
   element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
   `F` function pointer (`FC` with `@callconv(c)`), its result and
-  parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`.
+  parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`. A
+  constant argument (D-083) is `L`, its type's code, its value (`n` before
+  a negative one; `1`/`0` for a bool) and `E`: `times::<3>` with
+  `constexpr i32 K` → `...M5timesIL3i323EE`.
   Instances have `linkonce_odr` linkage in a COMDAT group of their own
   name (D-065), so objects that compile the same instance share one. A
   method of a generic impl's instance is mangled through its owner's code:

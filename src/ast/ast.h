@@ -255,6 +255,7 @@ typedef enum nc_binding_kind {
     NC_BIND_FN,     /* struct nc_fn_info* */
     NC_BIND_STATIC, /* struct nc_static_info* */
     NC_BIND_FIELD,  /* MEMBER: binding holds the field index (uintptr_t) */
+    NC_BIND_CPARAM, /* a constant generic parameter in its generic definition (const nc_type*, D-083) */
 } nc_binding_kind;
 
 struct nc_expr {

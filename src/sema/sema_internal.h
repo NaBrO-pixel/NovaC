@@ -269,6 +269,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
 /* Give an untyped constant its default type (i32 / f64). */
 void nc_default_untyped(nc_sema *sm, nc_expr **slot);
 bool nc_const_has_fn_addr(const nc_expr *e);
+bool nc_sema_mentions_cparam(const nc_expr *e);
 /* Check a `bool` condition (E4020). */
 void nc_check_condition(nc_sema *sm, nc_expr **slot);
 /* Check an initialiser for a value of type `t`: an expression, or a list

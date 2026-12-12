@@ -690,7 +690,37 @@ static const nc_type *check_name(nc_sema *sm, nc_expr *e)
         e->binding = v;
         return set_type(e, v->type);
     }
+    /* A constant generic parameter (D-083): its value in an instance, an
+     * unknown value of its type in the generic definition. */
+    for (uint32_t i = 0; i < sm->ntp; i++)
+        if (sm->tp_names[i] == e->u.name && nc_ty_is_const_param(sm->tp_types[i])) {
+            const nc_type *p = sm->tp_types[i];
+            if (p->kind == NC_TY_VALUE) {
+                e->cval = p->cv;
+            } else {
+                e->binding_kind = NC_BIND_CPARAM;
+                e->binding = (void *)p;
+            }
+            return set_type(e, p->elem);
+        }
     return check_module_name(sm, e);
+}
+
+/* Does e use a constant generic parameter of its generic definition? */
+bool nc_sema_mentions_cparam(const nc_expr *e)
+{
+    if (!e) return false;
+    switch (e->kind) {
+    case NC_E_NAME: return e->binding_kind == NC_BIND_CPARAM;
+    case NC_E_UNARY: return nc_sema_mentions_cparam(e->u.unary.operand);
+    case NC_E_BINARY: return nc_sema_mentions_cparam(e->u.binary.lhs) || nc_sema_mentions_cparam(e->u.binary.rhs);
+    case NC_E_CONVERT:
+    case NC_E_IMPLICIT: return nc_sema_mentions_cparam(e->u.convert.operand);
+    case NC_E_COND:
+        return nc_sema_mentions_cparam(e->u.cond.cond) || nc_sema_mentions_cparam(e->u.cond.then_e) ||
+               nc_sema_mentions_cparam(e->u.cond.else_e);
+    default: return false;
+    }
 }
 
 /* The type a NAME denotes if it names a type rather than a value
@@ -879,7 +909,7 @@ static const nc_type *index_access(nc_sema *sm, nc_expr *e, const nc_type *bt)
         return fail(e);
     }
     nc_expr *ix = e->u.index.index;
-    if (ok && ix->cval.kind == NC_CV_INT && ix->cval.mag >= bt->len) {
+    if (ok && ix->cval.kind == NC_CV_INT && !bt->len_param && ix->cval.mag >= bt->len) {
         nc_diag_error(NC_DIAG(sm), ix->span, "E5040", "index %llu is out of bounds for an array of length %llu",
                       (unsigned long long)ix->cval.mag, (unsigned long long)bt->len);
         return fail(e);
@@ -1143,6 +1173,11 @@ static nc_expr *check_member_init(nc_sema *sm, nc_init *v, const nc_type *t, con
 
 static nc_expr *check_array_list(nc_sema *sm, nc_init *in, const nc_type *t, const char *what)
 {
+    if (in->nitems && t->len_param) { /* D-083 */
+        nc_diag_error(NC_DIAG(sm), in->span, "E9001", "only `{}` initialises an array whose length is a constant parameter "
+                      "in this version (D-083)");
+        return NULL;
+    }
     if (in->nitems) {
         if (t->len > NC_MAX_LIST_ELEMS - sm->list_elems) {
             nc_diag_error(NC_DIAG(sm), in->span, "E9005",

@@ -29,7 +29,8 @@ typedef enum nc_type_kind {
     NC_TY_UNTYPED_INT,
     NC_TY_UNTYPED_FLOAT,
     NC_TY_NULL,          /* `null` until context gives it a pointer type */
-    NC_TY_PARAM,         /* a type parameter while its generic definition is checked (D-061) */
+    NC_TY_PARAM,         /* a type parameter while its generic definition is checked (D-061); with elem, a constant one (D-083) */
+    NC_TY_VALUE,         /* a constant generic argument (D-083): elem = its type, cv = its value; interned */
     NC_TY_ERROR,
 } nc_type_kind;
 
@@ -57,6 +58,8 @@ struct nc_type {
     struct nc_iface *const *bounds; /* PARAM: its interface bounds */
     uint32_t nbounds;               /* PARAM */
     uint8_t param_bounds;           /* PARAM: NC_PB_COPY (Copy or Integer), NC_PB_INTEGER (D-069) */
+    nc_cval cv;                     /* VALUE */
+    const nc_type *len_param;       /* ARRAY: `T[N]` with N a constant parameter (len 0), D-083 */
 };
 
 typedef struct nc_field {
@@ -104,6 +107,7 @@ struct nc_aggregate {
     nc_decl *pristine;            /* generic: the declaration as parsed */
     struct { nc_aggregate **data; size_t len, cap; } instances; /* generic */
     nc_aggregate *generic;        /* instance: the generic one */
+    nc_span inst_site;            /* instance: where it was first named, for notes */
     void *home;                   /* the module that declares it (struct nc_sema *, D-063) */
 };
 
@@ -136,6 +140,12 @@ const nc_type *nc_ty_null(void);
 const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_const);
 const nc_type *nc_ty_ref(nc_session *s, const nc_type *referent, bool shared);
 const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len);
+/* `T[N]` in a generic definition, N a constant parameter (D-083). */
+const nc_type *nc_ty_array_param(nc_session *s, const nc_type *elem, const nc_type *len_param);
+/* A constant generic argument of type ty (D-083). */
+const nc_type *nc_ty_value(nc_session *s, const nc_type *ty, nc_cval v);
+/* A constant generic parameter (PARAM with elem) or argument (VALUE). */
+bool nc_ty_is_const_param(const nc_type *t);
 /* `slice<T>` / `slice<const T>`; `str` is slice<const u8>. */
 const nc_type *nc_ty_slice(nc_session *s, const nc_type *elem, bool shared);
 bool nc_ty_is_slice(const nc_type *t);

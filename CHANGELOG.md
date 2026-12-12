@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — constant generic parameters (Phase 6, F-520, D-083)
+
+- `constexpr usize N` on functions, methods, generic types and impls:
+  `len<T, constexpr usize N>(const T[N]& a)`, `Buf<i32, 4>`,
+  `times::<3>(x)`, `flag::<true>()`.
+
 ### Added — type arguments holding references (Phase 6, F-519, D-082)
 
 - `id(&x)`, `Pair<const i32&, u8>`, `id::<i32&>(&mut w)`, borrow-checked

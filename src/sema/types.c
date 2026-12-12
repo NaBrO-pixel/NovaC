@@ -1,19 +1,20 @@
 #include "sema/types.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static const nc_type prims[NC_PRIM_COUNT] = {
-#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL, NULL, 0, false}
+#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
     P(NC_PRIM_I128, "i128"), P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"),
     P(NC_PRIM_U32, "u32"), P(NC_PRIM_U64, "u64"), P(NC_PRIM_U128, "u128"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
-static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
-static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
-static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
-static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false};
+static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
+static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
+static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
+static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
 
 const nc_type *nc_ty_prim(nc_prim p) { return &prims[p]; }
 const nc_type *nc_ty_untyped_int(void) { return &untyped_int; }
@@ -105,7 +106,7 @@ const nc_type *nc_ty_slice(nc_session *s, const nc_type *elem, bool shared)
 const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len)
 {
     for (const nc_type *t = s->types; t; t = t->next)
-        if (t->kind == NC_TY_ARRAY && t->elem == elem && t->len == len) return t;
+        if (t->kind == NC_TY_ARRAY && t->elem == elem && t->len == len && !t->len_param) return t;
     nc_type *t = new_type(s, NC_TY_ARRAY);
     t->elem = elem;
     t->len = len;
@@ -113,6 +114,48 @@ const nc_type *nc_ty_array(nc_session *s, const nc_type *elem, uint64_t len)
     t->next = s->types;
     s->types = t;
     return t;
+}
+
+const nc_type *nc_ty_array_param(nc_session *s, const nc_type *elem, const nc_type *len_param)
+{
+    for (const nc_type *t = s->types; t; t = t->next)
+        if (t->kind == NC_TY_ARRAY && t->elem == elem && t->len_param == len_param) return t;
+    nc_type *t = new_type(s, NC_TY_ARRAY);
+    t->elem = elem;
+    t->len_param = len_param;
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s[%s]", nc_type_name(elem), nc_type_name(len_param));
+    t->name = nc_arena_strndup(&s->arena, buf, strlen(buf));
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
+const nc_type *nc_ty_value(nc_session *s, const nc_type *ty, nc_cval v)
+{
+    for (const nc_type *t = s->types; t; t = t->next)
+        if (t->kind == NC_TY_VALUE && t->elem == ty && t->cv.kind == v.kind && t->cv.neg == v.neg && t->cv.mag == v.mag &&
+            t->cv.b == v.b)
+            return t;
+    nc_type *t = new_type(s, NC_TY_VALUE);
+    t->elem = ty;
+    t->cv = v;
+    char buf[64];
+    if (v.kind == NC_CV_BOOL) {
+        snprintf(buf, sizeof buf, "%s", v.b ? "true" : "false");
+    } else {
+        char digits[48];
+        snprintf(buf, sizeof buf, "%s%s", v.neg ? "-" : "", nc_u128_str(v.mag, digits));
+    }
+    t->name = nc_arena_strndup(&s->arena, buf, strlen(buf));
+    t->next = s->types;
+    s->types = t;
+    return t;
+}
+
+bool nc_ty_is_const_param(const nc_type *t)
+{
+    return t && ((t->kind == NC_TY_PARAM && t->elem) || t->kind == NC_TY_VALUE);
 }
 
 nc_type *nc_ty_new_aggregate(nc_session *s, nc_aggregate *agg)
@@ -363,8 +406,8 @@ bool nc_ty_has_param(const nc_type *t)
     case NC_TY_PTR:
     case NC_TY_REF:
     case NC_TY_SLICE:
-    case NC_TY_ARRAY:
     case NC_TY_OPTIONAL: return nc_ty_has_param(t->elem);
+    case NC_TY_ARRAY: return t->len_param || nc_ty_has_param(t->elem);
     case NC_TY_RESULT: return nc_ty_has_param(t->elem) || nc_ty_has_param(t->err);
     case NC_TY_FN:
         if (nc_ty_has_param(t->elem)) return true;

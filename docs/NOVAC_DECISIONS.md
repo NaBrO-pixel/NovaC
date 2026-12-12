@@ -2184,6 +2184,44 @@ function that forwards to `spawn` must state `Owned` too. Tests:
 
 ---
 
+## D-083 — Constant generic parameters
+
+**Status:** Accepted (Phase 6, part of F-510).
+
+**Context.** Fixed-capacity containers and functions over arrays of any
+length (`Ring<T, 16>`, `len(&a)`) need a value as a generic argument. The
+parser already accepted `constexpr usize N` and `f::<4>` (E9001 in sema).
+
+**Alternatives.** (1) Integer and bool parameters whose arguments are
+constant expressions, represented as interned "value" type arguments so
+that instances are deduplicated by value; in the generic definition N is
+an unknown constant and `T[N]` a symbolic array type. (2) Also allow
+lengths computed from N (`T[N + 1]`) in definitions: needs symbolic
+expressions in types and their equality, a large addition for little
+gain now. (3) Pass lengths at run time (slices): already available, but
+does not give fixed-size storage.
+
+**Decision.** (1).
+- `constexpr T N` with T an integer type or `bool` (E4104 otherwise),
+  on functions, methods, generic types and impls, in any order with type
+  parameters.
+- An argument is a literal, `(expr)`, `true`/`false` or a constant's
+  name (`SIZE`, `m.SIZE`, or N of an enclosing generic body), converted
+  to the parameter's type (E4001, E4041) and required constant (E4089).
+  N is also inferred from an array argument's length.
+- In an instance N is a constant; in the definition its value is
+  unknown, `T[N]` is an array of unknown length that only N names
+  (`T[N + 1]` is E9001), indexed without a bounds check of its own and
+  initialised only with `{}` (E9001). The instance is checked in full, so
+  `Buf<i32, 0>` reports the zero-length array there (E4089, with a note).
+- Mangled as `L<type><value>E` (NOVAC_ABI.md §7).
+
+**Consequences.** Lengths derived from N and array initialiser lists
+of length N stay planned. Tests: `tests/run/const_generics.nc`
+(with `tests/run/mods/fixed/ring.nc`), `tests/diag/const_generics.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

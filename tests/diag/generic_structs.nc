@@ -7,7 +7,7 @@ interface Show { i32 show(const Self& self); }
 struct Pair<A, B> { A first; B second; }
 struct Shown<T: Show> { T v; }
 struct Mixed<'a, T> { const T&'a r; }                  // valid since D-077
-struct CParam<constexpr usize N> { i32 x; }            // ERROR E9001
+struct CParam<constexpr usize N> { i32 x; }            // valid since D-083
 struct Dup<T, T> { T a; }                              // ERROR E3002
 struct Inf<T> { Inf<T> inner; }                        // ERROR E4080
 struct Unk<T> { Nope<T> n; }                           // ERROR E3001

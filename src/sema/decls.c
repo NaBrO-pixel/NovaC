@@ -314,7 +314,7 @@ void nc_sema_collect(nc_sema *sm)
             agg->is_union = d->kind == NC_D_UNION;
             agg->home = sm;
             agg->opaque = d->u.agg.opaque;
-            for (uint32_t k = 0; k < d->u.agg.gen.n; k++) agg->ntparams += d->u.agg.gen.params[k].kind == NC_GP_TYPE;
+            for (uint32_t k = 0; k < d->u.agg.gen.n; k++) agg->ntparams += d->u.agg.gen.params[k].kind != NC_GP_LIFETIME;
             if (agg->ntparams) { /* D-062 */
                 agg->is_generic = true;
                 agg->pristine = nc_ast_clone_decl(&sm->s->arena, d);
@@ -421,6 +421,14 @@ static const nc_type *array_type(nc_sema *sm, const nc_type_expr *te, bool *is_c
     nc_check_value(sm, &len, usize);
     bool ok = nc_coerce(sm, &len, usize, "an array length");
     if (nc_ty_is_error(elem) || !ok || nc_ty_is_error(len->type)) return nc_ty_error();
+    /* `T[N]` in a generic definition (D-083): N a constant parameter. */
+    const nc_expr *bare = len->kind == NC_E_IMPLICIT ? len->u.convert.operand : len;
+    if (bare->kind == NC_E_NAME && bare->binding_kind == NC_BIND_CPARAM) return nc_ty_array_param(sm->s, elem, bare->binding);
+    if (len->cval.kind != NC_CV_INT && nc_sema_mentions_cparam(len)) {
+        nc_diag_error(NC_DIAG(sm), len->span, "E9001", "an array length computed from a constant parameter is not "
+                      "implemented in this version; use the parameter itself, as in `T[N]` (D-083)");
+        return nc_ty_error();
+    }
     if (len->cval.kind != NC_CV_INT) {
         nc_diag_error(NC_DIAG(sm), len->span, "E4089", "an array length must be a constant expression");
         return nc_ty_error();
@@ -511,10 +519,10 @@ bool nc_sema_check_generics(nc_sema *sm, const nc_generics *g, const char *what,
 {
     for (uint32_t i = 0; i < g->n; i++) {
         const nc_generic_param *gp = &g->params[i];
-        if (gp->kind == NC_GP_TYPE && types_ok) {
+        if (gp->kind != NC_GP_LIFETIME && types_ok) {
             for (uint32_t k = 0; k < i; k++)
-                if (g->params[k].kind == NC_GP_TYPE && g->params[k].name == gp->name) {
-                    nc_diag_error(NC_DIAG(sm), gp->span, "E3002", "duplicate type parameter '%s'", nc_sema_sym(sm, gp->name));
+                if (g->params[k].kind != NC_GP_LIFETIME && g->params[k].name == gp->name) {
+                    nc_diag_error(NC_DIAG(sm), gp->span, "E3002", "duplicate generic parameter '%s'", nc_sema_sym(sm, gp->name));
                     return false;
                 }
             continue;
@@ -740,6 +748,10 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
             if (!te->u.path.args[i].lifetime) only_lifetimes = false;
         for (uint32_t i = 0; i < sm->ntp; i++)
             if (sm->tp_names[i] == p->parts[0]) {
+                if (nc_ty_is_const_param(sm->tp_types[i])) {
+                    nc_diag_error(NC_DIAG(sm), te->span, "E4083", "'%s' is a constant parameter, not a type", first);
+                    return nc_ty_error();
+                }
                 if (te->u.path.nargs) {
                     nc_diag_error(NC_DIAG(sm), te->span, "E4104", "type parameter '%s' takes no arguments", first);
                     return nc_ty_error();
@@ -894,6 +906,8 @@ static void complete_aggregate(nc_sema *sm, nc_aggregate *agg)
     sm->ntp = outer_ntp;
     if (failed) {
         agg->state = NC_LAYOUT_FAILED;
+        if (agg->generic && agg->inst_site.hi && !nc_ty_has_param(agg->type))
+            nc_diag_note(NC_DIAG(sm), agg->inst_site, "in the instance '%s' requested here", nc_type_name(agg->type));
         return;
     }
     uint64_t offset = 0, align = 1;

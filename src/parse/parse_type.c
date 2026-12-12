@@ -92,6 +92,10 @@ bool nc_parse_generic_args(nc_parser *p, nc_generic_arg **out, uint32_t *n)
                 a.expr = nc_p_expr(p, NC_E_INT, t->span);
                 a.expr->u.int_lit.value = t->v.i.value;
                 a.expr->u.int_lit.suffix = t->v.i.suffix;
+            } else if (nc_p_at(p, NC_T_KW_TRUE) || nc_p_at(p, NC_T_KW_FALSE)) {
+                const nc_token *t = nc_p_advance(p);
+                a.expr = nc_p_expr(p, NC_E_BOOL, t->span);
+                a.expr->u.bool_lit = t->kind == NC_T_KW_TRUE;
             } else if (nc_p_at(p, NC_T_LPAREN)) {
                 nc_p_advance(p);
                 a.expr = nc_parse_expr(p);

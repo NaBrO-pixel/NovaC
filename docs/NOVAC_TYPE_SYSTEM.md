@@ -563,8 +563,19 @@ A type argument may hold references (D-082): `id(&x)`,
 borrow-checked as concrete code, and its result borrows from every
 parameter holding references.
 
-Planned: constant parameters (`constexpr usize N`, E9001), operator
-interfaces.
+Constant parameters (D-083), `constexpr usize N`, of an integer type or
+`bool`: `usize len<T, constexpr usize N>(const T[N]& a)`,
+`struct Buf<T, constexpr usize N> { T[N] items; }`. An argument is a
+literal, `(expr)`, `true`/`false` or a constant's name, converted to the
+parameter's type and evaluated at compile time; `Buf<i32, 3>` and
+`Buf<i32, (1 + 2)>` are one instance. N is inferred from an array's
+length (`len(&a)`). In the body N is a constant of its type; in the
+generic definition its value is unknown, so an array length is N itself
+(`T[N + 1]` is E9001) and a `T[N]` is initialised only with `{}` (E9001).
+A constant given for a type parameter, or a type for a constant one, is
+E4101; N used as a type is E4083.
+
+Planned: operator interfaces.
 
 ### 7.1 Interfaces (Provisional, D-033)
 

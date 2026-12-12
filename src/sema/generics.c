@@ -52,9 +52,12 @@ static void collect_params(const nc_type *t, const nc_type **out, uint32_t *n)
             if (out[i] == t) return;
         if (*n < 16) out[(*n)++] = t;
         return;
+    case NC_TY_ARRAY:
+        if (t->len_param) collect_params(t->len_param, out, n);
+        collect_params(t->elem, out, n);
+        return;
     case NC_TY_PTR:
     case NC_TY_REF:
-    case NC_TY_ARRAY:
     case NC_TY_OPTIONAL: collect_params(t->elem, out, n); return;
     case NC_TY_SLICE: collect_params(t->slice_ptr->elem, out, n); return;
     case NC_TY_RESULT:
@@ -141,7 +144,14 @@ const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const
     case NC_TY_PTR: return nc_ty_ptr(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
     case NC_TY_REF: return nc_ty_ref(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
     case NC_TY_SLICE: return nc_ty_slice(s, nc_sema_subst(sm, t->elem, from, to, n), t->pointee_const);
-    case NC_TY_ARRAY: return nc_ty_array(s, nc_sema_subst(sm, t->elem, from, to, n), t->len);
+    case NC_TY_ARRAY: {
+        const nc_type *e = nc_sema_subst(sm, t->elem, from, to, n);
+        if (!t->len_param) return nc_ty_array(s, e, t->len);
+        const nc_type *l = nc_sema_subst(sm, t->len_param, from, to, n);
+        if (nc_ty_is_error(e) || nc_ty_is_error(l)) return nc_ty_error();
+        if (l->kind == NC_TY_VALUE) return nc_ty_array(s, e, (uint64_t)l->cv.mag); /* a length of 0 is reported by the instance */
+        return nc_ty_array_param(s, e, l);
+    }
     case NC_TY_OPTIONAL: return nc_ty_optional(s, nc_sema_subst(sm, t->elem, from, to, n));
     case NC_TY_RESULT:
         return nc_ty_result(s, nc_sema_subst(sm, t->elem, from, to, n), nc_sema_subst(sm, t->err, from, to, n));
@@ -172,11 +182,25 @@ const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const
 
 /* Binds the parameters `from` that `pat` uses to the parts of `act`.
  * With `defaults`, untyped literals count as i32 / f64. */
+static nc_session *unify_s; /* for unify(): the session that interns constant arguments */
+
 static void unify(const nc_type *pat, const nc_type *act, const nc_type *const *from, const nc_type **out, uint32_t n,
                   bool defaults)
 {
     if (!act || nc_ty_is_error(act)) return;
+    /* `T[N]` against `i32[4]`: N is 4 (D-083). */
+    if (pat->kind == NC_TY_ARRAY && pat->len_param && act->kind == NC_TY_ARRAY) {
+        const nc_type *len = act->len_param;
+        if (!len) {
+            nc_cval v = {.kind = NC_CV_INT, .mag = act->len};
+            len = nc_ty_value(unify_s, pat->len_param->elem ? pat->len_param->elem : nc_ty_prim(NC_PRIM_USIZE), v);
+        }
+        unify(pat->len_param, len, from, out, n, defaults);
+        unify(pat->elem, act->elem, from, out, n, defaults);
+        return;
+    }
     if (pat->kind == NC_TY_PARAM) {
+        if ((pat->elem != NULL) != nc_ty_is_const_param(act)) return; /* a value for a type, or the reverse */
         if (act->kind == NC_TY_UNTYPED_INT) act = defaults ? nc_ty_prim(NC_PRIM_I32) : NULL;
         else if (act->kind == NC_TY_UNTYPED_FLOAT) act = defaults ? nc_ty_prim(NC_PRIM_F64) : NULL;
         else if (act->kind == NC_TY_NULL) act = NULL;
@@ -227,6 +251,7 @@ bool nc_sema_match_target(nc_sema *sm, const nc_type *p, const nc_type *t, const
                           const nc_type **out)
 {
     for (uint32_t k = 0; k < n; k++) out[k] = NULL;
+    unify_s = sm->s;
     unify(p, t, params, out, n, false);
     for (uint32_t k = 0; k < n; k++)
         if (!out[k]) return false;
@@ -266,7 +291,16 @@ static void code(sbuf *b, const nc_type *t)
     case NC_TY_PTR: put(b, "P%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
     case NC_TY_REF: put(b, "R%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
     case NC_TY_SLICE: put(b, "S%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
-    case NC_TY_ARRAY: put(b, "A%llu_", (unsigned long long)t->len); code(b, t->elem); return;
+    case NC_TY_ARRAY:
+        if (t->len_param) put(b, "A%s_", nc_type_name(t->len_param)); /* generic definitions only, never emitted */
+        else put(b, "A%llu_", (unsigned long long)t->len);
+        code(b, t->elem);
+        return;
+    case NC_TY_VALUE: /* a constant argument (D-083): L<type><value>E, n for negative */
+        put(b, "L");
+        code(b, t->elem);
+        put(b, "%s%sE", t->cv.neg ? "n" : "", t->cv.kind == NC_CV_BOOL ? (t->cv.b ? "1" : "0") : nc_type_name(t) + t->cv.neg);
+        return;
     case NC_TY_OPTIONAL: put(b, "O"); code(b, t->elem); return;
     case NC_TY_RESULT: put(b, "Q"); code(b, t->elem); code(b, t->err); return;
     case NC_TY_FN:
@@ -291,6 +325,76 @@ static void code(sbuf *b, const nc_type *t)
         return;
     }
     }
+}
+
+/* ---- constant parameters (D-083) ----------------------------------------------------------- */
+
+static bool is_cparam(const nc_type *p) { return p && p->kind == NC_TY_PARAM && p->elem; }
+
+/* An explicit generic argument for the parameter p (NULL past the end):
+ * a type, or for a constant parameter a constant expression of its type,
+ * a literal, `(expr)` or a name (`N`, `SIZE`, `m.SIZE`). */
+static const nc_type *resolve_garg(nc_sema *sm, const nc_type *p, const nc_generic_arg *a, const char *fname)
+{
+    if (is_cparam(p)) {
+        nc_expr *ex = a->expr;
+        if (!ex) {
+            const nc_type_expr *te = a->type;
+            if (te->kind != NC_TE_PATH || te->u.path.nargs || te->is_const) {
+                nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' of '%s' is a constant parameter; give it a %s value, as in `<4>`",
+                              p->name, fname, nc_type_name(p->elem));
+                return nc_ty_error();
+            }
+            const nc_path *path = &te->u.path.path;
+            ex = nc_arena_alloc(&sm->s->arena, sizeof *ex);
+            ex->kind = NC_E_NAME;
+            ex->span = te->span;
+            ex->u.name = path->parts[0];
+            for (uint32_t i = 1; i < path->count; i++) {
+                nc_expr *m = nc_arena_alloc(&sm->s->arena, sizeof *m);
+                m->kind = NC_E_MEMBER;
+                m->span = te->span;
+                m->u.member.base = ex;
+                m->u.member.name = path->parts[i];
+                m->u.member.name_span = te->span;
+                ex = m;
+            }
+        }
+        char what[128];
+        snprintf(what, sizeof what, "the constant argument '%s' of '%s'", p->name, fname);
+        nc_check_value(sm, &ex, p->elem);
+        if (nc_ty_is_error(ex->type) || !nc_coerce(sm, &ex, p->elem, what)) return nc_ty_error();
+        const nc_expr *bare = ex->kind == NC_E_IMPLICIT ? ex->u.convert.operand : ex;
+        if (bare->kind == NC_E_NAME && bare->binding_kind == NC_BIND_CPARAM) return bare->binding; /* in a generic body */
+        if (ex->cval.kind != NC_CV_INT && ex->cval.kind != NC_CV_BOOL) {
+            nc_diag_error(NC_DIAG(sm), ex->span, "E4089", "%s must be a constant expression", what);
+            return nc_ty_error();
+        }
+        return nc_ty_value(sm->s, p->elem, ex->cval);
+    }
+    if (a->expr) {
+        nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes a type here, not a value", fname);
+        return nc_ty_error();
+    }
+    bool c, allowed = sm->allow_ref;
+    sm->allow_ref = true; /* `f::<const T&>`: lifetimes are inferred, as for a local (D-082) */
+    const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+    sm->allow_ref = allowed;
+    return t;
+}
+
+/* An argument of the right kind for p: a value for a constant parameter,
+ * a type for a type parameter. */
+static bool targ_kind_ok(nc_sema *sm, const nc_type *p, const nc_type *t, const char *fname, nc_span span)
+{
+    if (nc_ty_is_error(t)) return false;
+    if (is_cparam(p) == nc_ty_is_const_param(t)) return true;
+    if (is_cparam(p))
+        nc_diag_error(NC_DIAG(sm), span, "E4101", "'%s' of '%s' is a constant parameter; give it a %s value, not the type '%s'",
+                      p->name, fname, nc_type_name(p->elem), nc_type_name(t));
+    else
+        nc_diag_error(NC_DIAG(sm), span, "E4101", "'%s' of '%s' is a type parameter, not a constant", p->name, fname);
+    return false;
 }
 
 /* ---- instances ----------------------------------------------------------------------------- */
@@ -397,7 +501,7 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
 {
     const char *pname = nc_sema_sym(sm, g->tnames[i]);
     const char *fname = nc_sema_sym(sm, g->decl->u.fn.name);
-    if (nc_ty_is_error(t)) return false;
+    if (!targ_kind_ok(sm, g->targs[i], t, fname, span)) return false;
     if (nc_ty_is_void(t)) {
         nc_diag_error(NC_DIAG(sm), span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, fname);
         return false;
@@ -441,15 +545,7 @@ static nc_fn_info *generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc
         for (uint32_t i = 0; i < ngargs; i++) {
             const nc_generic_arg *a = &gargs[i];
             if (a->lifetime) continue; /* lifetimes are inferred */
-            if (!a->type) {
-                nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments, not values", fname);
-                ok = false;
-                continue;
-            }
-            bool c, allowed = sm->allow_ref;
-            sm->allow_ref = true; /* `f::<const T&>`: lifetimes are inferred, as for a local (D-082) */
-            const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
-            sm->allow_ref = allowed;
+            const nc_type *t = resolve_garg(sm, k < n ? g->targs[k] : NULL, a, fname);
             if (k < n) targs[k] = t;
             if (nc_ty_is_error(t)) ok = false;
             k++;
@@ -476,6 +572,7 @@ static nc_fn_info *generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc
         nc_check_value(sm, &e->u.call.args[i], pt);
     }
     if (!explicit_args) {
+        unify_s = sm->s;
         for (int pass = 0; pass < 2; pass++)
             for (uint32_t i = 0; i < e->u.call.nargs && i < g->nparams; i++)
                 unify(g->params[i], e->u.call.args[i]->type, g->targs, targs, n, pass == 1);
@@ -558,15 +655,7 @@ nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *cal
     for (uint32_t i = 0; i < callee->u.generic.nargs; i++) {
         const nc_generic_arg *a = &callee->u.generic.args[i];
         if (a->lifetime) continue;
-        if (!a->type) {
-            nc_diag_error(NC_DIAG(sm), a->span, "E4101", "'%s' takes type arguments, not values", fname);
-            ok = false;
-            continue;
-        }
-        bool c, allowed = sm->allow_ref;
-        sm->allow_ref = true; /* lifetimes are inferred (D-082) */
-        const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
-        sm->allow_ref = allowed;
+        const nc_type *t = resolve_garg(sm, k < n ? g->targs[k] : NULL, a, fname);
         if (k < n) targs[k] = t;
         if (nc_ty_is_error(t)) ok = false;
         k++;
@@ -777,6 +866,18 @@ void nc_sema_check_ifaces(nc_sema *sm)
 const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
 {
     nc_type *pt = nc_ty_new_param(sm->s, nc_sema_sym(sm, gp->name));
+    if (gp->kind == NC_GP_CONST) { /* `constexpr usize N` (D-083): an integer or bool */
+        bool c;
+        const nc_type *vt = nc_sema_resolve_type(sm, gp->type, &c);
+        if (!nc_ty_is_error(vt) && !nc_ty_is_integer(vt) && !nc_ty_is_bool(vt)) {
+            nc_diag_error(NC_DIAG(sm), gp->type->span, "E4104", "a constant parameter is an integer or a bool, not '%s'",
+                          nc_type_name(vt));
+            vt = nc_ty_error();
+        }
+        if (nc_ty_is_error(vt)) return nc_ty_error();
+        pt->elem = vt;
+        return pt;
+    }
     if (gp->nbounds) {
         nc_iface **bounds = nc_arena_alloc(&sm->s->arena, gp->nbounds * sizeof *bounds);
         for (uint32_t b = 0; b < gp->nbounds; b++) {
@@ -805,7 +906,7 @@ static void agg_params(nc_sema *sm, nc_aggregate *g)
     uint32_t k = 0;
     for (uint32_t i = 0; i < gen->n; i++) {
         const nc_generic_param *gp = &gen->params[i];
-        if (gp->kind != NC_GP_TYPE) continue;
+        if (gp->kind == NC_GP_LIFETIME) continue;
         g->tnames[k] = gp->name;
         g->targs[k++] = nc_sema_new_param(sm, gp);
     }
@@ -853,8 +954,8 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
     uint32_t want_lts = 0;
     for (uint32_t i = 0; i < g->decl->u.agg.gen.n; i++) want_lts += g->decl->u.agg.gen.params[i].kind == NC_GP_LIFETIME;
     uint32_t nlts = 0, anylts = 0;
-    while (nlts < te->u.path.nargs && !te->u.path.args[nlts].type) nlts++;
-    for (uint32_t i = 0; i < te->u.path.nargs; i++) anylts += !te->u.path.args[i].type;
+    while (nlts < te->u.path.nargs && te->u.path.args[nlts].lifetime) nlts++;
+    for (uint32_t i = 0; i < te->u.path.nargs; i++) anylts += te->u.path.args[i].lifetime != 0;
     if (anylts > nlts) {
         ok = false; /* reported below, as misplaced */
     } else if (nlts == 0 && want_lts) {
@@ -874,13 +975,20 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
     }
     for (uint32_t i = nlts; i < te->u.path.nargs; i++) {
         const nc_generic_arg *a = &te->u.path.args[i];
-        if (!a->type) {
+        if (a->lifetime) {
             nc_diag_error(NC_DIAG(sm), a->span, "E4101", "lifetime arguments of '%s' come before its type arguments", gname);
             ok = false;
             continue;
         }
-        bool c;
-        const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+        const nc_type *t;
+        if (k < g->ntparams && is_cparam(g->targs[k])) {
+            t = resolve_garg(sm, g->targs[k], a, gname);
+        } else if (a->expr) {
+            t = resolve_garg(sm, NULL, a, gname);
+        } else {
+            bool c;
+            t = nc_sema_resolve_type(sm, a->type, &c);
+        }
         if (k < g->ntparams) targs[k] = t;
         if (nc_ty_is_error(t)) ok = false;
         k++;
@@ -893,6 +1001,10 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
     for (uint32_t i = 0; ok && i < g->ntparams; i++) {
         const nc_type *t = targs[i];
         const char *pname = nc_sema_sym(sm, g->tnames[i]);
+        if (!targ_kind_ok(sm, g->targs[i], t, gname, te->span)) {
+            ok = false;
+            break;
+        }
         if (nc_ty_is_void(t)) {
             nc_diag_error(NC_DIAG(sm), te->span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, gname);
             ok = false;
@@ -905,6 +1017,7 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
             }
     }
     const nc_type *r = ok ? agg_instance(sm, g, targs) : nc_ty_error();
+    if (ok && !r->agg->inst_site.hi) r->agg->inst_site = te->span;
     free(targs);
     return r;
 }
