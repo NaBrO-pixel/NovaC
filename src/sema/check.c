@@ -583,10 +583,10 @@ static void result_lifetimes(nc_sema *sm, nc_fn_info *fn, uint64_t ret_lts, bool
 static void check_format_fn(nc_sema *sm, nc_fn_info *fn)
 {
     const nc_type *last = fn->nparams ? fn->params[fn->nparams - 1] : NULL;
-    bool ok = last && nc_ty_is_struct(last) && !fn->is_generic && nc_sema_is_fmt_args(sm, last);
+    bool ok = last && nc_ty_is_struct(last) && nc_sema_is_fmt_args(sm, last);
     if (!ok) {
         nc_diag_error(NC_DIAG(sm), fn->decl->u.fn.name_span, "E3041",
-                      "a '@format' function takes a `core.fmt.Args` as its last parameter and is not generic");
+                      "a '@format' function takes a `core.fmt.Args` as its last parameter");
         return;
     }
     fn->format = true;
@@ -1233,10 +1233,18 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         for (uint32_t i = 0; i < ntp; i++)
             for (uint32_t b = 0; b < tps[i]->nbounds; b++) nc_sema_declare_bound_methods(sm, tps[i], tps[i]->bounds[b]);
     }
-    if (!nc_ty_is_struct(t) && !nc_ty_is_union(t) && !nc_ty_is_enum(t)) {
+    /* A built-in type (a primitive, str or slice, a raw pointer) may
+     * implement an interface in the module that declares the interface,
+     * so that each pair has one impl (D-090). */
+    bool builtin_target = ifc && ifc->home == sm && !ntp &&
+                          (t->kind == NC_TY_PRIM || nc_ty_is_slice(t) || nc_ty_is_ptr(t)) && !nc_ty_is_void(t);
+    if (!nc_ty_is_struct(t) && !nc_ty_is_union(t) && !nc_ty_is_enum(t) && !builtin_target) {
         nc_diag_error(NC_DIAG(sm), d->u.impl.target->span, "E4093",
                       "methods can only be given to a struct, union or enum declared in this module, not '%s'",
                       nc_type_name(t));
+        if (ifc && (t->kind == NC_TY_PRIM || nc_ty_is_slice(t) || nc_ty_is_ptr(t)))
+            nc_diag_help(NC_DIAG(sm), "a built-in type can implement '%s' only in the module that declares it (D-090)",
+                         ifc->display);
         return;
     }
     if (t == sm->s->c_void) {
@@ -1349,7 +1357,11 @@ static void check_symbols(nc_sema *sm)
         }
         if (!sym) continue;
         const char *str = nc_sema_sym(sm, sym);
-        if (strncmp(str, "__nova", 6) == 0 || strncmp(str, "_NC", 3) == 0) {
+        /* The standard library may bind the implementation's own symbols:
+         * LibNovaC's __novac_errno_location, main's __novac_argv (D-090). */
+        const char *root = sm->path.count ? nc_sema_sym(sm, sm->path.parts[0]) : "";
+        bool lib = strcmp(root, "core") == 0 || strcmp(root, "alloc") == 0 || strcmp(root, "std") == 0;
+        if ((strncmp(str, "__nova", 6) == 0 && !lib) || strncmp(str, "_NC", 3) == 0) {
             nc_diag_error(NC_DIAG(sm), span, "E3020", "the symbol '%s' is reserved for the implementation", str);
             continue;
         }

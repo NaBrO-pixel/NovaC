@@ -21,3 +21,26 @@ public interface Div { Self div(const Self& self, const Self& other); }
 public interface Rem { Self rem(const Self& self, const Self& other); }
 // `-a` is `a.neg()`.
 public interface Neg { Self neg(const Self& self); }
+
+// `str` compares by contents, bytewise (D-090): `a == b` when the bytes
+// are equal, `a < b` in lexicographic order.
+impl Eq for str {
+    bool eq(const Self& self, const Self& other) {
+        str a = *self;
+        str b = *other;
+        if (a.len != b.len) { return false; }
+        for (usize i = 0; i < a.len; i++) { if (a[i] != b[i]) { return false; } }
+        return true;
+    }
+}
+impl Ord for str {
+    i32 cmp(const Self& self, const Self& other) {
+        str a = *self;
+        str b = *other;
+        usize n = a.len < b.len ? a.len : b.len;
+        for (usize i = 0; i < n; i++) {
+            if (a[i] != b[i]) { return a[i] < b[i] ? -1 : 1; }
+        }
+        return a.len < b.len ? -1 : a.len > b.len ? 1 : 0;
+    }
+}

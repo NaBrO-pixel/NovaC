@@ -8,8 +8,8 @@
 //     if (v.pop() is some(x)) { ... }
 //
 // Elements are dropped when removed or when the Vec is. Out of memory
-// panics. Slices of the elements are planned (they need a way to make a
-// slice from a pointer and a length).
+// panics. `as_slice` and `as_mut_slice` borrow the elements as a slice
+// (D-090).
 @mode(controlled) module alloc.vec;
 import alloc.allocator.{Allocator};
 
@@ -43,6 +43,22 @@ impl<T, A: Allocator> Vec<T, A> {
         if (self->len == 0) { return none; }
         self->len -= 1;
         unsafe { return some(ptr_read::<T>(self->data + self->len)); }
+    }
+
+    // The elements as a slice, borrowing the Vec (D-090).
+    public slice<const T> as_slice(const Self& self) {
+        const T* p = self->first();
+        unsafe { return slice_from_raw(p, self->len); }
+    }
+    public slice<T> as_mut_slice(Self& self) {
+        T* p = self->first();
+        unsafe { return slice_from_raw(p, self->len); }
+    }
+    // The first element's address; an aligned non-null one when nothing
+    // is allocated, as a slice's pointer must be.
+    T* first(const Self& self) {
+        if (self->data != null) { return self->data; }
+        unsafe { return ptr_from_addr::<T>(alignof(T)); }
     }
 
     // Element i; panics when i >= len.

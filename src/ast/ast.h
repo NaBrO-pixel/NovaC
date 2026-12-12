@@ -210,6 +210,7 @@ typedef enum nc_builtin {
     NC_BUILTIN_PANIC,           /* panic("message"): operand is the string literal; never returns */
     NC_BUILTIN_PTR_READ,        /* ptr_read::<T>(p): a bitwise copy of *p, which keeps its value (D-072) */
     NC_BUILTIN_PTR_WRITE,       /* ptr_write::<T>(p, v): moves v into *p without dropping the old value */
+    NC_BUILTIN_SLICE_FROM_RAW,  /* slice_from_raw(p, n): slice<T> / slice<const T> over n elements at p, unsafe (D-090) */
     NC_BUILTIN_ENUM_NAME,       /* from format arguments only (D-089): the str name of enum value operand, "?" if none */
 } nc_builtin;
 

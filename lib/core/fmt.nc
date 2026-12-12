@@ -107,6 +107,9 @@ public void show_res<T: Format, E: Format>(const u8* obj, Out* o) {
     }
 }
 
+// Formatted output into any Write sink (D-090): `fmt.write_to(&mut s, "{}", x)`.
+@format public void write_to<W: Write>(W& w, Args args) { write(w, &args); }
+
 // Formatted output into an Out, for Display implementations.
 @format public void put(Out& o, Args args) { write(o, &args); }
 

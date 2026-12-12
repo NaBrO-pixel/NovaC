@@ -6,10 +6,7 @@
 //     Vec<str, Heap> names = Vec::<str, Heap>.with(Heap.new());
 @mode(controlled) module std.heap;
 import alloc.allocator.{Allocator};
-
-extern "C" c_void* malloc(usize n);
-extern "C" c_void* aligned_alloc(usize align, usize n);
-extern "C" void free(c_void* p);
+import std.sys;
 
 // malloc's memory is aligned for every fundamental type (16 bytes on the
 // supported targets); stricter alignments use aligned_alloc.
@@ -18,13 +15,9 @@ impl Heap { public Self new() { return Self{0}; } }
 
 impl Allocator for Heap {
     u8* alloc(Self& self, usize size, usize align) {
-        usize n = size == 0 ? 1 : size;
-        unsafe {
-            if (align <= 16) { return ptr_cast::<u8*>(malloc(n)); }
-            return ptr_cast::<u8*>(aligned_alloc(align, (n + align - 1) & ~(align - 1)));
-        }
+        return sys.alloc(size == 0 ? 1 : size, align);
     }
     void free(Self& self, u8* p, usize size, usize align) {
-        unsafe { free(ptr_cast::<c_void*>(p)); }
+        unsafe { sys.dealloc(p); }
     }
 }

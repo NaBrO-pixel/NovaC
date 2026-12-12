@@ -1396,7 +1396,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         o.str = e->u.str;
         o.type = e->type->slice_ptr;
         o.span = e->span;
-        size_t n = strlen(nc_sym_str(&lx->s->strtab, e->u.str));
+        size_t n = nc_sym_len(&lx->s->strtab, e->u.str); /* a str may hold NUL bytes */
         return make_slice(lx, e->type, o, op_int((int64_t)n, nc_ty_prim(NC_PRIM_USIZE), e->span), e->span);
     }
     case NC_E_CSTRING: {
@@ -1420,6 +1420,11 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         }
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_SUB) return lower_slice_sub(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_ENUM_NAME) return lower_enum_name(lx, e);
+        if (e->u.builtin.kind == NC_BUILTIN_SLICE_FROM_RAW) {
+            nc_operand p = lower_expr(lx, e->u.builtin.operand);
+            nc_operand n = lower_expr(lx, e->u.builtin.value);
+            return make_slice(lx, e->type, p, n, e->span);
+        }
         if (e->u.builtin.kind >= NC_BUILTIN_OK && e->u.builtin.kind <= NC_BUILTIN_AS_REF) return lower_variant_builtin(lx, e);
         if (e->u.builtin.kind == NC_BUILTIN_SLICE_PTR)
             return op_place(slice_field(lx, place_of(lx, e->u.builtin.operand), 0), e->span);
@@ -1928,6 +1933,11 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         if (f->info->generic) {
             f->is_public = false;
             f->odr = true;
+            /* A generic type's destructor instance is made in one module,
+             * the first to need it, and called from every module dropping
+             * the type: that object must keep it (D-090). */
+            const nc_type *own = f->info->owner;
+            f->odr_keep = own && (nc_ty_is_struct(own) || nc_ty_is_union(own)) && own->agg->destructor == f->info;
         }
         if (f->info->owner) { /* mangled as Type.method (NOVAC_ABI.md §7) */
             f->owner = f->info->owner->name;
@@ -1941,6 +1951,12 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
          * instance, e.g. core.fmt.show::<T> calling T.fmt (D-085). */
         const nc_decl *impl = d->u.fn.impl;
         if (!f->is_public && !f->info->generic && impl && impl->kind == NC_D_IMPL && impl->u.impl.iface) f->hidden = true;
+        /* A destructor runs wherever a value of its type is dropped, in
+         * any module (D-090). */
+        const nc_type *own = f->info->owner;
+        if (!f->is_public && !f->info->generic && own && (nc_ty_is_struct(own) || nc_ty_is_union(own)) &&
+            own->agg->destructor == f->info)
+            f->hidden = true;
         nm->fns[nm->nfns++] = f;
     }
     nc_vec_free(&fdecls);

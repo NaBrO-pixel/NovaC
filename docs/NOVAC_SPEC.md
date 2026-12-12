@@ -361,18 +361,36 @@ imports, as any imported source. Implemented: `core.fmt` and `std.io`
 (D-066), `core.sync` (D-070), `core.ops` (operator interfaces, D-084),
 `std.thread` and `std.sync` (D-072, D-078), `core.mem`, `core.num`,
 `alloc.allocator`, `alloc.vec`, `alloc.boxed`, `std.heap`, `std.process`
-and `std.time` (D-087); the rest is planned (FEATURE_STATUS.md, F-523).
+and `std.time` (D-087), `core.ffi`, `core.hash`, `alloc.string`,
+`alloc.map`, `std.sys`, `std.env` and `std.fs` (D-090). `std.sys` binding
+libNova-Sys waits for it to exist (Q-02).
 
 | Module | Contents |
 | --- | --- |
 | `core.mem` | `swap`, `replace`, `drop`; `copy`, `fill`, `equal` on byte slices; `align_up` |
 | `core.num` | `min`, `max`, `clamp` (`T: Ord + Copy`); `abs`, `gcd`, `pow` (`T: Integer`); `is_power_of_two`; `parse_u64`, `parse_i64` returning `result<_, ParseError>` |
 | `alloc.allocator` | `interface Allocator { alloc; free }`; `Bump`, a front-to-back allocator over caller memory |
-| `alloc.vec` | `Vec<T, A: Allocator>`: `with`, `push`, `pop`, `at`, `at_mut`, `insert`, `remove`, `clear`, `reserve`, `len`, `capacity` |
+| `core.ffi` | the C types as `ffi.c_int` and so on (also predeclared, D-045); `strlen`, `to_str` (unsafe), `to_cstr` into a buffer |
+| `core.hash` | `interface Hash { u64 hash(const Self&) }`, implemented for the integer types, `bool` and `str`; `mix`, `bytes`, `combine` |
+| `core.ops` | also `Eq` and `Ord` for `str`: `==` and `<` compare contents bytewise (D-090) |
+| `alloc.vec` | `Vec<T, A: Allocator>`: `with`, `push`, `pop`, `at`, `at_mut`, `as_slice`, `as_mut_slice`, `insert`, `remove`, `clear`, `reserve`, `len`, `capacity` |
+| `alloc.string` | `String<A>`: `with`, `from`, `push`, `push_str`, `pop`, `truncate`, `clear`, `as_str`, `equals`, `len`; a `Write` sink, `Display`, `Eq`, `Hash` |
+| `alloc.map` | `Map<K: Hash + Eq, V, A>`: `with`, `insert`, `get`, `get_mut`, `contains`, `remove`, `clear`, `len`; slot-wise iteration with `slots`, `key_at`, `value_at` |
 | `alloc.boxed` | `Box<T, A: Allocator>`: `new`, `get`, `get_mut`, `into_inner` |
 | `std.heap` | `Heap`: the C library's `malloc`/`free` as an `Allocator` |
 | `std.process` | `exit(code)`, `abort()` |
 | `std.time` | `monotonic_ns()`, `unix_ns()` |
+| `std.sys` | the OS interface the rest of `std` uses (C library today): memory, files, clocks, `errno`, the program's arguments |
+| `std.env` | `args_len()`, `arg(i)`: the command-line arguments as `str` |
+| `std.fs` | `File` (`open`, `create`, `append`, `read`, `write_all`, `read_to`; closed when dropped), `read_to_string`, `write_file`, `remove`; errors as `fs.Error` (errno) |
+
+`slice_from_raw(p, n)` (unsafe) makes a `slice<T>` (or `slice<const T>`
+from a `const T*`) of the n elements at p, which must be non-null and
+aligned. A built-in type (integer, float, `bool`, slice, raw pointer) can
+implement an interface only in the module that declares the interface
+(E4093 elsewhere), which is how `core.hash` and `core.ops` give them
+`Hash` and `Eq`. `@format` functions may be generic, as
+`core.fmt.write_to<W: Write>(W& w, ...)` is.
 
 ### 12.1 Formatting (D-066)
 

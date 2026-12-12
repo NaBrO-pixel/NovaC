@@ -1785,6 +1785,17 @@ static bool gen_main_wrapper(cg *g)
         LLVMBasicBlockRef bb = LLVMAppendBasicBlockInContext(g->ctx, w, "entry");
         LLVMPositionBuilderAtEnd(g->b, bb);
         LLVMSetCurrentDebugLocation2(g->b, NULL);
+        /* The arguments, for std.env (D-090): weak, zero-initialised
+         * definitions, so std.env links whether or not it is used. */
+        const char *names[2] = {"__novac_argc", "__novac_argv"};
+        LLVMTypeRef tys[2] = {g->i32_ty, g->ptr_ty};
+        for (int k = 0; k < 2; k++) {
+            LLVMValueRef gv = LLVMGetNamedGlobal(g->mod, names[k]);
+            if (!gv) gv = LLVMAddGlobal(g->mod, tys[k], names[k]);
+            if (LLVMIsDeclaration(gv)) LLVMSetInitializer(gv, LLVMConstNull(tys[k]));
+            LLVMSetLinkage(gv, LLVMWeakAnyLinkage);
+            LLVMBuildStore(g->b, LLVMGetParam(w, (unsigned)k), gv);
+        }
         LLVMValueRef r = LLVMBuildCall2(g->b, g->fn_tys[i], g->fn_vals[i], NULL, 0, "");
         LLVMBuildRet(g->b, r);
     }
@@ -2065,6 +2076,7 @@ bool nc_codegen(nc_session *s, const nc_nir_module *m, const nc_codegen_options 
         }
         g.fn_vals[i] = LLVMAddFunction(g.mod, name, g.fn_tys[i]);
         LLVMSetLinkage(g.fn_vals[i], f->is_import                  ? LLVMExternalLinkage
+                                     : f->odr && f->odr_keep       ? LLVMWeakODRLinkage
                                      : f->odr                      ? LLVMLinkOnceODRLinkage
                                      : f->is_public || f->hidden   ? LLVMExternalLinkage
                                                                    : LLVMInternalLinkage);

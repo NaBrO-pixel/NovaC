@@ -391,7 +391,8 @@ static void check_packed_borrow(nc_sema *sm, const nc_expr *e);
 static nc_expr *op_call(nc_sema *sm, uint8_t op, const nc_type *t, nc_expr *a, nc_expr *b, nc_span span)
 {
     nc_iface *ifc = sm->s->op_ifaces[op];
-    if (!ifc || !(nc_ty_is_struct(t) || nc_ty_is_union(t) || nc_ty_is_enum(t) || t->kind == NC_TY_PARAM)) return NULL;
+    if (!ifc || !(nc_ty_is_struct(t) || nc_ty_is_union(t) || nc_ty_is_enum(t) || t->kind == NC_TY_PARAM || nc_ty_is_slice(t)))
+        return NULL; /* a slice: `str`, which core.ops implements (D-090) */
     if (!nc_sema_implements(sm, t, ifc)) return NULL;
     nc_sym name = ifc->decl->u.iface.items[0]->u.fn.name;
     nc_fn_info *fn = nc_sema_find_method_at(sm, t, name, span);
@@ -2099,6 +2100,34 @@ static const nc_type *check_builtin_call(nc_sema *sm, nc_expr *e)
             }
             return check_volatile(sm, e, k ? NC_BUILTIN_PTR_WRITE : NC_BUILTIN_PTR_READ, callee->u.generic.args[0].type);
         }
+    if (is_builtin_name(sm, base, "slice_from_raw")) {
+        /* slice_from_raw(p, n) (D-090): the n elements at p as a slice,
+         * `slice<const T>` for a `const T*`. Unsafe: nothing checks that p
+         * points to n initialised elements that outlive the slice. */
+        if (callee->kind == NC_E_GENERIC || e->u.call.nargs != 2) {
+            nc_diag_error(NC_DIAG(sm), e->span, "E4002", "'slice_from_raw' takes a pointer and a length: `slice_from_raw(p, n)`");
+            for (uint32_t i = 0; i < e->u.call.nargs; i++) nc_check_value(sm, &e->u.call.args[i], NULL);
+            return fail(e);
+        }
+        const nc_type *pt = nc_check_value(sm, &e->u.call.args[0], NULL);
+        nc_check_value(sm, &e->u.call.args[1], nc_ty_prim(NC_PRIM_USIZE));
+        if (nc_ty_is_error(pt)) return fail(e);
+        if (!nc_ty_is_ptr(pt) || nc_ty_is_void(pt->elem)) {
+            nc_diag_error(NC_DIAG(sm), e->u.call.args[0]->span, "E4001", "'slice_from_raw' takes a 'T*' or 'const T*', not '%s'",
+                          nc_type_name(pt));
+            return fail(e);
+        }
+        if (!nc_coerce(sm, &e->u.call.args[1], nc_ty_prim(NC_PRIM_USIZE), "the length of 'slice_from_raw'")) return fail(e);
+        if (!nc_sema_require_unsafe(sm, e->span, "'slice_from_raw'")) return fail(e);
+        nc_expr *p = e->u.call.args[0], *n = e->u.call.args[1];
+        e->kind = NC_E_BUILTIN;
+        e->u.builtin.kind = NC_BUILTIN_SLICE_FROM_RAW;
+        e->u.builtin.type = NULL;
+        e->u.builtin.operand = p;
+        e->u.builtin.value = n;
+        e->u.builtin.value2 = NULL;
+        return set_type(e, nc_ty_slice(sm->s, pt->elem, pt->pointee_const));
+    }
     if (is_builtin_name(sm, base, "panic")) {
         /* panic("message") (NOVAC_SPEC.md §11): a string literal, so the
          * message needs no allocation and outlives the panic. */
@@ -2952,7 +2981,7 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
     if (tt) { /* T.f(...): an associated function, or a method with an explicit receiver */
         unsigned errors = sm->s->diag.errors;
         nc_fn_info *fn = nc_sema_find_method_at(sm, tt, name, callee->u.member.name_span);
-        if (!fn && sm->s->diag.errors != errors) { /* a generic impl's bounds unmet, reported */
+        if (!fn && (sm->s->diag.errors != errors || nc_ty_is_error(tt))) { /* reported: bounds unmet, or a bad type */
             check_args_unbound(sm, e);
             return true;
         }
@@ -2985,7 +3014,8 @@ static bool method_call(nc_sema *sm, nc_expr *e, nc_fn_info **out, uint32_t *fir
         return true;
     }
     const nc_type *owner = bt;
-    if (!arrow && nc_ty_is_slice(bt)) {
+    /* A slice's own methods; others are an interface's for str (D-090). */
+    if (!arrow && nc_ty_is_slice(bt) && !nc_sema_find_method(sm, bt, callee->u.member.name)) {
         slice_method(sm, e, bt);
         *first = UINT32_MAX;
         return true;
@@ -3487,6 +3517,16 @@ static const nc_type *check_call(nc_sema *sm, nc_expr *e, const nc_type *expecte
     }
 
     const nc_type *ret = fn ? fn->ret : NULL;
+    /* A generic @format function (D-090): the format string and values
+     * become the Args first; the type arguments come from the rest. */
+    if (fn && fn->is_generic && fn->format && first == 0 && !format_call(sm, e, fn)) {
+        for (uint32_t i = 0; i < e->u.call.nargs; i++)
+            if (!e->u.call.args[i]->type) {
+                nc_check_value(sm, &e->u.call.args[i], NULL);
+                nc_default_untyped(sm, &e->u.call.args[i]);
+            }
+        return fail(e);
+    }
     if (fn && fn->is_generic) { /* D-061 */
         const nc_type **params = NULL;
         fn = nc_sema_generic_call(sm, fn, e, &params, &ret);

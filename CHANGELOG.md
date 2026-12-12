@@ -6,6 +6,25 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — strings, maps, files and arguments (Phase 6, F-523, D-090)
+
+- `alloc.string.String<A>` and `alloc.map.Map<K, V, A>`; `core.hash`.
+- `std.fs` (files), `std.env` (command-line arguments) and `std.sys`, the
+  OS layer `std.heap`, `std.process`, `std.time`, `std.fs` and `std.env`
+  now use.
+- `core.ffi` as a module: `ffi.c_int`, `ffi.to_str`, `ffi.to_cstr`.
+- `slice_from_raw(p, n)`; `Vec.as_slice()` and `as_mut_slice()`.
+- `str` compares by contents with `==`, `!=`, `<` and the rest.
+- Generic `@format` functions, such as `core.fmt.write_to<W: Write>`.
+- An interface can be implemented for built-in types in its own module.
+
+### Fixed
+
+- A `str` literal containing `\x00` was cut at the NUL.
+- The destructor of a type with a private `drop` was not linkable from
+  other modules; a generic type's destructor instance could be discarded
+  by the optimiser in the module that made it.
+
 ### Added — formatting without Display (Phase 6, F-522, D-089)
 
 - `{}` formats enums by name, optionals (`some(v)`, `none`), results,

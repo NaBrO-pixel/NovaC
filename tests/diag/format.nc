@@ -10,7 +10,7 @@ struct P { i32 x; }
 enum E { A }
 
 @format void no_args(i32 x) {}                       // ERROR E3041
-@format void generic_args<T>(T x, fmt.Args a) {}     // ERROR E3041
+@format void generic_args<T>(T x, fmt.Args a) {}     // generic: allowed (D-090)
 impl P { @format void m(const Self& self, fmt.Args a) {} }  // ERROR E3041
 @format extern "C" void cf(i32 x);                   // ERROR E3041
 

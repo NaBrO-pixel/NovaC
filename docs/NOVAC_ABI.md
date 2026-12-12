@@ -228,7 +228,9 @@ that pointer is not detected; such a call is undefined behaviour.
   generated wrapper with the C signature
   `int main(int argc, char** argv, char** envp)`, which LibNovaC's `_start`
   calls (confirmed in LibNovaC `src/arch/x86_64/start.c`); glibc's start
-  files call the same symbol.
+  files call the same symbol. The wrapper stores `argc` and `argv` in the
+  weak globals `int __novac_argc` and `char** __novac_argv`, which
+  `std.sys` reads for `std.env` (D-090).
 - All other NovaC symbols are mangled (implemented for functions in
   Phase 3; generic type codes remain Provisional):
 
@@ -496,7 +498,8 @@ extern "C" i32 nova_checksum(const u8* data, usize len) { ... }
 The symbol is unmangled, and external whether or not the function is
 `public`. `@export("sym")` gives it another name; on a `static` it exports
 the static under that name. C symbols must be unique (E3002) and may not
-start with `__nova` or `_NC` (E3020). A NovaC `main` is reached through the
+start with `__nova` or `_NC` (E3020), except that the standard library
+(`core`, `alloc`, `std`) may bind `__nova` symbols (D-090). A NovaC `main` is reached through the
 generated C `main`; an `extern "C" i32 main()` is the C entry point itself.
 `ncc --emit=c-header` writes a C header for a module's exported functions
 and statics (D-060): to `-o` or standard output, and only if the module

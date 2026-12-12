@@ -719,6 +719,13 @@ const nc_type *nc_sema_resolve_type(nc_sema *sm, const nc_type_expr *te, bool *i
         const nc_path *p = &te->u.path.path;
         const char *first = nc_sema_sym(sm, p->parts[0]);
         if (p->count > 1) { /* `m.T`: a type of an imported module (D-063) */
+            /* `ffi.c_int`: core.ffi's C types are the predeclared ones (D-045, D-090). */
+            nc_sema *fm = p->count == 2 ? nc_sema_module_alias(sm, p->parts[0]) : NULL;
+            if (fm && fm->path.count == 2 && strcmp(nc_sema_sym(sm, fm->path.parts[0]), "core") == 0 &&
+                strcmp(nc_sema_sym(sm, fm->path.parts[1]), "ffi") == 0 && !nc_sema_find_module_sym(fm, p->parts[1])) {
+                const nc_type *ffi = nc_sema_ffi_type(sm, nc_sema_sym(sm, p->parts[1]));
+                if (ffi) return ffi;
+            }
             nc_module_sym *qms = nc_sema_path_msym(sm, p, true);
             if (!qms) return nc_ty_error();
             if (qms->kind == NC_MSYM_AGGREGATE && ((nc_aggregate *)qms->info)->is_generic) {

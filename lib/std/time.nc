@@ -5,21 +5,12 @@
 //     work();
 //     u64 spent = time.monotonic_ns() - t0;
 @mode(controlled) module std.time;
+import std.sys;
 
-struct timespec { i64 sec; i64 nsec; }
-extern "C" c_int clock_gettime(c_int clock, timespec* ts);
+constexpr i32 CLOCK_REALTIME = 0;
+constexpr i32 CLOCK_MONOTONIC = 1;
 
-constexpr c_int CLOCK_REALTIME = 0;
-constexpr c_int CLOCK_MONOTONIC = 1;
-
-u64 read(c_int clock) {
-    timespec ts = {0, 0};
-    timespec* p = &mut ts;
-    unsafe {
-        if (clock_gettime(clock, p) != 0) { panic("clock_gettime failed"); }
-    }
-    return u64(ts.sec) * 1000000000 + u64(ts.nsec);
-}
+u64 read(i32 clock) { return u64(sys.clock_ns(clock)); }
 
 // Nanoseconds from an arbitrary fixed point; never goes backwards. For
 // measuring intervals.

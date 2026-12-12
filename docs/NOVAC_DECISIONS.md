@@ -2486,6 +2486,60 @@ placeholder's `*` arguments first. `core.fmt.Arg.width` is a `usize`.
 
 ---
 
+## D-090 — Strings, maps, files, arguments and the OS layer
+
+**Status:** Accepted (Phase 6, F-523).
+
+**Context.** D-087 left the rest of the library planned: slices of a
+`Vec`, strings and maps in `alloc`, `std.fs`, `std.env`, `std.sys` and
+`core.ffi` as a module. Maps need hashing and equality for keys that are
+built-in types, which cannot have impl blocks; `std.env` needs the
+arguments C's `main` receives; and D-021 wants all OS access behind
+`std.sys`.
+
+**Alternatives.**
+- Hashing built-in keys: (1) let a built-in type implement an interface
+  only in the module that declares it (`core.hash` implements `Hash` for
+  `i32`; `core.ops` `Eq` for `str`), so each type/interface pair has one
+  impl; (2) a compiler bound like `Format` with built-in hashing: needs a
+  hashing operation the compiler emits for each type; (3) hashing by
+  formatting the key: slow and ties hashing to `Display`. (1) is ordinary
+  interface dispatch and lets users add `Hash` to their types.
+- Program arguments: (a) `main`'s C wrapper, which already receives
+  argc/argv, stores them in weak globals that `std.sys` reads; (b) a
+  `main(argc, argv)` signature: changes every program; (c)
+  `/proc/self/cmdline`: Linux only.
+- Slices of a `Vec`: an unsafe builtin `slice_from_raw(p, n)` (as Rust's
+  `from_raw_parts`) versus `Vec` methods implemented by the compiler.
+- `String` formatting: allow generic `@format` functions (the format string
+  becomes `Args` before type inference) versus a `String`-specific
+  `@format` function per allocator.
+
+**Decision.** (1), (a), `slice_from_raw`, generic `@format`.
+- `alloc.string.String<A>` (bytes in a `Vec<u8, A>`), `alloc.map.Map<K,
+  V, A>` (open addressing, linear probing, `K: Hash + Eq`).
+- `str` gets `Eq` and `Ord` in `core.ops`, so `==` and `<` compare
+  contents (they were E4011 before).
+- `std.sys` binds the C library: glibc's `__errno_location` or LibNovaC's
+  `__novac_errno_location` by `@cfg(target.os)`; `std.heap`,
+  `std.process`, `std.time`, `std.fs` and `std.env` use it. The standard
+  library may bind `__nova` symbols (E3020 elsewhere).
+- `core.ffi` is a module of C string conversions; `ffi.c_int` names the
+  predeclared C types (D-045), which stay predeclared.
+- Private destructors get hidden external linkage, and a generic type's
+  destructor instances are `weak_odr`, since drop glue in any module calls
+  them.
+
+**Consequences.** A program with an `extern "C"` `main` has no arguments
+in `std.env`. Map keys passed to `get` are `const K&`, so a literal key
+needs a variable. `std.io`, `std.thread` and `std.sync` still bind the C
+library directly, and `std.sys` over libNova-Sys waits for it (F-524,
+Q-02). Tests: `tests/run/alloc_string_map.nc`, `tests/run/std_fs_env.nc`
+(also run against LibNovaC), `tests/diag/alloc_more.nc`,
+`tests/diag/alloc_more_borrow.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.
