@@ -2278,6 +2278,39 @@ These are **Open** and need an owner decision. They do not block Phase 2.
 | Q-06 | General tagged unions (sum types) beyond `optional`/`result`: syntax and pattern matching. | Phase 6 |
 | Q-07 | Explicit lifetime annotation syntax: resolved by D-055 (`T&'a`). | — |
 | Q-08 | Package manifest and dependency fetching (a `nova.toml`?) vs. plain search paths. | Phase 6 |
-| Q-09 | Interface objects / dynamic dispatch (D-033). | Phase 6 |
+| Q-09 | Interface objects / dynamic dispatch (D-033). Analysis below. | Phase 6 (F-510) |
 | Q-10 | Async design (D-029). | Phase 8 |
 | Q-11 | NovarisOS adoption path: recommended first step is a NovaC module compiled to an object and linked into the existing C kernel by `Makefile.amd64`. Confirm. | Phase 7 |
+
+### Q-09 analysis: interface objects
+
+Generic code (D-061 to D-084) covers static dispatch. Dynamic dispatch is
+needed for heterogeneous collections (drivers behind one `BlockDevice`,
+a list of filesystems) and to avoid code growth from many instances.
+Kernels do it today with structs of function pointers (D-049), which
+work but are unchecked: nothing ties the table to the type it serves.
+
+Alternatives:
+1. **Explicit `dyn` references** (recommended): `const dyn Show& s = &p;`
+   is a pair of the data pointer and a pointer to a constant table of
+   `p`'s `Show` methods, built at the coercion from `const Point&`.
+   Calls go through the table. Only interfaces whose methods take
+   `const Self&`/`Self&` and mention `Self` nowhere else are usable as
+   `dyn` (object safety). Tables are `linkonce_odr` constants, one per
+   (type, interface), mangled like instances. No allocation, so usable
+   in kernels; `alloc` can later offer an owning `box<dyn I>`. The borrow
+   checker treats a `dyn` reference as the reference it was made from.
+2. **Keep function-pointer structs**: no language change, but the
+   checking that interfaces give is lost, and every user writes tables
+   and casts by hand.
+3. **Implicit boxing (Go-style interface values)**: assigning a value to
+   an interface type copies it to the heap. That needs an allocator in
+   `core`, which freestanding and kernel code does not have (D-021).
+
+Recommendation: (1). Open points for the owner: the spelling (`dyn I&`
+versus `I&`), whether `dyn` references may be stored in structs (they
+would carry a lifetime like any reference, D-055), and whether `Eq`/`Ord`
+style interfaces with a second `Self` operand are excluded (they are not
+object-safe). Until decided, F-510's interface objects stay Planned and
+function-pointer structs remain the documented pattern.
+
