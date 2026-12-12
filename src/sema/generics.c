@@ -97,6 +97,27 @@ static bool is_owned(const nc_type *t)
     }
 }
 
+/* Does t have operator interface op's operator built in (D-084)? The
+ * numeric types and `T: Integer` have the arithmetic and comparison
+ * operators (`%` only for integers, unary `-` only for signed integers
+ * and floats); bool and enums have `==`. */
+bool nc_sema_native_op(const nc_type *t, uint8_t op)
+{
+    bool integer = nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
+    bool flt = nc_ty_is_float(t);
+    switch (op) {
+    case NC_OP_EQ: return integer || flt || nc_ty_is_bool(t) || nc_ty_is_enum(t);
+    case NC_OP_ORD:
+    case NC_OP_ADD:
+    case NC_OP_SUB:
+    case NC_OP_MUL:
+    case NC_OP_DIV: return integer || flt;
+    case NC_OP_REM: return integer;
+    case NC_OP_NEG: return flt || (nc_ty_is_integer(t) && nc_ty_is_signed(t));
+    default: return false;
+    }
+}
+
 bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
 {
     if (nc_ty_is_error(t)) return true;
@@ -105,6 +126,7 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
     if (ifc->is_send) return nc_ty_is_send(t);
     if (ifc->is_sync) return nc_ty_is_sync(t);
     if (ifc->is_owned) return is_owned(t);
+    if (ifc->op && nc_sema_native_op(t, ifc->op)) return true;
     if (t->kind == NC_TY_PARAM) {
         for (uint32_t i = 0; i < t->nbounds; i++)
             if (t->bounds[i] == ifc) return true;
@@ -744,6 +766,11 @@ static nc_fn_info *iface_sig(nc_sema *sm, nc_decl *item, const nc_type *self)
 
 void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, const nc_decl *impl)
 {
+    if (ifc->op && nc_sema_native_op(t, ifc->op)) {
+        nc_diag_error(NC_DIAG(sm), impl->u.impl.target->span, "E4104", "'%s' already has the operator of '%s'",
+                      nc_type_name(t), ifc->display);
+        return;
+    }
     const nc_decl *idecl = ifc->decl;
     unsigned errors = sm->s->diag.errors;
     for (uint32_t i = 0; i < idecl->u.iface.nitems; i++) {

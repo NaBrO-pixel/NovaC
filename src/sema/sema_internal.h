@@ -270,6 +270,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
 void nc_default_untyped(nc_sema *sm, nc_expr **slot);
 bool nc_const_has_fn_addr(const nc_expr *e);
 bool nc_sema_mentions_cparam(const nc_expr *e);
+bool nc_sema_native_op(const nc_type *t, uint8_t op);
 /* Check a `bool` condition (E4020). */
 void nc_check_condition(nc_sema *sm, nc_expr **slot);
 /* Check an initialiser for a value of type `t`: an expression, or a list

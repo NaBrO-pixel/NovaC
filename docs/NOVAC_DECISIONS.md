@@ -1669,8 +1669,8 @@ and x86-64 port I/O (`unsafe`). RISC-V interrupt control is supervisor
 level (`sstatus.SIE`).
 
 **Consequences.** `read`/`write` are ordinary inlinable calls, one volatile
-access each. Arithmetic on an `Integer`-bounded parameter waits for operator
-interfaces (F-510), so `mmio` has no `set_bits`; callers write
+access each. Arithmetic on an `Integer`-bounded parameter waited for operator
+interfaces (F-510; available since D-084), so `mmio` has no `set_bits`; callers write
 `r.write(r.read() | bit)`. Machine-mode RISC-V interrupt control is not in
 `core.arch` (kernels add `mstatus` variants in their own `asm`).
 
@@ -2219,6 +2219,48 @@ does not give fixed-size storage.
 **Consequences.** Lengths derived from N and array initialiser lists
 of length N stay planned. Tests: `tests/run/const_generics.nc`
 (with `tests/run/mods/fixed/ring.nc`), `tests/diag/const_generics.nc`.
+
+---
+
+## D-084 — Operator interfaces in core.ops
+
+**Status:** Accepted (Phase 6, part of F-510).
+
+**Context.** D-033 planned operator interfaces so that numeric wrappers
+(fixed point, vectors, money) read like the numbers they model, and
+generic code over numbers can use operators: `T: Integer` (D-069) could
+be compared but not added.
+
+**Alternatives.** (1) Interfaces declared in a library module, `core.ops`,
+that the compiler recognises by module and name, with the operator a
+call of the method. They are ordinary interfaces: implemented, bounded,
+imported and checked by the existing machinery. (2) Compiler-built-in
+interfaces with fixed signatures, like `Copy`: no declaration to read,
+and every interface feature would need a built-in path. (3) Free
+operator functions (`operator+`, C++): overload resolution, which NovaC
+avoids. For operands: by value (Rust's `Add`) moves non-Copy operands,
+so `a + a` would not compile for them; by `const Self&` it does, and a
+temporary operand is borrowed in place.
+
+**Decision.** (1), with `const Self&` operands.
+- `Eq.eq`, `Ord.cmp` (negative, zero or positive), `Add.add`, `Sub.sub`,
+  `Mul.mul`, `Div.div`, `Rem.rem` and `Neg.neg`; the operator is the
+  call: `a + b` is `a.add(&b)`, `a < b` is `a.cmp(&b) < 0`, `a != b` is
+  `!a.eq(&b)`. Both operands have the same type.
+- The numeric types, and `T: Integer`, satisfy them natively and keep
+  their built-in operators; so do `bool` and enums for `Eq`. Implementing
+  one of these for such a type is E4104.
+- `T: Integer` gains the arithmetic, bitwise and shift operators and
+  compound assignment; constants 0 to 127, which every integer type
+  holds, convert to it.
+- Compound assignment on a user type stays E4011 (planned: it evaluates
+  the place once and needs a design for that).
+
+**Consequences.** Operator calls are ordinary calls for the move and
+borrow checkers. Mixed operands (`Vec2 * f32`) and compound assignment
+are planned. Tests: `tests/run/operators.nc` (with
+`tests/run/mods/num/money.nc`), `tests/diag/operators.nc`,
+`tests/diag/operators_borrow.nc`, `tests/diag/operators_moves.nc`.
 
 ---
 

@@ -357,7 +357,9 @@ finds it without `-I`: `$NOVAC_LIB`, else the `lib/` of the source tree it
 was built in, else `<prefix>/lib/novac` beside an installed
 `<prefix>/bin/ncc`. Linking an executable compiles the library modules it
 imports, as any imported source. Implemented: `core.fmt` and `std.io`
-(D-066); the rest is planned (FEATURE_STATUS.md).
+(D-066), `core.sync` (D-070), `core.ops` (operator interfaces, D-084),
+`std.thread` and `std.sync` (D-072, D-078); the rest is planned
+(FEATURE_STATUS.md).
 
 ### 12.1 Formatting (D-066)
 

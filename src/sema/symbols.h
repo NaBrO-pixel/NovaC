@@ -85,6 +85,9 @@ typedef struct nc_fn_info {
 
 /* An interface (D-033, D-061): methods a bound promises. `Copy` is built
  * in: it has no methods and every Copy type implements it. */
+/* core.ops' operator interfaces (D-084). */
+typedef enum nc_op_iface { NC_OP_NONE, NC_OP_EQ, NC_OP_ORD, NC_OP_ADD, NC_OP_SUB, NC_OP_MUL, NC_OP_DIV, NC_OP_REM, NC_OP_NEG } nc_op_iface;
+
 typedef struct nc_iface {
     nc_sym name;
     nc_span span;
@@ -93,6 +96,7 @@ typedef struct nc_iface {
     bool is_integer; /* the built-in `Integer` bound (D-069) */
     bool is_send, is_sync; /* the built-in `Send` and `Sync` bounds (D-071) */
     bool is_owned;         /* the built-in `Owned` bound: holds no references (D-082) */
+    uint8_t op;            /* one of core.ops' operator interfaces (nc_op_iface, D-084), else 0 */
     NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
     const char *display;
 } nc_iface;

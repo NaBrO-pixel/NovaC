@@ -587,8 +587,8 @@ impl Ord for Point { bool less(const Self& self, const Self& other) { ... } }
 Built-in capability interfaces, implemented automatically by the compiler
 where applicable and not implementable by hand: `Copy` (D-014), `Send`,
 `Sync` (NOVAC_MEMORY_MODEL.md §8). Operator interfaces (`Eq`, `Ord`,
-`Add`, …) enable the corresponding operators on user types. Interface
-objects (dynamic dispatch) are Open (Q-09).
+`Add`, …) enable the corresponding operators on user types (§7.2).
+Interface objects (dynamic dispatch) are Open (Q-09).
 
 **Implemented (Phase 6, D-061).** An interface lists method signatures,
 each with a `self` parameter (E4104; associated functions and default
@@ -605,8 +605,30 @@ integer types `i8` to `u64`, `isize` and `usize` satisfy, `Send` and
 every type holding no references satisfies; none can be implemented by hand
 (E4104). A parameter bounded by `Integer` is Copy, may be compared and
 accessed with `volatile_load::<T>`/`volatile_store::<T>` and the atomic
-builtins (D-070); arithmetic on it is planned with operator interfaces
-(F-510).
+builtins (D-070), and has the integer operators (§7.2, D-084).
+
+### 7.2 Operator interfaces (D-084)
+
+`core.ops` declares one interface per overloadable operator; its operands
+are borrowed, so nothing is consumed:
+
+| Interface | Method | Operators |
+| --- | --- | --- |
+| `Eq` | `bool eq(const Self& self, const Self& other)` | `a == b` is `a.eq(&b)`, `a != b` is `!a.eq(&b)` |
+| `Ord` | `i32 cmp(const Self& self, const Self& other)` | `a < b` is `a.cmp(&b) < 0`; likewise `<=`, `>`, `>=` |
+| `Add`, `Sub`, `Mul`, `Div`, `Rem` | `Self add(const Self& self, const Self& other)`, ... | `+`, `-`, `*`, `/`, `%` |
+| `Neg` | `Self neg(const Self& self)` | unary `-` |
+
+`impl ops.Add for Vec2 { ... }` gives a struct, union or enum the
+operator; `T: ops.Add` gives it to a type parameter. The numeric types
+satisfy these bounds without an impl, as their operators are built in
+(`Rem` for integers only, `Neg` for signed integers and floats), and
+`bool` and enums satisfy `Eq`; implementing one of them for such a type
+is E4104. A parameter bounded by `Integer` has the arithmetic,
+comparison, bitwise and shift operators and compound assignment, and an
+integer constant from 0 to 127 converts to it (E4041 otherwise). An
+operator a type lacks is E4011, with the interface to implement. Planned:
+compound assignment (`a += b`) and mixed-type operands through `core.ops`.
 
 ## 8. Type inference
 

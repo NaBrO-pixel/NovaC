@@ -366,6 +366,14 @@ void nc_sema_collect(nc_sema *sm)
             ifc->span = span;
             ifc->decl = d;
             ifc->display = nc_sema_sym(sm, name);
+            if (strcmp(nc_sema_module_name(sm), "core.ops") == 0) { /* D-084 */
+                static const char *const ops[] = {"", "Eq", "Ord", "Add", "Sub", "Mul", "Div", "Rem", "Neg"};
+                for (uint8_t k = 1; k < 9; k++)
+                    if (strcmp(ifc->display, ops[k]) == 0) {
+                        ifc->op = k;
+                        sm->s->op_ifaces[k] = ifc;
+                    }
+            }
             ms.kind = NC_MSYM_IFACE;
             ms.info = ifc;
             break;

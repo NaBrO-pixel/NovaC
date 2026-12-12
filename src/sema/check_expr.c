@@ -103,6 +103,19 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
             fail(e);
             return false;
         }
+        if (to->kind == NC_TY_PARAM && (to->param_bounds & NC_PB_INTEGER)) {
+            /* `T: Integer` (D-084): a constant every integer type holds; the
+             * instance checks it again against the actual type. */
+            if (!e->cval.neg && e->cval.mag <= 127) {
+                set_type(e, to);
+                return true;
+            }
+            nc_diag_error(NC_DIAG(sm), e->span, "E4041", "integer constant %s may not fit in the type parameter '%s' (%s)",
+                          fmt_cval(e->cval, buf, sizeof buf), nc_type_name(to), what);
+            nc_diag_help(NC_DIAG(sm), "only 0 to 127 fit every integer type; take the value as a parameter of type T");
+            fail(e);
+            return false;
+        }
         if (nc_ty_is_float(to)) {
             if (nc_cv_int_exact_in_float(e->cval, to)) {
                 round_to(e, to);
@@ -347,6 +360,63 @@ static const nc_type *check_ptr_arith(nc_sema *sm, nc_expr *e)
     return set_type(e, pt);
 }
 
+/* A type parameter bounded by `Integer` (D-069): it has the integer
+ * operators (D-084). */
+static bool int_param(const nc_type *t)
+{
+    return t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER);
+}
+
+static nc_expr *synth(nc_sema *sm, nc_expr_kind kind, nc_span span, const nc_type *t);
+static nc_expr *synth_unary(nc_sema *sm, nc_unop op, nc_expr *operand, const nc_type *t);
+static void check_call_borrows(nc_sema *sm, nc_expr *e, bool two_phase_receiver);
+static void check_packed_borrow(nc_sema *sm, const nc_expr *e);
+
+/* An operator on a struct, union, enum or type parameter that implements
+ * its core.ops interface (D-084): the checked call `a.m(&b)` (`a.m()` for
+ * one operand) of the operands, which are checked already. NULL, with
+ * nothing reported, when t does not implement it. */
+static nc_expr *op_call(nc_sema *sm, uint8_t op, const nc_type *t, nc_expr *a, nc_expr *b, nc_span span)
+{
+    nc_iface *ifc = sm->s->op_ifaces[op];
+    if (!ifc || !(nc_ty_is_struct(t) || nc_ty_is_union(t) || nc_ty_is_enum(t) || t->kind == NC_TY_PARAM)) return NULL;
+    if (!nc_sema_implements(sm, t, ifc)) return NULL;
+    nc_sym name = ifc->decl->u.iface.items[0]->u.fn.name;
+    nc_fn_info *fn = nc_sema_find_method_at(sm, t, name, span);
+    if (!fn || nc_ty_is_error(fn->ret)) return NULL;
+    const nc_type *r = nc_ty_ref(sm->s, t, true);
+    uint32_t n = b ? 2 : 1;
+    nc_expr **args = nc_arena_alloc(&sm->s->arena, n * sizeof *args);
+    nc_expr *ops[2] = {a, b};
+    for (uint32_t i = 0; i < n; i++) {
+        if (root_is_mutable_static(ops[i]) && !nc_sema_require_unsafe(sm, ops[i]->span, "borrowing a mutable static"))
+            return NULL;
+        check_packed_borrow(sm, ops[i]);
+        args[i] = synth_unary(sm, NC_UN_ADDR, ops[i], r);
+    }
+    nc_expr *callee = synth(sm, NC_E_NAME, span, nc_ty_error());
+    callee->u.name = name;
+    callee->binding_kind = NC_BIND_FN;
+    callee->binding = fn;
+    nc_expr *call = synth(sm, NC_E_CALL, span, fn->ret);
+    call->u.call.callee = callee;
+    call->u.call.args = args;
+    call->u.call.nargs = n;
+    check_call_borrows(sm, call, false);
+    return call;
+}
+
+/* The help for an operator t lacks: the core.ops interface to implement. */
+static void op_help(nc_sema *sm, const nc_type *t, const char *iface)
+{
+    if (nc_ty_is_struct(t) || nc_ty_is_union(t) || nc_ty_is_enum(t))
+        nc_diag_help(NC_DIAG(sm), "implement `core.ops.%s` for '%s' (D-084)", iface, nc_type_name(t));
+    else if (t->kind == NC_TY_PARAM && strcmp(iface, "Neg") == 0)
+        nc_diag_help(NC_DIAG(sm), "bound it: `%s: ops.Neg` (import core.ops, D-084)", t->name);
+    else if (t->kind == NC_TY_PARAM)
+        nc_diag_help(NC_DIAG(sm), "bound it: `%s: ops.%s` (import core.ops), or `%s: Integer` (D-084)", t->name, iface, t->name);
+}
+
 static const nc_type *check_arith(nc_sema *sm, nc_expr *e, const nc_type *expected)
 {
     nc_binop op = e->u.binary.op;
@@ -358,9 +428,18 @@ static const nc_type *check_arith(nc_sema *sm, nc_expr *e, const nc_type *expect
     if (nc_ty_is_error(t)) return fail(e);
     nc_expr *l = e->u.binary.lhs, *r = e->u.binary.rhs;
     bool is_float = t->kind == NC_TY_UNTYPED_FLOAT || nc_ty_is_float(t);
-    bool is_int = t->kind == NC_TY_UNTYPED_INT || nc_ty_is_integer(t);
+    bool is_int = t->kind == NC_TY_UNTYPED_INT || nc_ty_is_integer(t) || int_param(t);
     if (!is_float && !is_int) {
+        static const uint8_t ops[] = {[NC_BIN_ADD] = NC_OP_ADD, [NC_BIN_SUB] = NC_OP_SUB, [NC_BIN_MUL] = NC_OP_MUL,
+                                      [NC_BIN_DIV] = NC_OP_DIV, [NC_BIN_MOD] = NC_OP_REM};
+        nc_expr *call = op_call(sm, ops[op], t, l, r, e->span);
+        if (call) {
+            *e = *call;
+            return e->type;
+        }
+        static const char *const names[] = {"", "Eq", "Ord", "Add", "Sub", "Mul", "Div", "Rem", "Neg"};
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(t));
+        op_help(sm, t, names[ops[op]]);
         return fail(e);
     }
     if (is_float && op == NC_BIN_MOD) {
@@ -403,7 +482,7 @@ static const nc_type *check_bits_op(nc_sema *sm, nc_expr *e, const nc_type *expe
         }
         return set_type(e, t);
     }
-    if (!nc_ty_is_integer(t)) {
+    if (!nc_ty_is_integer(t) && !int_param(t)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(t));
         return fail(e);
     }
@@ -457,6 +536,7 @@ static const nc_type *check_shift(nc_sema *sm, nc_expr *e, const nc_type *expect
     nc_expr *l = e->u.binary.lhs, *r = e->u.binary.rhs;
     const nc_type *t = l->type;
     if (nc_ty_is_error(t) || !amount_ok) return fail(e);
+    if (int_param(t)) return set_type(e, t); /* D-084 */
     if (!nc_ty_is_integer(t)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'",
                       nc_binop_spelling(op), nc_type_name(t));
@@ -505,7 +585,27 @@ static const nc_type *check_compare(nc_sema *sm, nc_expr *e)
     bool numeric = nc_ty_is_untyped(t) || nc_ty_is_numeric(t) || nc_ty_is_ptr(t) || /* pointers: address order */
                    (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));          /* D-070 */
     if (!(numeric || (equality && (nc_ty_is_bool(t) || nc_ty_is_enum(t))))) {
+        /* core.ops (D-084): `a == b` is `a.eq(&b)`, `a != b` is `!a.eq(&b)`,
+         * `a < b` is `a.cmp(&b) < 0`. */
+        nc_expr *call = op_call(sm, equality ? NC_OP_EQ : NC_OP_ORD, t, e->u.binary.lhs, e->u.binary.rhs, e->span);
+        if (call && equality) {
+            if (op == NC_BIN_EQ) {
+                *e = *call;
+            } else {
+                e->kind = NC_E_UNARY;
+                e->u.unary.op = NC_UN_NOT;
+                e->u.unary.operand = call;
+            }
+            return set_type(e, nc_ty_prim(NC_PRIM_BOOL));
+        }
+        if (call) {
+            e->u.binary.lhs = call;
+            e->u.binary.rhs = synth(sm, NC_E_INT, e->span, nc_ty_prim(NC_PRIM_I32));
+            e->u.binary.rhs->cval = nc_cv_int(false, 0);
+            return e->type;
+        }
         nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(t));
+        op_help(sm, t, equality ? "Eq" : "Ord");
         return e->type;
     }
     nc_expr *l = e->u.binary.lhs, *r = e->u.binary.rhs;
@@ -1534,8 +1634,14 @@ static const nc_type *check_unary(nc_sema *sm, nc_expr *e, const nc_type *expect
                 return fail(e);
             }
             if (!nc_ty_is_untyped(t) && !nc_ty_is_numeric(t)) {
+                nc_expr *call = op_call(sm, NC_OP_NEG, t, operand, NULL, e->span); /* `-a` is `a.neg()` (D-084) */
+                if (call) {
+                    *e = *call;
+                    return e->type;
+                }
                 nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '-' cannot be applied to type '%s'",
                               nc_type_name(t));
+                op_help(sm, t, "Neg");
                 return fail(e);
             }
             if (is_const(operand)) {
@@ -1620,9 +1726,10 @@ static const nc_type *check_assign(nc_sema *sm, nc_expr *e)
     }
     if (op == NC_BIN_SHL || op == NC_BIN_SHR) {
         bool ok = check_shift_amount(sm, &e->u.binary.rhs);
-        if (ok && !nc_ty_is_error(lt) && !nc_ty_is_integer(lt))
+        if (ok && !nc_ty_is_error(lt) && !nc_ty_is_integer(lt) && !int_param(lt))
             nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(lt));
-        else if (ok && is_const(e->u.binary.rhs) && !nc_ty_is_error(lt) && e->u.binary.rhs->cval.mag >= nc_ty_bits(lt))
+        else if (ok && is_const(e->u.binary.rhs) && !nc_ty_is_error(lt) && !int_param(lt) &&
+                 e->u.binary.rhs->cval.mag >= nc_ty_bits(lt))
             nc_diag_error(NC_DIAG(sm), e->u.binary.rhs->span, "E4040", "shift amount is too large for '%s' (%u bits)",
                           nc_type_name(lt), nc_ty_bits(lt));
         return e->type;
@@ -1634,12 +1741,19 @@ static const nc_type *check_assign(nc_sema *sm, nc_expr *e)
 
     bool ok;
     switch (op) {
-    case NC_BIN_ADD: case NC_BIN_SUB: case NC_BIN_MUL: case NC_BIN_DIV: ok = nc_ty_is_numeric(lt); break;
-    case NC_BIN_MOD: case NC_BIN_WADD: case NC_BIN_WSUB: case NC_BIN_WMUL: ok = nc_ty_is_integer(lt); break;
-    case NC_BIN_BITAND: case NC_BIN_BITOR: case NC_BIN_BITXOR: ok = nc_ty_is_integer(lt) || nc_ty_is_bool(lt); break;
+    case NC_BIN_ADD: case NC_BIN_SUB: case NC_BIN_MUL: case NC_BIN_DIV: ok = nc_ty_is_numeric(lt) || int_param(lt); break;
+    case NC_BIN_MOD: case NC_BIN_WADD: case NC_BIN_WSUB: case NC_BIN_WMUL: ok = nc_ty_is_integer(lt) || int_param(lt); break;
+    case NC_BIN_BITAND: case NC_BIN_BITOR: case NC_BIN_BITXOR:
+        ok = nc_ty_is_integer(lt) || nc_ty_is_bool(lt) || int_param(lt);
+        break;
     default: ok = false; break;
     }
-    if (!ok) nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(lt));
+    if (!ok) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4011", "operator '%s' cannot be applied to type '%s'", sp, nc_type_name(lt));
+        if (nc_ty_is_struct(lt) || nc_ty_is_union(lt) || nc_ty_is_enum(lt) || lt->kind == NC_TY_PARAM)
+            nc_diag_help(NC_DIAG(sm), "compound assignment through core.ops is planned; write `a = a %.*s b` (D-084)",
+                         (int)strlen(sp) - 1, sp);
+    }
     return e->type;
 }
 

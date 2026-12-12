@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — operator interfaces (Phase 6, F-521, D-084)
+
+- `core.ops`: `impl ops.Add for Vec2 { ... }` makes `a + b` call
+  `a.add(&b)`; likewise `Eq`, `Ord`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`.
+- Arithmetic, bitwise and shift operators on `T: Integer`.
+
 ### Added — constant generic parameters (Phase 6, F-520, D-083)
 
 - `constexpr usize N` on functions, methods, generic types and impls:
