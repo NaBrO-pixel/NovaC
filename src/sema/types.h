@@ -53,6 +53,8 @@ struct nc_type {
     const nc_type *const *params; /* FN */
     uint32_t nparams;             /* FN */
     bool c_conv;                  /* FN: `@callconv(c)` */
+    bool fn_unsafe;               /* FN: `R unsafe fn(P...)`, calls need `unsafe` (D-088); never with c_conv */
+    bool fn_variadic;             /* FN: `@callconv(c) R fn(P, ...)` (D-088) */
     const nc_type *slice_ptr;     /* SLICE: the type of field 0, `T*` or `const T*` */
     const nc_type *err;           /* RESULT: E */
     struct nc_iface *const *bounds; /* PARAM: its interface bounds */
@@ -131,6 +133,10 @@ struct nc_enum_type {
 const nc_type *nc_ty_prim(nc_prim p);
 /* `R fn(P...)`, with `@callconv(c)` when c_conv (interned; params copied). */
 const nc_type *nc_ty_fn(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv);
+/* With the unsafe and variadic flags (D-088); a C function type is never
+ * marked unsafe: calls through it need `unsafe` anyway. */
+const nc_type *nc_ty_fn_ex(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv,
+                           bool is_unsafe, bool variadic);
 const nc_type *nc_ty_untyped_int(void);
 const nc_type *nc_ty_untyped_float(void);
 const nc_type *nc_ty_error(void);

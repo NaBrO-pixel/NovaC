@@ -145,10 +145,12 @@ static uint32_t slice_reborrow(bck *c, const nc_operand *o, nc_local_id holder, 
     return l;
 }
 
-/* Does a call's result borrow from argument i (D-055)? */
+/* Does a call's result borrow from argument i (D-055)? Through a function
+ * pointer, from every argument: its type names no lifetimes (D-088). */
 static bool ret_borrows(const nc_nir_fn *callee, uint32_t i)
 {
-    return callee && callee->info && callee->info->ret_borrows && i < callee->info->nparams && callee->info->ret_borrows[i];
+    if (!callee) return true;
+    return callee->info && callee->info->ret_borrows && i < callee->info->nparams && callee->info->ret_borrows[i];
 }
 
 /* ---- finding the loans --------------------------------------------------------------- */

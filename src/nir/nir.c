@@ -319,13 +319,13 @@ bool nc_nir_verify(const nc_nir_module *m, char *why, size_t n)
                 if (!t->callee) { /* through a function pointer */
                     if (!check_operand(m, f, &t->fnptr, why, n)) return false;
                     const nc_type *ft = t->fnptr.type;
-                    if (!nc_ty_is_fn(ft) || t->nargs != ft->nparams) {
+                    if (!nc_ty_is_fn(ft) || (ft->fn_variadic ? t->nargs < ft->nparams : t->nargs != ft->nparams)) {
                         snprintf(why, n, "bb%u: indirect call with a wrong argument count", b);
                         return false;
                     }
                     for (uint32_t a = 0; a < t->nargs; a++) {
                         if (!check_operand(m, f, &t->args[a], why, n)) return false;
-                        if (t->args[a].type != ft->params[a]) {
+                        if (a < ft->nparams && t->args[a].type != ft->params[a]) {
                             snprintf(why, n, "bb%u: argument %u has the wrong type", b, a);
                             return false;
                         }

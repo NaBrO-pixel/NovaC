@@ -247,6 +247,7 @@ static void emit_types(hgen *h)
             ctype(h, f->params[p], NULL, pt, sizeof pt);
             fprintf(o, "%s%s", p ? ", " : "", pt);
         }
+        if (f->fn_variadic) fputs(", ...", o);
         fputs(");\n", o);
     }
     if (h->fnptrs.len) fputc('\n', o);

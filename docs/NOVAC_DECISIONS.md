@@ -2394,6 +2394,51 @@ files and program arguments are F-523. Tests:
 
 ---
 
+## D-088 — Pointers to unsafe functions, methods and variadic C functions
+
+**Status:** Accepted (Phase 6, F-312).
+
+**Context.** D-049 gave NovaC function pointers but rejected as values
+unsafe functions, methods and variadic C functions (E9001), and function
+types could not mention references. Drivers keep tables of unsafe
+handlers and C callbacks such as `printf`-style loggers; methods are
+natural callbacks.
+
+**Alternatives.** For unsafe functions: (1) a distinct type
+`R unsafe fn(P...)` whose calls need `unsafe`; (2) let them become safe
+pointers: unsound, since the call would then need no `unsafe`; (3) make
+every function pointer call unsafe: loses the safety of D-049. For
+references in function types: (a) lifetime parameters on function types
+(`for<'a> R fn(T&'a)`): precise but a large addition to the type system;
+(b) no lifetimes, a conservative rule at the call (the result borrows from
+every argument) and a ban on parameters through which one argument's
+reference could be stored into another; (c) keep rejecting references.
+For methods: `Type.method` as a value versus a closure-like bound
+`obj.method` (needs closures, F-511).
+
+**Decision.** (1), (b) and `Type.method`.
+- `R unsafe fn(P...)`; a safe pointer converts implicitly to the unsafe
+  one. A C function pointer is already unsafe to call, so it has no
+  unsafe form.
+- `Type.method` (methods and associated functions) names the function;
+  generic methods and destructors cannot be values (E4104, E5030).
+- `@callconv(c) R fn(P, ...)` with at least one fixed parameter (E7035);
+  extra arguments are checked as for a direct variadic call.
+- A function whose parameter holds a reference to something holding
+  references (`Holder&`, a struct with a `Holder&` field) cannot be a
+  value (E4104): the type cannot state that one parameter may store
+  another's reference.
+- Mangling adds `U` and `V` after `F[C]`; C headers print `, ...`.
+
+**Consequences.** Indirect calls may report borrow conflicts that a
+direct call would not (the result is assumed to borrow every argument).
+Comparison of function pointers remains planned. Tests:
+`tests/run/fn_pointer_kinds.nc`, `tests/diag/fn_pointer_kinds.nc`,
+`tests/diag/fn_pointer_borrow.nc`, `tests/diag/fn_pointers.nc`,
+`tests/unit/test_types.c`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

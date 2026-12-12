@@ -188,8 +188,10 @@ nc_type_expr *nc_parse_type(nc_parser *p)
     unsigned links = 0; /* each suffix adds one level to the type tree */
     for (;;) {
         nc_type_expr *n;
+        /* `R unsafe fn(P...)` (D-088) */
+        bool unsafe_fn = nc_p_at(p, NC_T_KW_UNSAFE) && p->pos + 1 < p->count && p->toks[p->pos + 1].kind == NC_T_KW_FN;
         bool suffix = nc_p_at(p, NC_T_STAR) || nc_p_at(p, NC_T_AMP) || nc_p_at(p, NC_T_LBRACKET) ||
-                      nc_p_at(p, NC_T_KW_FN);
+                      nc_p_at(p, NC_T_KW_FN) || unsafe_fn;
         if (!suffix) break;
         if (!nc_p_enter(p)) {
             t = nc_p_type_node(p, NC_TE_ERROR, t->span);
@@ -217,9 +219,11 @@ nc_type_expr *nc_parse_type(nc_parser *p)
             n->u.array.len = nc_parse_expr(p);
             nc_p_expect(p, NC_T_RBRACKET, "']'");
             n->span = nc_span_join(t->span, nc_p_prev(p)->span);
-        } else if (nc_p_at(p, NC_T_KW_FN)) {
+        } else if (nc_p_at(p, NC_T_KW_FN) || unsafe_fn) {
+            if (unsafe_fn) nc_p_advance(p);
             nc_p_advance(p);
             n = nc_p_type_node(p, NC_TE_FN, t->span);
+            n->u.fn.is_unsafe = unsafe_fn;
             n->u.fn.ret = t;
             n->u.fn.c_conv = c_conv;
             c_conv = false;
@@ -303,7 +307,8 @@ uint32_t nc_skip_type(nc_parser *p, uint32_t pos)
         } else if (k == NC_T_LBRACKET) {
             pos = skip_group(p, pos, NC_T_LBRACKET, NC_T_RBRACKET);
             if (pos == UINT32_MAX) return pos;
-        } else if (k == NC_T_KW_FN) {
+        } else if (k == NC_T_KW_FN || (k == NC_T_KW_UNSAFE && pos + 1 < p->count && p->toks[pos + 1].kind == NC_T_KW_FN)) {
+            if (k == NC_T_KW_UNSAFE) pos++;
             pos++;
             if (pos >= p->count || p->toks[pos].kind != NC_T_LPAREN) return UINT32_MAX;
             pos = skip_group(p, pos, NC_T_LPAREN, NC_T_RPAREN);

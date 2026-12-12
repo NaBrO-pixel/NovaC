@@ -248,7 +248,8 @@ that pointer is not detected; such a call is undefined behaviour.
   arguments' codes and `E` (`4PairI3i322u8E`); `P` pointer, `R` reference and
   `S` slice, each followed by `K` when the pointee is const, then the
   element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
-  `F` function pointer (`FC` with `@callconv(c)`), its result and
+  `F` function pointer, then `C` with `@callconv(c)`, `U` for an
+  `unsafe fn` and `V` for a variadic one (D-088), its result and
   parameters, then `E`. `pick::<const u8*>` → `...M4pickIPK2u8E`. A
   constant argument (D-083) is `L`, its type's code, its value (`n` before
   a negative one; `1`/`0` for a bool) and `E`: `times::<3>` with

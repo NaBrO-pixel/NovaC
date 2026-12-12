@@ -475,6 +475,9 @@ static const nc_type *fn_type(nc_sema *sm, const nc_type_expr *te, bool *is_cons
 static const nc_type *fn_type_inner(nc_sema *sm, const nc_type_expr *te, bool *is_const)
 {
     bool c;
+    /* References in a function type are elided (D-088): the pointer works
+     * for any lifetimes, and a call's result borrows from every argument. */
+    sm->allow_ref = true;
     const nc_type *ret = nc_sema_value_type(sm, te->u.fn.ret, &c, true, "a return value");
     /* `const R fn(P)`: a result is a value, so the `const` makes the pointer immutable */
     *is_const = *is_const || c;
@@ -485,15 +488,19 @@ static const nc_type *fn_type_inner(nc_sema *sm, const nc_type_expr *te, bool *i
         return nc_ty_error();
     }
     for (uint32_t i = 0; i < te->u.fn.nparams; i++) {
+        sm->allow_ref = true;
         ps[i] = nc_sema_value_type(sm, te->u.fn.params[i], &c, false, "a parameter");
         if (nc_ty_is_error(ps[i])) ok = false;
     }
-    if (te->u.fn.variadic) {
-        nc_diag_error(NC_DIAG(sm), te->span, "E9001", "variadic function pointer types are not implemented in this version");
+    if (te->u.fn.variadic && (!te->u.fn.c_conv || !te->u.fn.nparams)) { /* D-088 */
+        nc_diag_error(NC_DIAG(sm), te->span, "E7035",
+                      te->u.fn.c_conv ? "a variadic C function type needs at least one parameter before `...`"
+                                      : "only C function types (`@callconv(c)`) can be variadic");
+        if (!te->u.fn.c_conv) nc_diag_help(NC_DIAG(sm), "NovaC functions cannot be variadic; pass a slice instead");
         return nc_ty_error();
     }
     if (!ok) return nc_ty_error();
-    const nc_type *t = nc_ty_fn(sm->s, ret, ps, te->u.fn.nparams, te->u.fn.c_conv);
+    const nc_type *t = nc_ty_fn_ex(sm->s, ret, ps, te->u.fn.nparams, te->u.fn.c_conv, te->u.fn.is_unsafe, te->u.fn.variadic);
     if (t->c_conv) {
         for (uint32_t i = 0; i < t->nparams; i++) nc_sema_check_ffi(sm, ps[i], te->u.fn.params[i]->span, "a parameter of a C function type");
         nc_sema_check_ffi(sm, ret, te->u.fn.ret->span, "the result of a C function type");

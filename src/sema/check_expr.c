@@ -74,6 +74,18 @@ static bool addr_widens(const nc_type *from, const nc_type *to)
     return to->pointee_const || !from->pointee_const;
 }
 
+/* `R fn(P)` -> `R unsafe fn(P)`: a safe function may be called where an
+ * unsafe one is expected, not the reverse (D-088). */
+static bool fn_widens(const nc_type *from, const nc_type *to)
+{
+    if (!nc_ty_is_fn(from) || !nc_ty_is_fn(to) || from->fn_unsafe || !to->fn_unsafe) return false;
+    if (from->elem != to->elem || from->nparams != to->nparams || from->c_conv != to->c_conv || from->fn_variadic != to->fn_variadic)
+        return false;
+    for (uint32_t i = 0; i < from->nparams; i++)
+        if (from->params[i] != to->params[i]) return false;
+    return true;
+}
+
 bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
 {
     nc_expr *e = *slot;
@@ -158,7 +170,7 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
         fail(e);
         return false;
     }
-    if (addr_widens(from, to) || slice_widens(from, to) || nc_ty_widens(from, to)) {
+    if (addr_widens(from, to) || slice_widens(from, to) || nc_ty_widens(from, to) || fn_widens(from, to)) {
         nc_expr *conv = nc_arena_alloc(&sm->s->arena, sizeof *conv);
         conv->kind = NC_E_IMPLICIT;
         conv->span = e->span;
@@ -682,6 +694,29 @@ static const nc_type *check_binary(nc_sema *sm, nc_expr *e, const nc_type *expec
 
 /* ---- names, fields, indexing --------------------------------------------------------------- */
 
+/* Whether t holds, anywhere by value, a reference or slice to something
+ * that itself holds references: through such a parameter a function could
+ * store another parameter's reference (D-088). An aggregate whose fields
+ * are not resolved yet is assumed to. */
+static bool holds_nested_ref(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_REF:
+    case NC_TY_SLICE: return nc_ty_has_ref(t->elem);
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return holds_nested_ref(t->elem);
+    case NC_TY_RESULT: return holds_nested_ref(t->elem) || holds_nested_ref(t->err);
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (!nc_ty_has_ref(t)) return false;
+        if (t->agg->state != NC_LAYOUT_DONE) return true;
+        for (uint32_t i = 0; i < t->agg->nfields; i++)
+            if (holds_nested_ref(t->agg->fields[i].type)) return true;
+        return false;
+    default: return false;
+    }
+}
+
 /* The function pointer type of function `fn` used as a value (D-049):
  * `@callconv(c)` for extern "C" functions. */
 const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span span)
@@ -689,27 +724,26 @@ const nc_type *nc_sema_fn_value_type(nc_sema *sm, const nc_fn_info *fn, nc_span 
     if (!fn->ret || nc_ty_is_error(fn->ret)) return nc_ty_error();
     for (uint32_t i = 0; i < fn->nparams; i++)
         if (nc_ty_is_error(fn->params[i])) return nc_ty_error();
-    if (fn->variadic) {
-        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to variadic C functions are not implemented in this version");
-        return nc_ty_error();
-    }
-    if (fn->self_kind != NC_SELF_NONE) {
-        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to methods are not implemented in this version");
-        return nc_ty_error();
-    }
     if (fn->is_generic) {
         nc_diag_error(NC_DIAG(sm), span, "E4104", "the generic function '%s' cannot be used as a value",
                       nc_sema_sym(sm, fn->decl->u.fn.name));
         nc_diag_help(NC_DIAG(sm), "call it, or wrap one instance in a non-generic function");
         return nc_ty_error();
     }
-    if (!fn->is_c && fn->decl->u.fn.is_unsafe) {
-        /* Its callers would not need `unsafe`: the type has no unsafe form yet. */
-        nc_diag_error(NC_DIAG(sm), span, "E9001", "pointers to unsafe functions are not implemented in this version");
-        nc_diag_help(NC_DIAG(sm), "make it a safe function with an `unsafe` block inside, or `extern \"C\"`");
+    /* A function type names no lifetimes, so it cannot say that one
+     * parameter may store another's reference (D-088): a parameter may hold
+     * references, but none to something that itself holds references. */
+    for (uint32_t i = 0; i < fn->nparams; i++) {
+        const nc_type *p = fn->params[i];
+        if (!holds_nested_ref(p)) continue;
+        nc_diag_error(NC_DIAG(sm), span, "E4104", "'%s' cannot be used as a value: its parameter %u, of type '%s', holds a reference to references",
+                      nc_sema_sym(sm, fn->decl->u.fn.name), i + 1, nc_type_name(p));
+        nc_diag_help(NC_DIAG(sm), "a function pointer type cannot relate the lifetimes of its parameters; call the function directly");
         return nc_ty_error();
     }
-    return nc_ty_fn(sm->s, fn->ret, fn->params, fn->nparams, fn->is_c);
+    /* An unsafe function, a method (its receiver is the first parameter)
+     * and a variadic C function each have a pointer type (D-088). */
+    return nc_ty_fn_ex(sm->s, fn->ret, fn->params, fn->nparams, fn->is_c, fn->decl->u.fn.is_unsafe, fn->variadic);
 }
 
 /* `m.name` for an imported module m (D-063): rewritten in place to the
@@ -973,10 +1007,44 @@ static const nc_type *arrow_access(nc_sema *sm, nc_expr *e, const nc_type *pt, b
     return field_access(sm, e, pt->elem, reading);
 }
 
+static bool is_destructor(const nc_fn_info *fn);
+static void destructor_call(nc_sema *sm, nc_span span, const nc_type *t);
+
+/* `Point.len` as a value (D-088): the method or associated function as a
+ * function pointer; a method's receiver is its first parameter. False,
+ * with nothing reported, when et has no such function (an enumerator). */
+static bool method_value(nc_sema *sm, nc_expr *e, const nc_type *et)
+{
+    if (nc_ty_is_enum(et) && et->en)
+        for (uint32_t i = 0; i < et->en->nitems; i++)
+            if (et->en->items[i].name == e->u.member.name) return false;
+    unsigned errors = sm->s->diag.errors;
+    nc_fn_info *fn = nc_sema_find_method_at(sm, et, e->u.member.name, e->u.member.name_span);
+    if (!fn) {
+        if (sm->s->diag.errors == errors) return false;
+        fail(e); /* a generic impl's bounds unmet, reported */
+        return true;
+    }
+    if (is_destructor(fn)) {
+        destructor_call(sm, e->u.member.name_span, et);
+        fail(e);
+        return true;
+    }
+    nc_sym name = e->u.member.name;
+    e->kind = NC_E_NAME;
+    e->u.name = name;
+    e->module = NULL;
+    e->binding_kind = NC_BIND_FN;
+    e->binding = fn;
+    set_type(e, nc_sema_fn_value_type(sm, fn, e->span));
+    return true;
+}
+
 static const nc_type *check_member(nc_sema *sm, nc_expr *e)
 {
     if (e->kind == NC_E_ARROW) return arrow_access(sm, e, nc_check_value(sm, &e->u.member.base, NULL), true);
     const nc_type *et = name_as_type(sm, e->u.member.base);
+    if (et && method_value(sm, e, et)) return e->type;
     if (et) return enumerator(sm, e, et);
     const nc_type *bt = nc_check_value(sm, &e->u.member.base, NULL);
     if (nc_ty_is_addr(bt)) {
@@ -1775,7 +1843,7 @@ static const nc_type *check_convert(nc_sema *sm, nc_expr *e);
 
 /* An argument in the variadic part of a C call: C's default argument
  * promotions are written explicitly, as in Rust (NOVAC_ABI.md §11.1). */
-static void check_variadic_arg(nc_sema *sm, nc_expr **slot, const nc_fn_info *fn)
+static void check_variadic_arg(nc_sema *sm, nc_expr **slot, const char *fname)
 {
     nc_expr *e = *slot;
     const nc_type *t = e->type;
@@ -1790,7 +1858,6 @@ static void check_variadic_arg(nc_sema *sm, nc_expr **slot, const nc_fn_info *fn
     nc_default_untyped(sm, slot);
     t = (*slot)->type;
     if (nc_ty_is_error(t)) return;
-    const char *fname = nc_sema_sym(sm, fn->decl->u.fn.name);
     const nc_type *r = nc_ty_repr(t);
     if (nc_ty_is_aggregate(t)) {
         nc_diag_error(NC_DIAG(sm), e->span, "E7033", "a '%s' cannot be passed to the variadic part of '%s'",
@@ -3130,11 +3197,13 @@ static void check_call_borrows(nc_sema *sm, nc_expr *e, bool two_phase_receiver)
  * is unsafe, as calling a C function is. */
 static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type *ft)
 {
-    if (e->u.call.nargs != ft->nparams) {
-        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "a '%s' takes %u argument%s, but %u %s given", nc_type_name(ft),
-                      ft->nparams, ft->nparams == 1 ? "" : "s", e->u.call.nargs, e->u.call.nargs == 1 ? "was" : "were");
+    bool count_ok = ft->fn_variadic ? e->u.call.nargs >= ft->nparams : e->u.call.nargs == ft->nparams;
+    if (!count_ok) {
+        nc_diag_error(NC_DIAG(sm), e->span, "E4002", "a '%s' takes %s%u argument%s, but %u %s given", nc_type_name(ft),
+                      ft->fn_variadic ? "at least " : "", ft->nparams, ft->nparams == 1 ? "" : "s", e->u.call.nargs,
+                      e->u.call.nargs == 1 ? "was" : "were");
     }
-    bool ok = e->u.call.nargs == ft->nparams;
+    bool ok = count_ok;
     for (uint32_t i = 0; i < e->u.call.nargs; i++) {
         const nc_type *pt = i < ft->nparams ? ft->params[i] : NULL;
         nc_check_value(sm, &e->u.call.args[i], pt);
@@ -3142,6 +3211,10 @@ static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type
             char what[64];
             snprintf(what, sizeof what, "argument %u of the call", i + 1);
             if (!nc_coerce(sm, &e->u.call.args[i], pt, what)) ok = false;
+        } else if (ft->fn_variadic) {
+            unsigned errors = sm->s->diag.errors;
+            check_variadic_arg(sm, &e->u.call.args[i], nc_type_name(ft)); /* D-088 */
+            if (sm->s->diag.errors != errors) ok = false;
         } else {
             nc_default_untyped(sm, &e->u.call.args[i]);
         }
@@ -3149,6 +3222,7 @@ static const nc_type *check_indirect_call(nc_sema *sm, nc_expr *e, const nc_type
     if (!ok) return fail(e);
     check_call_borrows(sm, e, false);
     if (ft->c_conv && !nc_sema_require_unsafe(sm, e->span, "calling a C function pointer")) return fail(e);
+    if (ft->fn_unsafe && !nc_sema_require_unsafe(sm, e->span, "calling an unsafe function pointer")) return fail(e);
     return set_type(e, ft->elem);
 }
 
@@ -3313,7 +3387,7 @@ arguments:
             snprintf(what, sizeof what, "argument %u of '%s'", i + 1, nc_sema_sym(sm, fn->decl->u.fn.name));
             nc_coerce(sm, &e->u.call.args[i], pt, what);
         } else if (fn && fn->variadic) {
-            check_variadic_arg(sm, &e->u.call.args[i], fn);
+            check_variadic_arg(sm, &e->u.call.args[i], nc_sema_sym(sm, fn->decl->u.fn.name));
         } else {
             nc_default_untyped(sm, &e->u.call.args[i]);
         }

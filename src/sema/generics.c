@@ -194,7 +194,8 @@ const nc_type *nc_sema_subst(nc_sema *sm, const nc_type *t, const nc_type *const
     case NC_TY_FN: {
         const nc_type **ps = nc_xcalloc(t->nparams ? t->nparams : 1, sizeof *ps);
         for (uint32_t i = 0; i < t->nparams; i++) ps[i] = nc_sema_subst(sm, t->params[i], from, to, n);
-        const nc_type *r = nc_ty_fn(s, nc_sema_subst(sm, t->elem, from, to, n), ps, t->nparams, t->c_conv);
+        const nc_type *r = nc_ty_fn_ex(s, nc_sema_subst(sm, t->elem, from, to, n), ps, t->nparams, t->c_conv, t->fn_unsafe,
+                                       t->fn_variadic);
         free(ps);
         return r;
     }
@@ -326,7 +327,7 @@ static void code(sbuf *b, const nc_type *t)
     case NC_TY_OPTIONAL: put(b, "O"); code(b, t->elem); return;
     case NC_TY_RESULT: put(b, "Q"); code(b, t->elem); code(b, t->err); return;
     case NC_TY_FN:
-        put(b, "F%s", t->c_conv ? "C" : "");
+        put(b, "F%s%s%s", t->c_conv ? "C" : "", t->fn_unsafe ? "U" : "", t->fn_variadic ? "V" : "");
         code(b, t->elem);
         for (uint32_t i = 0; i < t->nparams; i++) code(b, t->params[i]);
         put(b, "E");

@@ -201,9 +201,21 @@ Functions convert implicitly to their function-pointer type: a NovaC
 function to `R fn(P...)`, an `extern "C"` function to
 `@callconv(c) R fn(P...)`. A call through a C function pointer is unsafe.
 `const R fn(P...)` is an immutable pointer (a result is a value, so the
-`const` applies to the pointer). Pointers to unsafe functions and to
-methods, variadic function types, and comparison of function pointers are
-not implemented yet (E9001, E4011). `ptr_cast` converts a C function
+`const` applies to the pointer). Implemented (D-088):
+- `R unsafe fn(P...)` points to an unsafe function; calling through it
+  needs `unsafe` (E6003). A safe function pointer converts implicitly to
+  the unsafe one, never back (E4001).
+- `Type.method` is a value: the method with its receiver as the first
+  parameter (`i32 fn(const Point&)`); a destructor is not (E5030).
+- `@callconv(c) R fn(P, ...)` is a variadic C function pointer, needing at
+  least one fixed parameter and the C convention (E7035); extra arguments
+  follow the C promotion rules (E7033).
+- Parameters and results may be references. A call through a pointer is
+  assumed to return a borrow of every argument. A function cannot become
+  a value if a parameter holds a reference to something holding references
+  (`Holder&`), since the type cannot say which may store which (E4104).
+
+Comparison of function pointers is not implemented yet (E4011). `ptr_cast` converts a C function
 pointer to a raw pointer and, in unsafe code, back, so a C callback that
 may be NULL can be held as `c_void*` until `optional` exists.
 

@@ -6,6 +6,14 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — more function pointer kinds (Phase 6, F-312, D-088)
+
+- `R unsafe fn(P...)`, with implicit conversion from safe pointers.
+- Methods and associated functions as values (`Point.len`).
+- Variadic C function pointer types `@callconv(c) R fn(P, ...)`.
+- References in function pointer parameters and results; calls through
+  pointers borrow conservatively from every argument.
+
 ### Added — library modules (Phase 6, F-507, D-087)
 
 - `alloc`: the `Allocator` interface, `Bump`, `Vec<T, A>`, `Box<T, A>`.

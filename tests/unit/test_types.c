@@ -67,7 +67,28 @@ static void test_send_sync(void)
     nc_session_free(&s);
 }
 
+/* Function types with the unsafe and variadic flags are distinct and
+ * interned; a C function type is never marked unsafe (D-088). */
+static void test_fn_flags(void)
+{
+    nc_session s;
+    nc_session_init(&s, NULL);
+    const nc_type *i32 = nc_ty_prim(NC_PRIM_I32);
+    const nc_type *ps[] = {i32};
+    const nc_type *safe = nc_ty_fn(&s, i32, ps, 1, false);
+    const nc_type *uns = nc_ty_fn_ex(&s, i32, ps, 1, false, true, false);
+    CHECK(safe != uns && uns->fn_unsafe && !safe->fn_unsafe);
+    CHECK(uns == nc_ty_fn_ex(&s, i32, ps, 1, false, true, false));
+    CHECK(strcmp(nc_type_name(uns), "i32 unsafe fn(i32)") == 0);
+    const nc_type *var = nc_ty_fn_ex(&s, i32, ps, 1, true, false, true);
+    CHECK(var->fn_variadic && var != nc_ty_fn(&s, i32, ps, 1, true));
+    CHECK(strcmp(nc_type_name(var), "@callconv(c) i32 fn(i32, ...)") == 0);
+    CHECK(nc_ty_fn_ex(&s, i32, ps, 1, true, true, false) == nc_ty_fn(&s, i32, ps, 1, true));
+    nc_session_free(&s);
+}
+
 void test_types(void)
 {
     test_send_sync();
+    test_fn_flags();
 }

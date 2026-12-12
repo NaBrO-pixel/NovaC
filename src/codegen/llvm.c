@@ -1083,7 +1083,7 @@ static fn_shape shape_of_fn(const nc_nir_fn *f)
 
 static fn_shape shape_of_type(const nc_type *ft)
 {
-    fn_shape sh = {ft->elem, ft->params, ft->nparams, false};
+    fn_shape sh = {ft->elem, ft->params, ft->nparams, ft->fn_variadic};
     return sh;
 }
 

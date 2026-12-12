@@ -110,6 +110,7 @@ struct nc_type_expr {
             uint32_t nparams;
             bool variadic;
             bool c_conv;         /* `@callconv(c)` */
+            bool is_unsafe;      /* `R unsafe fn(P...)` (D-088) */
         } fn;
     } u;
 };

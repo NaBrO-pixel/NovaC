@@ -4,17 +4,17 @@
 #include <string.h>
 
 static const nc_type prims[NC_PRIM_COUNT] = {
-#define P(x, n) {NC_TY_PRIM, x, NULL, false, 0, NULL, NULL, n, NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL}
+#define P(x, n) {.kind = NC_TY_PRIM, .prim = x, .name = n}
     P(NC_PRIM_I8, "i8"), P(NC_PRIM_I16, "i16"), P(NC_PRIM_I32, "i32"), P(NC_PRIM_I64, "i64"),
     P(NC_PRIM_I128, "i128"), P(NC_PRIM_ISIZE, "isize"), P(NC_PRIM_U8, "u8"), P(NC_PRIM_U16, "u16"),
     P(NC_PRIM_U32, "u32"), P(NC_PRIM_U64, "u64"), P(NC_PRIM_U128, "u128"), P(NC_PRIM_USIZE, "usize"), P(NC_PRIM_F32, "f32"), P(NC_PRIM_F64, "f64"),
     P(NC_PRIM_BOOL, "bool"), P(NC_PRIM_VOID, "void"),
 #undef P
 };
-static const nc_type untyped_int = {NC_TY_UNTYPED_INT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{integer}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
-static const nc_type untyped_float = {NC_TY_UNTYPED_FLOAT, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{float}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
-static const nc_type null_type = {NC_TY_NULL, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "null", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
-static const nc_type error_type = {NC_TY_ERROR, NC_PRIM_VOID, NULL, false, 0, NULL, NULL, "{error}", NULL, NULL, 0, false, NULL, NULL, NULL, 0, false, {NC_CV_NONE, false, 0, 0.0, false}, NULL};
+static const nc_type untyped_int = {.kind = NC_TY_UNTYPED_INT, .prim = NC_PRIM_VOID, .name = "{integer}"};
+static const nc_type untyped_float = {.kind = NC_TY_UNTYPED_FLOAT, .prim = NC_PRIM_VOID, .name = "{float}"};
+static const nc_type null_type = {.kind = NC_TY_NULL, .prim = NC_PRIM_VOID, .name = "null"};
+static const nc_type error_type = {.kind = NC_TY_ERROR, .prim = NC_PRIM_VOID, .name = "{error}"};
 
 const nc_type *nc_ty_prim(nc_prim p) { return &prims[p]; }
 const nc_type *nc_ty_untyped_int(void) { return &untyped_int; }
@@ -53,8 +53,17 @@ const nc_type *nc_ty_ptr(nc_session *s, const nc_type *pointee, bool pointee_con
 
 const nc_type *nc_ty_fn(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv)
 {
+    return nc_ty_fn_ex(s, ret, params, nparams, c_conv, false, false);
+}
+
+const nc_type *nc_ty_fn_ex(nc_session *s, const nc_type *ret, const nc_type *const *params, uint32_t nparams, bool c_conv,
+                           bool is_unsafe, bool variadic)
+{
+    if (c_conv) is_unsafe = false;
     for (const nc_type *t = s->types; t; t = t->next) {
-        if (t->kind != NC_TY_FN || t->elem != ret || t->nparams != nparams || t->c_conv != c_conv) continue;
+        if (t->kind != NC_TY_FN || t->elem != ret || t->nparams != nparams || t->c_conv != c_conv ||
+            t->fn_unsafe != is_unsafe || t->fn_variadic != variadic)
+            continue;
         bool same = true;
         for (uint32_t i = 0; i < nparams && same; i++) same = t->params[i] == params[i];
         if (same) return t;
@@ -63,11 +72,15 @@ const nc_type *nc_ty_fn(nc_session *s, const nc_type *ret, const nc_type *const 
     t->elem = ret;
     t->nparams = nparams;
     t->c_conv = c_conv;
+    t->fn_unsafe = is_unsafe;
+    t->fn_variadic = variadic;
     t->params = nparams ? nc_arena_memdup(&s->arena, params, nparams * sizeof *params) : NULL;
     char buf[1024];
-    size_t n = (size_t)snprintf(buf, sizeof buf, "%s%s fn(", c_conv ? "@callconv(c) " : "", nc_type_name(ret));
+    size_t n = (size_t)snprintf(buf, sizeof buf, "%s%s %sfn(", c_conv ? "@callconv(c) " : "", nc_type_name(ret),
+                                is_unsafe ? "unsafe " : "");
     for (uint32_t i = 0; i < nparams && n < sizeof buf; i++)
         n += (size_t)snprintf(buf + n, sizeof buf - n, "%s%s", i ? ", " : "", nc_type_name(params[i]));
+    if (variadic && n < sizeof buf) n += (size_t)snprintf(buf + n, sizeof buf - n, "%s...", nparams ? ", " : "");
     if (n < sizeof buf) snprintf(buf + n, sizeof buf - n, ")");
     t->name = nc_arena_strndup(&s->arena, buf, strlen(buf));
     t->next = s->types;

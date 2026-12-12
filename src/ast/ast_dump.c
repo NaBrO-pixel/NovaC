@@ -94,6 +94,7 @@ static void type_expr(dumper *d, const nc_type_expr *t)
         break;
     case NC_TE_FN:
         fputs(t->u.fn.c_conv ? "(fn-type callconv-c " : "(fn-type ", d->out);
+        if (t->u.fn.is_unsafe) fputs("unsafe ", d->out);
         type_expr(d, t->u.fn.ret);
         fputs(" (params", d->out);
         for (uint32_t i = 0; i < t->u.fn.nparams; i++) {

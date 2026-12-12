@@ -1383,7 +1383,7 @@ static nc_operand lower_expr(lowerer *lx, nc_expr *e)
         if (nc_ty_is_slice(e->type) && nc_ty_is_ref(x.type)) /* T[N]& -> slice<T>: the reference itself, carrying its loan */
             return make_slice(lx, e->type, x, op_int((int64_t)x.type->elem->len, nc_ty_prim(NC_PRIM_USIZE), e->span), e->span);
         nc_cast_kind k = nc_ty_is_float(e->type) ? NC_CAST_FLOAT_RESIZE
-                         : nc_ty_is_addr(e->type) || nc_ty_is_slice(e->type) ? NC_CAST_NOP /* T* -> const T*, T& -> const T& or T*,
+                         : nc_ty_is_addr(e->type) || nc_ty_is_slice(e->type) || nc_ty_is_fn(e->type) ? NC_CAST_NOP /* T* -> const T*, T& -> const T& or T*,
                                                                                          * slice<T> -> slice<const T> */
                                                  : NC_CAST_INT_RESIZE;
         return emit_cast(lx, k, x, e->type, e->span); /* lossless by construction */
