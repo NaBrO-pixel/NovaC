@@ -558,8 +558,13 @@ A method may have type parameters of its own (D-080), after the impl's:
 impl's arguments come from the receiver; the method's own are inferred
 from the arguments or written `b.map::<u8>(1)`.
 
+A type argument may hold references (D-082): `id(&x)`,
+`Pair<const i32&, u8>`, `id::<i32&>(&mut w)`. Each instance is
+borrow-checked as concrete code, and its result borrows from every
+parameter holding references.
+
 Planned: constant parameters (`constexpr usize N`, E9001), operator
-interfaces, type arguments holding references.
+interfaces.
 
 ### 7.1 Interfaces (Provisional, D-033)
 
@@ -584,8 +589,9 @@ of the module. The methods are ordinary methods of T, callable without
 the interface; two interfaces with a method of the same name cannot both
 be implemented for one type (E3002), nor bound one parameter (E4104).
 The built-in interfaces so far are `Copy`, `Integer` (D-069), which the
-integer types `i8` to `u64`, `isize` and `usize` satisfy, and `Send` and
-`Sync` (D-071, NOVAC_MEMORY_MODEL.md §8.2); none can be implemented by hand
+integer types `i8` to `u64`, `isize` and `usize` satisfy, `Send` and
+`Sync` (D-071, NOVAC_MEMORY_MODEL.md §8.2), and `Owned` (D-082), which
+every type holding no references satisfies; none can be implemented by hand
 (E4104). A parameter bounded by `Integer` is Copy, may be compared and
 accessed with `volatile_load::<T>`/`volatile_store::<T>` and the atomic
 builtins (D-070); arithmetic on it is planned with operator interfaces

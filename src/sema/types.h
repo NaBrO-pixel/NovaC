@@ -37,7 +37,7 @@ typedef struct nc_aggregate nc_aggregate;
 struct nc_iface;
 typedef struct nc_enum_type nc_enum_type;
 
-enum { NC_PB_COPY = 1, NC_PB_INTEGER = 2, NC_PB_SEND = 4, NC_PB_SYNC = 8 }; /* nc_type.param_bounds */
+enum { NC_PB_COPY = 1, NC_PB_INTEGER = 2, NC_PB_SEND = 4, NC_PB_SYNC = 8, NC_PB_OWNED = 16 }; /* nc_type.param_bounds */
 
 struct nc_type {
     nc_type_kind kind;

@@ -2138,6 +2138,52 @@ overlapping impls stays unsupported by design. Tests:
 
 ---
 
+## D-082 — Type arguments may hold references; `Owned` bounds the rest
+
+**Status:** Accepted (Phase 6, part of F-510).
+
+**Context.** D-055 keeps types free of lifetimes, and D-061 to D-081
+rejected a type argument holding a reference (`id(&x)`,
+`Pair<const i32&, u8>`, `Cell<Guard<'a, i32>>`: E9001). Generic code
+over borrowed data needs them. Lifting the restriction exposes one hole:
+`std.thread.spawn<T: Send>` would accept `&local`, since a shared
+reference is Send when its target is Sync, and the thread may outlive
+the local.
+
+**Alternatives.** (1) Allow the arguments; instances are checked and
+borrow-checked as concrete code, so `id(&loc)` returned out of `loc`'s
+function is E5021. Add a built-in bound `Owned`, "holds no references",
+and require it where a value may outlive every borrow (`spawn`).
+(2) Allow them, and make `spawn` a compiler special case. That leaves
+user code with the same need (a thread pool, a queue between threads)
+no way to state it. (3) Lifetime bounds (`T: 'static`, Rust). That needs
+lifetimes in types, which D-055 rules out. (4) Keep E9001.
+
+**Decision.** (1).
+- A type argument may be any type holding references, inferred or
+  explicit (`id::<i32&>(&mut w)`), for functions, generic types and
+  methods.
+- An instance whose type arguments hold references and whose result
+  holds references borrows its result from every parameter holding
+  references (the references came in through `T`, whatever the generic
+  signature says). Instance bodies are borrow-checked like any function,
+  so exclusivity (E5012) and dangling results (E5020, E5021) are found.
+- `Owned` is built in like `Copy`, `Send` and `Sync` and cannot be
+  implemented by hand (E4104). A type is Owned unless it is or contains a
+  reference or slice, or is an instance of a type with lifetime
+  parameters; a type parameter is Owned only when bounded by it; an
+  instance of a generic type is Owned when its arguments are. A violation
+  is E4100.
+- `std.thread.spawn` requires `T: Send + Owned`.
+
+**Consequences.** Scoped threads, which may borrow locals because they
+are joined before the scope ends, are planned on top of this. A generic
+function that forwards to `spawn` must state `Owned` too. Tests:
+`tests/run/generic_ref_targs.nc`, `tests/diag/generic_ref_targs.nc`,
+`tests/diag/owned_bound.nc`.
+
+---
+
 ## Outstanding questions
 
 These are **Open** and need an owner decision. They do not block Phase 2.

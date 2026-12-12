@@ -369,10 +369,11 @@ with `@unsafe_impl(Send)`, `@unsafe_impl(Sync)` or `@unsafe_impl(Send,
 Sync)` on their declaration (controlled and kernel modules only, E6001);
 an `impl Send for T` block is E4104. A failed bound is E4100. Planned:
 requiring `Sync` of every `static` read from safe code and of what an
-`@interrupt` handler touches; the rules for references are reachable only
-through struct fields until type arguments may hold references.
+`@interrupt` handler touches.
 
-`std.thread.spawn` requires its argument to be `Send`; a non-`atomic`
+`std.thread.spawn` requires its argument to be `Send` and `Owned`
+(holding no references, D-082), since the thread may outlive any borrow;
+scoped threads that may borrow are planned. A non-`atomic`
 mutable `static` is not `Sync`, so safe code cannot share one.
 
 ### 8.3 Userspace synchronisation (library, Phase 8)
@@ -382,7 +383,7 @@ RISC-V; not on NovarisOS until it has a threaded C library or
 libNova-Sys):
 
 - `std.thread`: `spawn(f, arg)` starts `f(arg)` on a POSIX thread; `arg`
-  must be `Send` (E4100) and moves to the new thread. It returns a
+  must be `Send` and `Owned` (E4100) and moves to the new thread. It returns a
   `thread`, which is not Copy, so `join(t)` waits for it at most once
   (E5001 on a second join). `spawn` panics if the C library cannot start
   a thread; also `yield_now()` and `sleep_ms(ms)`.

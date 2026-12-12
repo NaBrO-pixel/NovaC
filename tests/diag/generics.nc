@@ -47,7 +47,7 @@ int main(void) {
     auto f = min;                                       // ERROR E4104
     deep(1, null);
     i32 r = 1;
-    make::<str>();                                      // ERROR E9001
+    make::<str>();                                      // valid since D-082
     make::<void>();                                     // ERROR E4104
     add(1.5, 2.5);
     i32 nn = add::<i32>(1, 2, 3);                       // ERROR E4002

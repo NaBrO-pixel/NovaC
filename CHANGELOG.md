@@ -6,6 +6,17 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — type arguments holding references (Phase 6, F-519, D-082)
+
+- `id(&x)`, `Pair<const i32&, u8>`, `id::<i32&>(&mut w)`, borrow-checked
+  per instance.
+- The built-in bound `Owned` (holds no references).
+
+### Changed
+
+- `std.thread.spawn` requires its argument type to be `Owned`, so a
+  thread cannot be handed a borrow of a local it might outlive.
+
 ### Added — generic impl patterns and interface impls (Phase 6, F-518, D-081)
 
 - `impl<T: Show> Show for Box<T>`, `impl<T> Pair<T, i32>`,

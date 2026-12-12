@@ -57,7 +57,7 @@ extern "C" c_void* nova_thread_entry(c_void* p) {
 // Starts a thread running f(arg); panics if the C library cannot (out of
 // memory or threads). A fallible form returning a result waits for moves
 // out of optional and result payloads of non-Copy types.
-public thread spawn<T: Send>(void fn(T) f, T arg) {
+public thread spawn<T: Send + Owned>(void fn(T) f, T arg) {
     unsafe {
         Start<T>* s = ptr_cast_mut::<Start<T>*>(malloc(sizeof(Start<T>)));
         if (s == null) { panic("thread.spawn: out of memory"); }

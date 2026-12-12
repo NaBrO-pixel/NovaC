@@ -22,6 +22,7 @@ static nc_iface copy_iface = {.is_copy = true, .display = "Copy"};
 static nc_iface integer_iface = {.is_integer = true, .display = "Integer"};
 static nc_iface send_iface = {.is_send = true, .display = "Send"};
 static nc_iface sync_iface = {.is_sync = true, .display = "Sync"};
+static nc_iface owned_iface = {.is_owned = true, .display = "Owned"};
 
 nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
 {
@@ -37,6 +38,7 @@ nc_iface *nc_sema_bound(nc_sema *sm, const nc_path *p)
     if (strcmp(name, "Integer") == 0) return &integer_iface;
     if (strcmp(name, "Send") == 0) return &send_iface;
     if (strcmp(name, "Sync") == 0) return &sync_iface;
+    if (strcmp(name, "Owned") == 0) return &owned_iface;
     nc_diag_error(NC_DIAG(sm), p->span, "E3001", "unknown interface '%s'", name);
     return NULL;
 }
@@ -68,6 +70,30 @@ static void collect_params(const nc_type *t, const nc_type **out, uint32_t *n)
     }
 }
 
+/* `Owned` (D-082): the type holds no references, so a value of it may
+ * outlive every borrow (a thread argument, say). A type parameter is
+ * Owned only if bounded by it; an instance of a generic type is Owned
+ * if it declares no lifetimes and its type arguments are Owned. */
+static bool is_owned(const nc_type *t)
+{
+    switch (t->kind) {
+    case NC_TY_REF:
+    case NC_TY_SLICE: return false;
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return is_owned(t->elem);
+    case NC_TY_RESULT: return is_owned(t->elem) && is_owned(t->err);
+    case NC_TY_PARAM: return t->param_bounds & NC_PB_OWNED;
+    case NC_TY_STRUCT:
+    case NC_TY_UNION:
+        if (nc_ty_has_ref(t)) return false;
+        if (t->agg->generic)
+            for (uint32_t i = 0; i < t->agg->ntparams; i++)
+                if (!is_owned(t->agg->targs[i])) return false;
+        return true;
+    default: return true;
+    }
+}
+
 bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
 {
     if (nc_ty_is_error(t)) return true;
@@ -75,6 +101,7 @@ bool nc_sema_implements(nc_sema *sm, const nc_type *t, const nc_iface *ifc)
     if (ifc->is_integer) return nc_ty_is_integer(t) || (t->kind == NC_TY_PARAM && (t->param_bounds & NC_PB_INTEGER));
     if (ifc->is_send) return nc_ty_is_send(t);
     if (ifc->is_sync) return nc_ty_is_sync(t);
+    if (ifc->is_owned) return is_owned(t);
     if (t->kind == NC_TY_PARAM) {
         for (uint32_t i = 0; i < t->nbounds; i++)
             if (t->bounds[i] == ifc) return true;
@@ -375,12 +402,6 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
         nc_diag_error(NC_DIAG(sm), span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, fname);
         return false;
     }
-    if (nc_ty_has_ref(t)) {
-        nc_diag_error(NC_DIAG(sm), span, "E9001",
-                      "type arguments holding references (here '%s' for '%s') are not implemented in this version (Phase 6)",
-                      nc_type_name(t), pname);
-        return false;
-    }
     const nc_type *p = g->targs[i];
     bool ok = true;
     for (uint32_t b = 0; b < p->nbounds; b++)
@@ -389,6 +410,8 @@ static bool check_targ(nc_sema *sm, nc_fn_info *g, uint32_t i, const nc_type *t,
                           p->bounds[b]->display, pname, fname);
             if (p->bounds[b]->is_copy) nc_diag_help(NC_DIAG(sm), "a Copy type has no destructor and only Copy fields (D-014)");
             else if (p->bounds[b]->is_integer) nc_diag_help(NC_DIAG(sm), "Integer is satisfied by the integer types i8 to u64, isize and usize");
+            else if (p->bounds[b]->is_owned)
+                nc_diag_help(NC_DIAG(sm), "an Owned type holds no references; the value may outlive any borrow it would hold (D-082)");
             else if (p->bounds[b]->is_send || p->bounds[b]->is_sync)
                 nc_diag_help(NC_DIAG(sm), "raw pointers are neither Send nor Sync, and a `const T&` is Send only if T is Sync; "
                                           "a type that is thread-safe by construction asserts it with `@unsafe_impl(%s)` (D-071)",
@@ -423,8 +446,10 @@ static nc_fn_info *generic_call(nc_sema *sm, nc_fn_info *g, nc_expr *e, const nc
                 ok = false;
                 continue;
             }
-            bool c;
+            bool c, allowed = sm->allow_ref;
+            sm->allow_ref = true; /* `f::<const T&>`: lifetimes are inferred, as for a local (D-082) */
             const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+            sm->allow_ref = allowed;
             if (k < n) targs[k] = t;
             if (nc_ty_is_error(t)) ok = false;
             k++;
@@ -538,8 +563,10 @@ nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *cal
             ok = false;
             continue;
         }
-        bool c;
+        bool c, allowed = sm->allow_ref;
+        sm->allow_ref = true; /* lifetimes are inferred (D-082) */
         const nc_type *t = nc_sema_resolve_type(sm, a->type, &c);
+        sm->allow_ref = allowed;
         if (k < n) targs[k] = t;
         if (nc_ty_is_error(t)) ok = false;
         k++;
@@ -759,6 +786,7 @@ const nc_type *nc_sema_new_param(nc_sema *sm, const nc_generic_param *gp)
             if (ifc->is_integer) pt->param_bounds |= NC_PB_INTEGER;
             if (ifc->is_send) pt->param_bounds |= NC_PB_SEND;
             if (ifc->is_sync) pt->param_bounds |= NC_PB_SYNC;
+            if (ifc->is_owned) pt->param_bounds |= NC_PB_OWNED;
             bounds[pt->nbounds++] = ifc;
         }
         pt->bounds = bounds;
@@ -867,11 +895,6 @@ const nc_type *nc_sema_generic_type(nc_sema *sm, nc_aggregate *g, const nc_type_
         const char *pname = nc_sema_sym(sm, g->tnames[i]);
         if (nc_ty_is_void(t)) {
             nc_diag_error(NC_DIAG(sm), te->span, "E4104", "'void' cannot be the type argument '%s' of '%s'", pname, gname);
-            ok = false;
-        } else if (nc_ty_has_ref(t)) {
-            nc_diag_error(NC_DIAG(sm), te->span, "E9001",
-                          "type arguments holding references (here '%s' for '%s') are not implemented in this version (Phase 6)",
-                          nc_type_name(t), pname);
             ok = false;
         }
         for (uint32_t b = 0; ok && b < g->targs[i]->nbounds; b++)

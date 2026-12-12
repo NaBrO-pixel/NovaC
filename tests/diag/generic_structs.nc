@@ -18,7 +18,7 @@ void f(i32 x) {
     Pair<i32, i32, i32> p2 = {};                       // ERROR E4101
     Shown<i32> s = {};                                 // ERROR E4100
     Pair<void, i32> v = {};                            // ERROR E4104
-    Pair<const i32&, i32> r;                           // ERROR E9001
+    Pair<const i32&, i32> r = {&x, 1};                 // valid since D-082
     Pair<i32, i32> ok = {1, 2};
     Pair<u8, i32> wrong = ok;                          // ERROR E4001
     i32 a = once(&mut x);

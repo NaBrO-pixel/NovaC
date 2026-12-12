@@ -9,7 +9,7 @@ struct Order<'a, T> { Guard<T, 'a> g; }                 // ERROR E4101
 struct Undeclared<T> { Guard<'b, T> g; }                // ERROR E3044
 void args(Guard<'a, i32> g) { }                         // ERROR E3044
 struct TwoT<'a, 'a, T> { T x; }                         // ERROR E3002
-// Still Phase 6: a type argument holding a reference.
-struct Outer<'a> { Cell<Guard<'a, i32>> c; }            // ERROR E9001
+// A type argument holding a reference: valid since D-082.
+struct Outer<'a> { Cell<Guard<'a, i32>> c; }
 // A generic impl names its lifetime parameters as its target does.
 impl<'a, T> Guard<'b, T> { void f(const Self& self) {} }  // ERROR E3044

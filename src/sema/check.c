@@ -818,7 +818,19 @@ static nc_fn_info *declare_function(nc_sema *sm, nc_decl *d)
     sm->tp_names = outer_tn;
     sm->tp_types = outer_tt;
     sm->ntp = outer_ntp;
-    if (!nc_ty_is_error(fn->ret) && nc_ty_has_ref(fn->ret)) result_lifetimes(sm, fn, ret_lts, ret_elided, param_lts);
+    /* An instance whose type arguments hold references (D-082): its result
+     * may borrow from every parameter holding references, whatever the
+     * generic signature says, since the references came in through T. */
+    bool ref_targs = false;
+    for (uint32_t i = 0; targs && i < ntp; i++) ref_targs |= !nc_ty_is_error(tps[i]) && nc_ty_has_ref(tps[i]);
+    if (!nc_ty_is_error(fn->ret) && nc_ty_has_ref(fn->ret)) {
+        if (ref_targs) {
+            fn->ret_borrows = nc_arena_alloc(&sm->s->arena, (fn->nparams ? fn->nparams : 1) * sizeof *fn->ret_borrows);
+            for (uint32_t i = 0; i < fn->nparams; i++) fn->ret_borrows[i] = !nc_ty_is_error(fn->params[i]) && nc_ty_has_ref(fn->params[i]);
+        } else {
+            result_lifetimes(sm, fn, ret_lts, ret_elided, param_lts);
+        }
+    }
     free(param_lts);
     if (attrs & NC_ATTR_PANIC_HANDLER) check_panic_handler(sm, fn);
     if (attrs & NC_ATTR_FORMAT) check_format_fn(sm, fn);
@@ -1149,7 +1161,7 @@ static void declare_impl(nc_sema *sm, nc_decl *d, fn_vec *to_check)
         }
         ifc = nc_sema_bound(sm, &ite->u.path.path);
         if (!ifc) return;
-        if (ifc->is_copy || ifc->is_integer || ifc->is_send || ifc->is_sync) {
+        if (ifc->is_copy || ifc->is_integer || ifc->is_send || ifc->is_sync || ifc->is_owned) {
             nc_diag_error(NC_DIAG(sm), ite->span, "E4104", "'%s' is implemented by the compiler, not by an impl block (D-014, D-069)",
                           ifc->display);
             if (ifc->is_send || ifc->is_sync)
