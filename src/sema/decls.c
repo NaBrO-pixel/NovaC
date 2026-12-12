@@ -365,6 +365,7 @@ void nc_sema_collect(nc_sema *sm)
             ifc->name = name;
             ifc->span = span;
             ifc->decl = d;
+            ifc->home = sm;
             ifc->display = nc_sema_sym(sm, name);
             if (strcmp(nc_sema_module_name(sm), "core.ops") == 0) { /* D-084 */
                 static const char *const ops[] = {"", "Eq", "Ord", "Add", "Sub", "Mul", "Div", "Rem", "Neg"};
@@ -374,6 +375,8 @@ void nc_sema_collect(nc_sema *sm)
                         sm->s->op_ifaces[k] = ifc;
                     }
             }
+            if (strcmp(nc_sema_module_name(sm), "core.fmt") == 0 && strcmp(ifc->display, "Display") == 0)
+                sm->s->fmt_display = ifc; /* D-085 */
             ms.kind = NC_MSYM_IFACE;
             ms.info = ifc;
             break;

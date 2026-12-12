@@ -366,15 +366,35 @@ imports, as any imported source. Implemented: `core.fmt` and `std.io`
 A call of a function marked `@format`, such as `io.println("x = {}, y =
 {:x}", x, y)`, passes its leading arguments, then a **string literal**
 format (E4110 otherwise), then one value per placeholder. The compiler
-checks the format string: `{}` formats any integer, float, `bool` or
-`str`; `{:x}`, `{:X}` and `{:b}` format an integer in hexadecimal or
-binary; `{{` and `}}` are literal braces; anything else is E4110. The
+checks the format string: `{}` formats any integer, float, `bool`, `str`
+or value whose type implements `core.fmt.Display`; `{:x}`, `{:X}` and
+`{:b}` format an integer in hexadecimal or binary; `{{` and `}}` are
+literal braces. A placeholder may give a width (D-085):
+`{:[[fill]align][0][width][x|X|b]}`, where `align` is `<` (left), `>`
+(right) or `^` (centre), `fill` is any printable ASCII character but `{`
+(default space), and `width` is at most 255. Numbers align right by
+default and everything else left; the `0` flag pads a number with zeros
+after its sign, unless an alignment is given. Anything else is E4110. The
 placeholder count must equal the values given, at most 16 (E4111), and
-each value must have a type it can format (E4112; other types are planned,
-F-515). The call then passes a `core.fmt.Args` holding the literal pieces
-and the values (integers widened to `i64`/`u64`, floats to `f64`); the
-library renders it. Floats print in fixed notation with six decimals
-(`nan`, `inf`, `-inf`).
+each value must have a type it can format (E4112; enums without an impl,
+optionals and pointers are planned, F-522). The call then passes a
+`core.fmt.Args` holding the literal pieces and the values (integers
+widened to `i64`/`u64`, floats to `f64`, a `Display` value as its address
+and the instance `core.fmt.show::<T>`); the library renders it. Floats
+print in fixed notation with six decimals (`nan`, `inf`, `-inf`).
+
+A type implements `Display` with `void fmt(const Self& self, fmt.Out& o)`,
+writing with the `@format` function `fmt.put(o, ...)`:
+
+```
+impl fmt.Display for Point {
+    void fmt(const Self& self, fmt.Out& o) { fmt.put(o, "({}, {})", self->x, self->y); }
+}
+io.println("[{:>10}]", p);   // [    (1, 2)]
+```
+
+A `Display` value is borrowed, not moved, for the call (shared borrow:
+E5012 while it is borrowed exclusively).
 
 | Function | Output |
 | --- | --- |

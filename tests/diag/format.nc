@@ -27,6 +27,10 @@ void f(str s, P p, i32* q, optional<i32> o) {
     io.println("{}", E.A);                           // ERROR E4112
     io.println("{:x}", 1.5);                         // ERROR E4112
     io.println("{:b}", true);                        // ERROR E4112
+    io.println("{:256}", 1);                         // ERROR E4110
+    io.println("{:{^5}", 1);                         // ERROR E4110
+    io.println("{:5q}", 1);                          // ERROR E4110
+    io.println("{:>5}", p);                          // ERROR E4112
     io.println();                                    // ERROR E4002
     io.println("{}", missing);                       // ERROR E3001
     io.println("{}", 1, missing2);                   // ERROR E4111, ERROR E3001

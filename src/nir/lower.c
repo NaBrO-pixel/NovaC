@@ -1843,6 +1843,10 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         /* A module with public generic functions lets other objects compile
          * their bodies, which may call its private functions (D-063). */
         f->hidden = !f->is_public && !f->info->generic && exports_bodies;
+        /* An interface's method may be called by another module's generic
+         * instance, e.g. core.fmt.show::<T> calling T.fmt (D-085). */
+        const nc_decl *impl = d->u.fn.impl;
+        if (!f->is_public && !f->info->generic && impl && impl->kind == NC_D_IMPL && impl->u.impl.iface) f->hidden = true;
         nm->fns[nm->nfns++] = f;
     }
     nc_vec_free(&fdecls);

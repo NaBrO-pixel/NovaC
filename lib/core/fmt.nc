@@ -13,6 +13,16 @@ public constexpr u8 BOOL = 4;
 public constexpr u8 STR = 5;
 public constexpr u8 SIGNED128 = 6;
 public constexpr u8 UNSIGNED128 = 7;
+public constexpr u8 USER = 8; // a value whose type implements Display (D-085)
+
+// Arg.align (D-085): how a value shorter than Arg.width is padded with
+// Arg.fill. DEFAULT is RIGHT for numbers and LEFT for the rest; ZERO pads
+// a number with zeros after its sign.
+public constexpr u8 DEFAULT = 0;
+public constexpr u8 LEFT = 1;
+public constexpr u8 RIGHT = 2;
+public constexpr u8 CENTER = 3;
+public constexpr u8 ZERO = 4;
 
 // One literal piece of a format string and the argument after it.
 public struct Arg<'a> {
@@ -27,6 +37,11 @@ public struct Arg<'a> {
     public f64 f;
     public bool b;
     public str<'a> s;
+    public u8 width;  // 0: no padding
+    public u8 align;
+    public u8 fill;   // an ASCII byte; 0 means ' '
+    public const u8* obj;                       // USER: the value
+    public optional<void fn(const u8*, Out*)> show; // USER: show::<T>
 }
 
 // At most 16 arguments: 17 pieces, the last without an argument.
@@ -38,36 +53,121 @@ public struct Args<'a> {
 
 public interface Write { void write_str(Self& self, str s); }
 
+// Any Write sink behind one type, for Display implementations (D-085).
+public struct Out { u8* sink; void fn(u8*, str) put; }
+impl Write for Out {
+    void write_str(Self& self, str s) { self->put(self->sink, s); }
+}
+void put_to<W: Write>(u8* sink, str s) {
+    unsafe {
+        W& w = &mut *ptr_cast_mut::<W*>(sink);
+        w->write_str(s);
+    }
+}
+
+// How a user type formats with `{}` (D-085):
+//     impl fmt.Display for Point {
+//         void fmt(const Self& self, fmt.Out& o) { fmt.put(o, "({}, {})", self->x, self->y); }
+//     }
+public interface Display { void fmt(const Self& self, Out& out); }
+
+// Called through Arg.show for a USER argument of type T.
+public void show<T: Display>(const u8* obj, Out* o) {
+    unsafe {
+        const T& v = &*ptr_cast::<const T*>(obj);
+        v->fmt(&mut *o);
+    }
+}
+
+// Formatted output into an Out, for Display implementations.
+@format public void put(Out& o, Args args) { write(o, &args); }
+
+bool negative(const Arg& p) {
+    return (p->kind == SIGNED && p->i < 0) || (p->kind == SIGNED128 && p->wi < 0) || (p->kind == FLOAT && p->f < 0.0);
+}
+
+bool numeric(const Arg& p) { return p->kind == SIGNED || p->kind == UNSIGNED || p->kind == SIGNED128 || p->kind == UNSIGNED128 || p->kind == FLOAT; }
+
+// The value without its sign.
+void write_magnitude<W: Write>(W& w, const Arg& p) {
+    if (p->kind == SIGNED) {
+        if (p->i < 0) {
+            u64 m = u64(-(p->i + 1)) + 1; // |i64 min| fits in u64
+            write_u64(w, m, p->radix, p->upper);
+        } else {
+            write_u64(w, u64(p->i), p->radix, p->upper);
+        }
+    } else if (p->kind == UNSIGNED) {
+        write_u64(w, p->u, p->radix, p->upper);
+    } else if (p->kind == SIGNED128) {
+        if (p->wi < 0) {
+            write_u128(w, u128(-(p->wi + 1)) + 1, p->radix, p->upper);
+        } else {
+            write_u128(w, u128(p->wi), p->radix, p->upper);
+        }
+    } else if (p->kind == UNSIGNED128) {
+        write_u128(w, p->wu, p->radix, p->upper);
+    } else if (p->kind == FLOAT) {
+        write_f64(w, p->f < 0.0 ? -p->f : p->f);
+    } else if (p->kind == BOOL) {
+        w->write_str(p->b ? "true" : "false");
+    } else if (p->kind == STR) {
+        w->write_str(p->s);
+    } else if (p->kind == USER) {
+        W* wp = w;
+        u8* sink = null;
+        unsafe { sink = ptr_cast_mut::<u8*>(wp); }
+        Out o = {sink, put_to::<W>};
+        Out* op = &mut o;
+        if (p->show is some(f)) { f(p->obj, op); }
+    }
+}
+
+void write_value<W: Write>(W& w, const Arg& p) {
+    if (negative(p)) { w->write_str("-"); }
+    write_magnitude(w, p);
+}
+
+void pad<W: Write>(W& w, u8 fill, usize n) {
+    u8[1] one = {fill == 0 ? 32 : fill};
+    for (usize i = 0; i < n; i++) { w->write_str(&one); }
+}
+
+// One argument, padded to its width.
+void write_arg<W: Write>(W& w, const Arg& p) {
+    if (p->width == 0) {
+        write_value(w, p);
+        return;
+    }
+    Counter c = {0};
+    write_value(&mut c, p);
+    usize width = usize(p->width);
+    usize gap = c.n < width ? width - c.n : 0;
+    u8 align = p->align;
+    if (align == DEFAULT) { align = numeric(p) ? RIGHT : LEFT; }
+    if (align == ZERO && !numeric(p)) { align = RIGHT; }
+    if (align == ZERO) {
+        if (negative(p)) { w->write_str("-"); }
+        pad(w, 48, gap);
+        write_magnitude(w, p);
+    } else if (align == LEFT) {
+        write_value(w, p);
+        pad(w, p->fill, gap);
+    } else if (align == RIGHT) {
+        pad(w, p->fill, gap);
+        write_value(w, p);
+    } else {
+        pad(w, p->fill, gap / 2);
+        write_value(w, p);
+        pad(w, p->fill, gap - gap / 2);
+    }
+}
+
 public void write<W: Write>(W& w, const Args& a) {
     for (usize k = 0; k < a->n; k++) {
         const Arg& p = &a->pieces[k];
         if (p->lit.len > 0) { w->write_str(p->lit); }
-        if (p->kind == SIGNED) {
-            if (p->i < 0) {
-                w->write_str("-");
-                u64 m = u64(-(p->i + 1)) + 1; // |i64 min| fits in u64
-                write_u64(w, m, p->radix, p->upper);
-            } else {
-                write_u64(w, u64(p->i), p->radix, p->upper);
-            }
-        } else if (p->kind == UNSIGNED) {
-            write_u64(w, p->u, p->radix, p->upper);
-        } else if (p->kind == SIGNED128) {
-            if (p->wi < 0) {
-                w->write_str("-");
-                write_u128(w, u128(-(p->wi + 1)) + 1, p->radix, p->upper);
-            } else {
-                write_u128(w, u128(p->wi), p->radix, p->upper);
-            }
-        } else if (p->kind == UNSIGNED128) {
-            write_u128(w, p->wu, p->radix, p->upper);
-        } else if (p->kind == FLOAT) {
-            write_f64(w, p->f);
-        } else if (p->kind == BOOL) {
-            w->write_str(p->b ? "true" : "false");
-        } else if (p->kind == STR) {
-            w->write_str(p->s);
-        }
+        if (p->kind != NONE) { write_arg(w, p); }
     }
 }
 

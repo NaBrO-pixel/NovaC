@@ -240,7 +240,7 @@ and `std.io` (D-066), lifetime parameters on generic types (F-516,
 D-077), and with them the data-owning `mutex<T>` and `spin_mutex<T>`
 (D-078), `public import` (F-512, D-079). Remaining: the rest of the
 generics list (F-510), the rest of `core`, `alloc` and `std` (F-507), and
-formatting of user types (F-515).
+formatting of user types (F-515, done: D-085; the rest is F-522).
 
 ## Phase 7 — Systems programming
 

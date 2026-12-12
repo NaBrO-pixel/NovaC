@@ -99,6 +99,7 @@ typedef struct nc_iface {
     uint8_t op;            /* one of core.ops' operator interfaces (nc_op_iface, D-084), else 0 */
     NC_VEC(const nc_type *) impls; /* the types with an `impl I for T` */
     const char *display;
+    void *home; /* the module that declares it (struct nc_sema *); NULL for built-in bounds */
 } nc_iface;
 
 /* A module-level `static`. Its initialiser is a checked constant

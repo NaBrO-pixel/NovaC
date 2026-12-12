@@ -708,6 +708,27 @@ nc_fn_info *nc_sema_generic_value(nc_sema *sm, nc_fn_info *g, const nc_expr *cal
     return f;
 }
 
+/* The generic function g's instance for targs as a function value, its
+ * type in *type (D-085: core.fmt.show::<T> for a format argument). Inside
+ * a generic body (targs with parameters) g itself, typed by substitution. */
+nc_fn_info *nc_sema_fn_instance_value(nc_sema *sm, nc_fn_info *g, const nc_type **targs, nc_span site, const nc_type **type)
+{
+    uint32_t n = g->ntparams;
+    for (uint32_t i = 0; i < n; i++)
+        if (!check_targ(sm, g, i, targs[i], site)) return NULL;
+    bool in_generic = false;
+    for (uint32_t i = 0; i < n; i++) in_generic |= nc_ty_has_param(targs[i]);
+    if (in_generic) {
+        const nc_type **ps = nc_arena_alloc(&sm->s->arena, (g->nparams ? g->nparams : 1) * sizeof *ps);
+        for (uint32_t i = 0; i < g->nparams; i++) ps[i] = nc_sema_subst(sm, g->params[i], g->targs, targs, n);
+        *type = nc_ty_fn(sm->s, nc_sema_subst(sm, g->ret, g->targs, targs, n), ps, g->nparams, g->is_c);
+        return g;
+    }
+    nc_fn_info *f = instantiate(sm, g, nc_arena_memdup(&sm->s->arena, targs, n * sizeof *targs), site);
+    if (f) *type = nc_sema_fn_value_type(sm, f, site);
+    return f && !nc_ty_is_error(*type) ? f : NULL;
+}
+
 const char *nc_sema_type_code(nc_sema *sm, const nc_type *t)
 {
     sbuf b = {0};
@@ -744,23 +765,28 @@ static void signature(nc_sema *sm, const nc_fn_info *f, sbuf *b)
     put(b, ")");
 }
 
-/* An interface method's signature with Self = `self`, not registered. */
-static nc_fn_info *iface_sig(nc_sema *sm, nc_decl *item, const nc_type *self)
+/* An interface method's signature with Self = `self`, its types named in
+ * the interface's module `ifc_home` (NULL: this one), not registered. */
+static nc_fn_info *iface_sig(nc_sema *sm, nc_sema *ifc_home, nc_decl *item, const nc_type *self)
 {
+    nc_sema *h = ifc_home ? ifc_home : sm;
     nc_decl *d = nc_ast_clone_decl(&sm->s->arena, item);
-    nc_sema saved = *sm;
-    sm->self_type = self;
-    sm->impl_gen = NULL;
-    sm->self_lts = 0;
-    sm->self_elided = false;
-    sm->declaring_sig = true;
-    sm->no_register = true;
-    sm->pending_targs = NULL;
-    nc_fn_info *f = nc_sema_declare_fn(sm, d);
-    nc_sema now = *sm;
-    *sm = saved;
-    sm->fns = now.fns;
-    sm->methods = now.methods;
+    nc_sema saved = *h;
+    h->self_type = self;
+    h->impl_gen = NULL;
+    h->self_lts = 0;
+    h->self_elided = false;
+    h->declaring_sig = true;
+    h->no_register = true;
+    h->pending_targs = NULL;
+    nc_fn_info *f = nc_sema_declare_fn(h, d);
+    nc_sema now = *h;
+    *h = saved;
+    h->fns = now.fns;
+    h->methods = now.methods;
+    h->instances = now.instances;
+    h->inst_decls = now.inst_decls;
+    h->list_elems = now.list_elems;
     return f;
 }
 
@@ -790,7 +816,7 @@ void nc_sema_check_iface_impl(nc_sema *sm, nc_iface *ifc, const nc_type *t, cons
             errors = UINT32_MAX; /* rejected already: not an implementation */
             continue;
         }
-        nc_fn_info *want = iface_sig(sm, item, t);
+        nc_fn_info *want = iface_sig(sm, ifc->home, item, t);
         bool same = want->nparams == have->nparams && want->ret == have->ret && want->self_kind == have->self_kind;
         for (uint32_t p = 0; same && p < want->nparams; p++) same = want->params[p] == have->params[p];
         if (!same) {
@@ -830,6 +856,17 @@ void nc_sema_declare_bound_methods(nc_sema *sm, const nc_type *param, const nc_i
         sm->declaring_sig = true;
         sm->no_register = false;
         sm->pending_targs = NULL;
+        nc_sema *h = ifc->home;
+        if (h && h != sm && !nc_sema_find_method(sm, param, d->u.fn.name)) {
+            /* Its types are named in the interface's module. */
+            *sm = saved;
+            nc_fn_info *f = iface_sig(sm, h, ifc->decl->u.iface.items[i], param);
+            f->home = sm;
+            f->module = &sm->path;
+            nc_vec_push(&sm->methods, f);
+            nc_vec_push(&sm->inst_decls, f->decl);
+            continue;
+        }
         if (!nc_sema_find_method(sm, param, d->u.fn.name)) {
             nc_sema_declare_fn(sm, d);
             nc_vec_push(&sm->inst_decls, d); /* lowered, without a body, with the generic body */
@@ -882,7 +919,7 @@ void nc_sema_check_ifaces(nc_sema *sm)
                 if (d->u.iface.items[j]->u.fn.name == item->u.fn.name)
                     nc_diag_error(NC_DIAG(sm), item->u.fn.name_span, "E3002", "interface '%s' already declares '%s'",
                                   nc_sema_sym(sm, d->u.iface.name), nc_sema_sym(sm, item->u.fn.name));
-            iface_sig(sm, item, self);
+            iface_sig(sm, NULL, item, self);
         }
     }
 }

@@ -1572,7 +1572,8 @@ without `-I`.
 1 KiB) by value: acceptable for printing, wasteful in hot loops. Floats use
 a simple fixed six-decimal algorithm, not shortest round-trip output.
 User types cannot be formatted until a `Display` interface exists, which
-needs generic methods or function pointers to methods (F-515). `std.io`
+needs generic methods or function pointers to methods (F-515; done by
+D-085). `std.io`
 needs a hosted target with `printf`; freestanding code uses
 `core.fmt.format` into a buffer.
 
@@ -2261,6 +2262,54 @@ borrow checkers. Mixed operands (`Vec2 * f32`) and compound assignment
 are planned. Tests: `tests/run/operators.nc` (with
 `tests/run/mods/num/money.nc`), `tests/diag/operators.nc`,
 `tests/diag/operators_borrow.nc`, `tests/diag/operators_moves.nc`.
+
+---
+
+## D-085 — Width specs and `core.fmt.Display`
+
+**Status:** Accepted (Phase 6, F-515).
+
+**Context.** D-066 formats only integers, floats, `bool` and `str`, with
+no width. Tables, hex dumps and log lines need padding, and user types
+(points, handles, error codes) need a way to print.
+
+**Alternatives.** For user types: (1) a `Display` interface in `core.fmt`
+whose `fmt` writes to a type-erased sink, with each argument passed as its
+address and a pointer to an instance `show::<T>` that casts it back;
+(2) interface objects (`dyn Display&`, Q-09), not designed yet; (3) a
+generic `@format` expansion that instantiates `write` per argument list:
+code growth per call site, and `Args` could no longer be one type. For
+the sink: `fmt` generic over `W: Write` would need generic interface
+methods; a concrete `fmt.Out` (a sink pointer and a `put` function) works
+today and costs one indirect call per piece. For specs: Rust's
+`[[fill]align][0][width]` is familiar and covers C's `%-8s`/`%08x`.
+
+**Decision.** (1) with `fmt.Out`, and Rust's spec syntax without `+`,
+`#`, precision or argument widths (F-522).
+- `interface Display { void fmt(const Self& self, Out& out); }`;
+  `fmt.put(o, ...)` is `@format`, so a `fmt` writes with checked format
+  strings, nested `Display` values included.
+- Each `Arg` gains `width`, `align`, `fill`, `obj` (`const u8*`) and
+  `show` (`optional<void fn(const u8*, Out*)>`); kind `USER` (8).
+- The compiler passes a `Display` value as `&x` (a shared borrow, checked
+  like any other; never a move) and names `core.fmt.show::<T>`; a type
+  parameter `T: Display` works too.
+- Padding: the value is measured first (a counting sink, so `fmt` runs
+  twice for padded user values), then the fill is written before, after
+  or around it. The `0` flag pads a number after its sign; an explicit
+  alignment wins over it.
+- Interface method signatures are now resolved in the interface's own
+  module (so `Out` need not be visible where `Display` is implemented),
+  and methods of interface impls get external hidden linkage, since
+  another module's instance (`show::<T>`) may call them.
+
+**Consequences.** `Args` grows by about 30 bytes per piece. A padded user
+value is formatted twice; `fmt` should have no side effects. Enums by
+name, optionals, pointers, precision and widths from arguments are
+planned (F-522). Tests: `tests/run/fmt_user.nc` (with
+`tests/run/mods/shape/pt.nc`), `tests/diag/format.nc`,
+`tests/diag/fmt_display.nc`, `tests/diag/fmt_display_borrow.nc`,
+`tests/diag/fmt_display_move.nc`.
 
 ---
 

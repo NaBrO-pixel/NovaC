@@ -6,6 +6,18 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — width specs and user types in format strings (Phase 6, F-515, D-085)
+
+- `{:>8}`, `{:<5}`, `{:*^9}`, `{:08x}`: width, fill and alignment.
+- `impl fmt.Display for T { void fmt(const Self& self, fmt.Out& o) {...} }`
+  makes `T` formattable with `{}`; `fmt.put(o, ...)` writes inside it.
+
+### Fixed
+
+- Interface method signatures resolve names in the interface's module.
+- Methods of interface impls link when another module's generic instance
+  calls them.
+
 ### Added — operator interfaces (Phase 6, F-521, D-084)
 
 - `core.ops`: `impl ops.Add for Vec2 { ... }` makes `a + b` call

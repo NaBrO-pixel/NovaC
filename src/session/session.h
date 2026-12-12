@@ -36,7 +36,8 @@ typedef struct nc_session {
     unsigned nsemas, cap_semas;
     void *unit;                     /* the module whose object is being produced (struct nc_sema *) */
     void (*free_semas)(struct nc_session *s);
-    struct nc_iface *op_ifaces[9];  /* core.ops' operator interfaces once declared, by nc_op_iface (D-084) */
+    struct nc_iface *op_ifaces[9];
+    struct nc_iface *fmt_display;   /* core.fmt.Display once declared (D-085) */  /* core.ops' operator interfaces once declared, by nc_op_iface (D-084) */
 } nc_session;
 
 /* `diag_out` may be NULL to count diagnostics without printing them. */
