@@ -648,11 +648,6 @@ static const nc_type *variant_type(nc_sema *sm, const nc_type_expr *te, bool is_
         ts[i] = nc_sema_value_type(sm, args[i].type, &c, is_result && i == 0,
                                    is_result ? (i ? "the error of a result" : "the value of a result") : "the value of an optional");
         if (nc_ty_is_error(ts[i])) return ts[i];
-        if (nc_ty_needs_drop(ts[i])) {
-            nc_diag_error(NC_DIAG(sm), args[i].span, "E9001",
-                          "'%s' with a value that has a destructor is not implemented in this version", is_result ? "result" : "optional");
-            return nc_ty_error();
-        }
     }
     return is_result ? nc_ty_result(sm->s, ts[0], ts[1]) : nc_ty_optional(sm->s, ts[0]);
 }

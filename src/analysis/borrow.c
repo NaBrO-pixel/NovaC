@@ -225,6 +225,7 @@ static void value_holds(const bck *c, const word *h, const nc_nir_stmt *st, uint
     switch (st->rv.kind) {
     case NC_RV_USE:
     case NC_RV_CAST:
+    case NC_RV_PAYLOAD:
         if (src_of(c, &st->rv.a, &src)) add_holds(c, tmp, h, src);
         break;
     case NC_RV_ADDR:

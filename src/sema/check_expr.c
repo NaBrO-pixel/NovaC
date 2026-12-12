@@ -1181,6 +1181,16 @@ static void check_packed_borrow(nc_sema *sm, const nc_expr *operand)
 
 /* ---- sizes ---------------------------------------------------------------------------------- */
 
+/* `sizeof(T)` for a type parameter T (D-086): its size in each instance;
+ * in the generic definition, which is only analysed, a placeholder. */
+static const nc_type *type_param_named(nc_sema *sm, const nc_expr *e)
+{
+    if (e->kind != NC_E_NAME || e->module || nc_scope_lookup(sm, e->u.name)) return NULL;
+    for (uint32_t i = 0; i < sm->ntp; i++)
+        if (sm->tp_names[i] == e->u.name && !nc_ty_is_const_param(sm->tp_types[i])) return sm->tp_types[i];
+    return NULL;
+}
+
 static const nc_type *check_size(nc_sema *sm, nc_expr *e)
 {
     bool is_size = e->kind == NC_E_SIZEOF;
@@ -1189,6 +1199,8 @@ static const nc_type *check_size(nc_sema *sm, nc_expr *e)
     bool c;
     if (e->u.size.type) {
         t = nc_sema_value_type(sm, e->u.size.type, &c, false, what);
+    } else if ((t = type_param_named(sm, e->u.size.expr)) != NULL) {
+        e->u.size.expr->type = t;
     } else if ((t = name_as_type(sm, e->u.size.expr)) != NULL) {
         e->u.size.expr->type = t;
         if (!nc_sema_complete(sm, t, e->u.size.expr->span)) t = nc_ty_error();

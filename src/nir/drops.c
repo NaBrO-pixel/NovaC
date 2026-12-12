@@ -71,7 +71,7 @@ static void given(state *st, uint32_t l)
 static void stmt_moves(const nc_nir_stmt *st, void (*fn)(void *, nc_local_id), void *ctx)
 {
     if (st->kind != NC_ST_ASSIGN) return;
-    if (st->rv.kind == NC_RV_USE && is_move(&st->rv.a)) fn(ctx, st->rv.a.place.id);
+    if ((st->rv.kind == NC_RV_USE || st->rv.kind == NC_RV_PAYLOAD) && is_move(&st->rv.a)) fn(ctx, st->rv.a.place.id);
     if (st->rv.kind == NC_RV_AGGREGATE)
         for (uint32_t i = 0; i < st->rv.nelems; i++)
             if (is_move(&st->rv.elems[i])) fn(ctx, st->rv.elems[i].place.id);
@@ -333,6 +333,40 @@ static void glue(elab *e, nc_block_id *cur, const nc_place *p, nc_span span)
         *cur = done;
         return;
     }
+    if (nc_ty_is_optional(t) || nc_ty_is_result(t)) { /* D-086: drop the payload the tag names */
+        bool res = nc_ty_is_result(t);
+        nc_proj tp = {0};
+        tp.kind = NC_PROJ_FIELD;
+        tp.field = res ? 2 : 1; /* optional: some; result: err */
+        tp.type = nc_ty_prim(NC_PRIM_BOOL);
+        nc_place tag = project(e, p, tp);
+        nc_block_id yes = new_block(f), no = new_block(f), join = new_block(f);
+        f->blocks[*cur].term.kind = NC_TERM_BRANCH;
+        f->blocks[*cur].term.cond = op_place(tag, span);
+        f->blocks[*cur].term.target = yes;
+        f->blocks[*cur].term.other = no;
+        f->blocks[*cur].term.span = span;
+        for (int arm = 0; arm < 2; arm++) {
+            nc_block_id at = arm ? no : yes;
+            /* yes: optional's value or result's error (field 1); no: result's value */
+            int field = arm == 0 ? (res ? 1 : 0) : res ? 0 : -1;
+            if (field >= 0) {
+                nc_proj pr = {0};
+                pr.kind = NC_PROJ_FIELD;
+                pr.field = (uint32_t)field;
+                pr.type = nc_ty_builtin_field(t, (uint32_t)field);
+                if (nc_ty_needs_drop(pr.type)) {
+                    nc_place vp = project(e, p, pr);
+                    glue(e, &at, &vp, span);
+                }
+            }
+            f->blocks[at].term.kind = NC_TERM_GOTO;
+            f->blocks[at].term.target = join;
+            f->blocks[at].term.span = span;
+        }
+        *cur = join;
+        return;
+    }
     if (!nc_ty_is_struct(t)) return;
     const nc_aggregate *agg = t->agg;
     if (agg->destructor) {
@@ -529,6 +563,26 @@ static void strip_markers(nc_nir_fn *f)
     }
 }
 
+/* After elaboration a payload is a plain read of its field: the moves it
+ * made are already accounted for (D-086). */
+static void lower_payloads(elab *e)
+{
+    nc_nir_fn *f = e->f;
+    for (uint32_t b = 0; b < f->nblocks; b++)
+        for (uint32_t k = 0; k < f->blocks[b].nstmts; k++) {
+            nc_nir_stmt *st = &f->blocks[b].stmts[k];
+            if (st->kind != NC_ST_ASSIGN || st->rv.kind != NC_RV_PAYLOAD) continue;
+            nc_proj pr = {0};
+            pr.kind = NC_PROJ_FIELD;
+            pr.field = st->rv.union_field;
+            pr.type = st->dest.type;
+            st->rv.a.place = project(e, &st->rv.a.place, pr);
+            st->rv.a.type = st->dest.type;
+            st->rv.kind = NC_RV_USE;
+            st->rv.union_field = 0;
+        }
+}
+
 void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m)
 {
     elab e;
@@ -540,5 +594,6 @@ void nc_nir_elaborate_drops(nc_session *s, nc_nir_module *m)
         e.f = m->fns[i];
         strip_markers(e.f);
         elaborate_fn(&e);
+        lower_payloads(&e);
     }
 }

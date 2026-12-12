@@ -246,7 +246,8 @@ Structs, unions, enums, `impl` blocks and interfaces: see
 - Integer arithmetic semantics: NOVAC_TYPE_SYSTEM.md §2.2.
 - Conversions: NOVAC_TYPE_SYSTEM.md §5.
 - `sizeof(T)` / `alignof(T)` / `offsetof(T, f)` have type `usize` and are
-  constant.
+  constant; for a type parameter `T` they are the size and alignment in
+  each instance (D-086).
 - `try e` propagates `none`/`err` (D-026).
 - `a is pattern` tests an `optional`/`result`/enum value.
 
@@ -358,8 +359,20 @@ was built in, else `<prefix>/lib/novac` beside an installed
 `<prefix>/bin/ncc`. Linking an executable compiles the library modules it
 imports, as any imported source. Implemented: `core.fmt` and `std.io`
 (D-066), `core.sync` (D-070), `core.ops` (operator interfaces, D-084),
-`std.thread` and `std.sync` (D-072, D-078); the rest is planned
-(FEATURE_STATUS.md).
+`std.thread` and `std.sync` (D-072, D-078), `core.mem`, `core.num`,
+`alloc.allocator`, `alloc.vec`, `alloc.boxed`, `std.heap`, `std.process`
+and `std.time` (D-087); the rest is planned (FEATURE_STATUS.md, F-523).
+
+| Module | Contents |
+| --- | --- |
+| `core.mem` | `swap`, `replace`, `drop`; `copy`, `fill`, `equal` on byte slices; `align_up` |
+| `core.num` | `min`, `max`, `clamp` (`T: Ord + Copy`); `abs`, `gcd`, `pow` (`T: Integer`); `is_power_of_two`; `parse_u64`, `parse_i64` returning `result<_, ParseError>` |
+| `alloc.allocator` | `interface Allocator { alloc; free }`; `Bump`, a front-to-back allocator over caller memory |
+| `alloc.vec` | `Vec<T, A: Allocator>`: `with`, `push`, `pop`, `at`, `at_mut`, `insert`, `remove`, `clear`, `reserve`, `len`, `capacity` |
+| `alloc.boxed` | `Box<T, A: Allocator>`: `new`, `get`, `get_mut`, `into_inner` |
+| `std.heap` | `Heap`: the C library's `malloc`/`free` as an `Allocator` |
+| `std.process` | `exit(code)`, `abort()` |
+| `std.time` | `monotonic_ns()`, `unix_ns()` |
 
 ### 12.1 Formatting (D-066)
 

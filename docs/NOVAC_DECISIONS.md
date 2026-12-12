@@ -1287,8 +1287,8 @@ is assigned in the branch where the test holds and `uninit` in the
 other, so definite initialisation accepts it exactly where it is in
 scope. `try` lowers to a branch that returns, with the drops of a
 `return` plus the temporaries of its statement. Payloads with
-destructors are rejected (E9001) until drop elaboration can drop the
-variant that is present.
+destructors were rejected (E9001) until D-086, which drops the variant
+that is present.
 
 **Consequences.** Error handling works without generics, and C APIs with
 nullable callbacks have a sound type. Converting one error type to
@@ -2310,6 +2310,87 @@ planned (F-522). Tests: `tests/run/fmt_user.nc` (with
 `tests/run/mods/shape/pt.nc`), `tests/diag/format.nc`,
 `tests/diag/fmt_display.nc`, `tests/diag/fmt_display_borrow.nc`,
 `tests/diag/fmt_display_move.nc`.
+
+---
+
+## D-086 — `optional` and `result` of values with destructors; `sizeof(T)`
+
+**Status:** Accepted (Phase 6, part of F-502 and F-507).
+
+**Context.** D-058 rejected `optional<R>` and `result<R, E>` when `R` or
+`E` has a destructor (E9001). Containers in `alloc` need them:
+`Vec<T>.pop()` returns `optional<T>` for any `T`, and its storage needs
+`sizeof(T)` in a generic body, which did not resolve.
+
+**Alternatives.** (1) Drop glue that tests the tag, and an NIR rvalue
+`payload(x, i)` that moves the whole optional or result `x` while
+yielding one payload, so the move, borrow and drop passes, which track
+whole locals, see `x` consumed; it is rewritten to a plain field read
+after drop elaboration. (2) Partial moves out of fields, tracked per
+field: a general feature (NOVAC_MEMORY_MODEL.md §3.2 forbids it) with far
+larger reach. (3) Keep E9001 and give containers `bool pop_into(T& out)`
+style APIs: awkward and still unsound for `result`.
+
+**Decision.** (1).
+- `optional<T>` needs dropping when `T` does; `result<T, E>` when either
+  does. The glue drops the value of a `some`/`ok`, or the error of an
+  `err`; `none` drops nothing.
+- `x is some(v)`, `unwrap`, `unwrap_err`, `or` and `try` consume `x`
+  when the payload they take has a destructor (E5001 on a later use, as
+  for any move); an optional field is moved from only as a whole (E5002).
+  `is_some()` and the like still only read the tag.
+- `sizeof(T)` and `alignof(T)` name a type parameter: the instance's
+  size; in the definition, which is only analysed, a placeholder.
+
+**Consequences.** The NIR gains `NC_RV_PAYLOAD`, which exists only between
+lowering and drop elaboration. Tests: `tests/run/optional_drops.nc`,
+`tests/diag/optional_drops.nc`, `tests/diag/optional_result.nc`.
+
+---
+
+## D-087 — First `core`, `alloc` and `std` modules beyond formatting
+
+**Status:** Accepted (Phase 6, F-507).
+
+**Context.** D-021 layers the library as `core` (no heap, no OS),
+`alloc` (heap containers over a supplied allocator) and `std` (hosted).
+Only `core.fmt`, `core.sync`, `core.ops`, `std.io`, `std.thread` and
+`std.sync` existed. Programs had no growable array, no heap, no way to
+exit with a status, and kernels no allocator interface.
+
+**Alternatives.** For the allocator: (1) an `Allocator` interface the
+containers take as a type parameter and store by value (`Vec<T, A>`),
+statically dispatched, with no global state; (2) one global allocator
+that a program registers (Rust's `#[global_allocator]`): simple types,
+but a kernel with several heaps (per-CPU, DMA-able) cannot choose per
+container, and `alloc` would need a link-time hook; (3) interface
+objects (`dyn Allocator&`, Q-09): not designed yet. Allocator methods
+take `Self&`, so a `Bump` can advance; a shared heap is a small handle
+type (`Heap` holds nothing). For `Vec` element access: references
+(`at`, `at_mut`), borrow-checked against the `Vec`, until slices can be
+made from a pointer and a length (F-523).
+
+**Decision.** (1).
+- `alloc.allocator`: `Allocator { u8* alloc(Self&, size, align); void
+  free(Self&, p, size, align); }` (null: out of memory) and `Bump`, which
+  needs `unsafe` to be made over caller memory.
+- `alloc.vec.Vec<T, A>` and `alloc.boxed.Box<T, A>`, written in NovaC
+  with `ptr_read`/`ptr_write`; elements dropped exactly once; zero-sized
+  `T` never allocates; out of memory panics. `alloc` uses no C library,
+  so it compiles for freestanding targets.
+- `std.heap.Heap` (`malloc`/`aligned_alloc`/`free`), `std.process`
+  (`exit`, `abort`), `std.time` (`monotonic_ns`, `unix_ns`).
+- `core.mem` (`swap`, `replace`, `drop`, byte operations, `align_up`)
+  and `core.num` (generic `min`/`max`/`clamp` over `core.ops.Ord`,
+  `abs`/`gcd`/`pow` over `Integer`, `parse_u64`/`parse_i64`).
+
+**Consequences.** Every container type names its allocator
+(`Vec<i32, Heap>`); generic type aliases would shorten that (planned).
+`Vec` relies on D-086 for `pop` and on `sizeof(T)`. Strings, hash maps,
+files and program arguments are F-523. Tests:
+`tests/run/core_mem_num.nc`, `tests/run/alloc_vec.nc`,
+`tests/run/std_process.nc`, `tests/diag/alloc_lib.nc`,
+`tests/diag/alloc_borrow.nc`, `tests/diag/alloc_moves.nc`.
 
 ---
 

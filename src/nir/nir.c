@@ -204,6 +204,15 @@ static bool check_rvalue(const nc_nir_module *m, const nc_nir_fn *f, const nc_ni
     }
     case NC_RV_UNARY:
     case NC_RV_CAST: return check_operand(m, f, &rv->a, why, n);
+    case NC_RV_PAYLOAD:
+        if (!check_operand(m, f, &rv->a, why, n)) return false;
+        if (rv->a.kind != NC_OP_COPY || rv->a.place.base != NC_PLACE_LOCAL || rv->a.place.nprojs ||
+            !(nc_ty_is_optional(rv->a.type) || nc_ty_is_result(rv->a.type)) || rv->union_field >= nc_ty_builtin_nfields(rv->a.type) ||
+            nc_ty_builtin_field(rv->a.type, rv->union_field) != dt) {
+            snprintf(why, n, "malformed payload of %s", nc_type_name(rv->a.type));
+            return false;
+        }
+        return true;
     case NC_RV_AGGREGATE: {
         bool slice = nc_ty_builtin_nfields(dt) != 0; /* slice, optional, result */
         uint32_t expect = nc_ty_is_array(dt) ? (uint32_t)dt->len : nc_ty_is_struct(dt) ? dt->agg->nfields
@@ -454,6 +463,11 @@ static void rvalue(nc_session *s, FILE *out, const nc_rvalue *rv, const nc_type 
         fprintf(out, "%s(", cast_name(rv->cast));
         operand(s, out, &rv->a);
         fprintf(out, " as %s)", nc_type_name(dest_type));
+        break;
+    case NC_RV_PAYLOAD:
+        fputs("payload(", out);
+        operand(s, out, &rv->a);
+        fprintf(out, ", %u)", rv->union_field);
         break;
     case NC_RV_ADDR:
         fputs("addr(", out);

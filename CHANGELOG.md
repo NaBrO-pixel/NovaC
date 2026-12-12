@@ -6,6 +6,20 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — library modules (Phase 6, F-507, D-087)
+
+- `alloc`: the `Allocator` interface, `Bump`, `Vec<T, A>`, `Box<T, A>`.
+- `std.heap.Heap`, `std.process.exit`/`abort`, `std.time`.
+- `core.mem` (`swap`, `replace`, `drop`, byte operations) and `core.num`
+  (`min`, `max`, `clamp`, `abs`, `gcd`, `pow`, integer parsing).
+
+### Added — optionals and results of values with destructors (Phase 6, D-086)
+
+- `optional<R>` and `result<R, E>` where `R` or `E` has a destructor (was
+  E9001): the present payload is dropped; `is`, `unwrap`, `or` and `try`
+  move it out.
+- `sizeof(T)` and `alignof(T)` for type parameters.
+
 ### Added — width specs and user types in format strings (Phase 6, F-515, D-085)
 
 - `{:>8}`, `{:<5}`, `{:*^9}`, `{:08x}`: width, fill and alignment.

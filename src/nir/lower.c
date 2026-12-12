@@ -736,6 +736,16 @@ static nc_operand variant_payload(lowerer *lx, nc_place p, int which, nc_span sp
 {
     const nc_type *t = which ? p.type->err : p.type->elem;
     if (nc_ty_is_void(t)) return op_bool(false, span); /* never used as a value */
+    if (nc_ty_needs_drop(t)) {
+        /* Taking it out moves the whole optional or result, which is then
+         * not dropped again (D-086); variant_place made p a whole local. */
+        if (p.base != NC_PLACE_LOCAL || p.nprojs) nc_ice("nir lowering", "payload of a projected optional or result");
+        nc_rvalue rv = {0};
+        rv.kind = NC_RV_PAYLOAD;
+        rv.a = op_place(p, span);
+        rv.union_field = (uint32_t)which;
+        return emit_rv(lx, t, rv, span);
+    }
     return op_place(slice_field(lx, p, (uint32_t)which), span);
 }
 

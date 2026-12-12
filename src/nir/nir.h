@@ -109,6 +109,8 @@ typedef enum nc_rvalue_kind {
     NC_RV_ADDR,       /* the address of place a.place (a is a COPY operand naming it) */
     NC_RV_PTR_OFFSET, /* a + b elements (binop ADD) or a - b elements (binop SUB); wrapping */
     NC_RV_PTR_DIFF,   /* (a - b) / sizeof(pointee), as isize */
+    NC_RV_PAYLOAD,    /* builtin field `union_field` of the optional or result a, a whole local it
+                         moves (D-086); drop elaboration rewrites it to a projection */
 } nc_rvalue_kind;
 
 typedef struct nc_rvalue {

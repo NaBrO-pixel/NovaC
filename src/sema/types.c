@@ -507,7 +507,9 @@ bool nc_ty_moves(const nc_type *t)
 bool nc_ty_needs_drop(const nc_type *t)
 {
     switch (t->kind) {
-    case NC_TY_ARRAY: return nc_ty_needs_drop(t->elem);
+    case NC_TY_ARRAY:
+    case NC_TY_OPTIONAL: return nc_ty_needs_drop(t->elem);
+    case NC_TY_RESULT: return nc_ty_needs_drop(t->elem) || nc_ty_needs_drop(t->err); /* D-086 */
     case NC_TY_STRUCT:
         if (t->agg->destructor) return true;
         if (t->agg->generic && t->agg->generic->destructor) return true;

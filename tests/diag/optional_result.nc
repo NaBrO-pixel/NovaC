@@ -4,7 +4,7 @@ struct Res { i32 v; }
 impl Res { void drop(Self& self) {} }
 extern "C" void cb(optional<@callconv(c) void fn(i32)> f);   // OK: a nullable C callback
 extern "C" void bad(optional<i32> x);                        // ERROR E7030
-struct Holder { optional<Res> r; }                           // ERROR E9001
+struct Holder { optional<Res> r; }                           // OK: dropped by its tag (D-086)
 optional<i32> o1() { return null; }                          // ERROR E4001
 void f(optional<i32> o, result<i32, u8> r) {
     auto n = none;                                           // ERROR E4097
