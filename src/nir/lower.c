@@ -845,7 +845,9 @@ static nc_local_id local_of(lowerer *lx, const nc_var *v);
 
 /* x is pattern: the test; a binding is assigned the value where the test
  * holds and left unchanged (`uninit`) where it does not, so that it counts
- * as initialised wherever the test is known to hold. */
+ * as initialised wherever the test is known to hold. That store holds no
+ * value: drop elaboration must not drop the binding on a path where the
+ * pattern did not match (D-095). */
 static nc_operand lower_is(lowerer *lx, nc_expr *e)
 {
     nc_pattern *pat = &e->u.is.pattern;
@@ -866,6 +868,8 @@ static nc_operand lower_is(lowerer *lx, nc_expr *e)
     t.span = e->span;
     terminate(lx, t);
     switch_to(lx, yes);
+    /* In a loop condition, the previous iteration's value (D-095). */
+    if (nc_ty_needs_drop(v.type)) push_drop(lx, v, false, e->span);
     copy_to(lx, v, variant_payload(lx, p, negate, e->span), e->span);
     goto_block(lx, join, e->span);
     switch_to(lx, no);
@@ -873,7 +877,14 @@ static nc_operand lower_is(lowerer *lx, nc_expr *e)
     undef.kind = NC_OP_UNDEF;
     undef.type = v.type;
     undef.span = e->span;
-    copy_to(lx, v, undef, e->span);
+    nc_nir_stmt st = {0};
+    st.kind = NC_ST_ASSIGN;
+    st.dest = v;
+    st.rv.kind = NC_RV_USE;
+    st.rv.a = undef;
+    st.span = e->span;
+    st.no_value = true;
+    push_stmt(lx, st);
     goto_block(lx, join, e->span);
     switch_to(lx, join);
     return tst;

@@ -6,6 +6,14 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed — drops of `is` bindings (D-095)
+
+- A binding such as `t` in `if (r is ok(t))` is no longer dropped where
+  the pattern did not match (a crash at -O0 for types with destructors,
+  such as `String`).
+- In `while (x is some(t))`, each previous value is now dropped when the
+  next match replaces it, instead of leaking.
+
 ### Fixed — instances over same-named types from different modules (D-094)
 
 - A struct, union or enum's type code in mangled names now includes its

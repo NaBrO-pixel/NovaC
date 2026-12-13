@@ -185,6 +185,8 @@ typedef struct nc_nir_stmt {
                              rather than its value being replaced by an assignment */
     bool two_phase;       /* ASSIGN of ADDR: a method receiver's exclusive borrow, reserved until the
                              call that uses it (NOVAC_MEMORY_MODEL.md §4.2) */
+    bool no_value;        /* ASSIGN of `uninit` to an `is` binding where its pattern did not match:
+                             initialised for E5031, but holding nothing to drop (D-095) */
     nc_span span;
 } nc_nir_stmt;
 

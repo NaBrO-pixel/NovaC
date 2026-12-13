@@ -2713,3 +2713,46 @@ the NovaC-native ABI is not stable (D-018).
 instances made in three objects over two `Error` and two `Kind` types,
 including generic functions and `Display` formatting. Before the fix,
 `b.show` printed `a.Error 26984 a.Second`.
+
+## D-095 — An `is` binding is dropped only where its pattern matched
+
+**Status:** Accepted (found while writing Quasar's validation suite,
+2026-12-13).
+
+**Context.** `x is ok(t)` assigns `t` where the test holds and stores
+`uninit` where it does not, so that the definite-initialisation check
+(E5031) accepts `t` wherever the test is known to hold. Drop elaboration
+treated that `uninit` store as a value, like a user's `T x = uninit;`
+(NOVAC_MEMORY_MODEL.md §5). A binding whose type has a destructor was
+then dropped at the end of its scope even where the pattern had not
+matched. The drop ran on uninitialised storage. With a failed
+`fs.read_to_string`, that crashed at -O0. Also, in
+`while (next() is some(t))` each match overwrote the previous value
+without dropping it, so every value but the last leaked.
+
+**Alternatives.**
+1. Do not store `uninit` on the unmatched path. E5031 then rejects
+   ordinary uses inside the `if`, because the check runs on NIR.
+2. Mark the compiler's `uninit` store as holding no value, so drop
+   elaboration ignores it, while E5031 still sees an initialisation.
+3. Give the binding a scope limited to the `then` branch. This would
+   change the language's scoping rules for patterns in conditions.
+
+**Decision.** (2). The store carries `no_value`. Drop elaboration does
+not count it as giving the binding a value, and sets no drop flag for
+it. The binding gets a flag, or no drop at all, as the paths require. A
+user's `uninit` is unchanged. Before a match assigns the binding, any
+previous value is dropped; drop elaboration removes this drop where the
+binding cannot hold one.
+
+**Tests.** `tests/run/is_binding_drop.nc` counts destructor calls on
+these paths:
+- a failed test that falls through;
+- an `else` that returns;
+- `&&` conditions;
+- `optional`;
+- a `while` loop;
+- a moved binding;
+- the `std.fs` case.
+
+Valgrind reports no errors or leaks for the test.

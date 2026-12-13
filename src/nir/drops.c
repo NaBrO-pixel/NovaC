@@ -99,6 +99,7 @@ static void transfer(state *st, const nc_nir_stmt *s)
             if (whole_local(&s->asm_->outs[k])) given(st, s->asm_->outs[k].id);
         return;
     }
+    if (s->no_value) return; /* an unmatched `is` binding (D-095) */
     if (whole_local(&s->dest)) given(st, s->dest.id); /* `uninit` too: it counts as a value (§5) */
 }
 
@@ -498,7 +499,7 @@ static void elaborate_fn(elab *e)
                     for (uint32_t q = 0; q < s->asm_->nouts; q++)
                         if (whole_local(&s->asm_->outs[q]) && e->flag[s->asm_->outs[q].id] != UINT32_MAX)
                             push(f, cur, set_flag(f, e->flag[s->asm_->outs[q].id], true, s->span));
-                } else if (whole_local(&s->dest) && e->flag[s->dest.id] != UINT32_MAX) {
+                } else if (!s->no_value && whole_local(&s->dest) && e->flag[s->dest.id] != UINT32_MAX) {
                     push(f, cur, set_flag(f, e->flag[s->dest.id], true, s->span));
                 }
                 continue;
