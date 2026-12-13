@@ -2653,3 +2653,23 @@ copy, at -O0 and -O2), `tests/diag/thread_local.nc` (E3041 on functions,
 structs, with arguments, with `@section`) and
 `tests/freestanding/thread_local.nc` (E7020, through the driver cases).
 
+## D-093 — `try` on a `result<void, E>` is a statement with an effect
+
+**Status:** Accepted (found while writing Quasar, 2026-12-13).
+
+**Context.** `try step();`, where `step` returns `result<void, E>`, was
+warned as an unused expression (W4001). Under `-Werror` it was an error,
+and code wrote `if (step() is err(e)) return err(e);` instead. The `try`
+may return, and its value is `void`, so nothing is lost.
+
+**Alternatives.**
+1. Treat every `try` statement as having an effect. This would silence
+   the warning for `try count();`, which drops a computed value.
+2. Treat a `try` statement as having an effect only when its value is
+   `void`.
+
+**Decision.** (2). A `try` whose value is `void` (its operand is
+`result<void, E>`) is not W4001. A discarded non-void value still is.
+
+**Tests.** `tests/diag/try_void.nc`.
+

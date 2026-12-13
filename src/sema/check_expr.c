@@ -3818,7 +3818,9 @@ void nc_check_expr_stmt(nc_sema *sm, nc_expr **slot)
                                                (e->u.builtin.kind >= NC_BUILTIN_ATOMIC_LOAD &&
                                                 e->u.builtin.kind <= NC_BUILTIN_PTR_WRITE))) ||
                   (e->kind == NC_E_UNARY && (e->u.unary.op == NC_UN_PREINC || e->u.unary.op == NC_UN_PREDEC ||
-                                             e->u.unary.op == NC_UN_POSTINC || e->u.unary.op == NC_UN_POSTDEC));
+                                             e->u.unary.op == NC_UN_POSTINC || e->u.unary.op == NC_UN_POSTDEC)) ||
+                  /* `try f();` on a result<void, E>: it may return, and there is no value to lose (D-093). */
+                  (e->kind == NC_E_UNARY && e->u.unary.op == NC_UN_TRY && nc_ty_is_void(t));
     if (!effect && !nc_ty_is_error(t))
         nc_diag_warning(NC_DIAG(sm), e->span, "W4001", "expression result is unused");
     nc_default_untyped(sm, slot);

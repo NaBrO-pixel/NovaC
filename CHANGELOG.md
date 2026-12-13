@@ -6,6 +6,11 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed — `try` on `result<void, E>` as a statement (D-093)
+
+- `try step();` no longer warns W4001 when `step` returns
+  `result<void, E>`. Dropping a non-void value with `try` still warns.
+
 ### Added — `@thread_local` statics (D-092)
 
 - `@thread_local static T x = init;` gives each thread its own instance
