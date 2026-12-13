@@ -2590,3 +2590,33 @@ style interfaces with a second `Self` operand are excluded (they are not
 object-safe). Until decided, F-510's interface objects stay Planned and
 function-pointer structs remain the documented pattern.
 
+
+## D-091 — An untyped `?:` types both of its branches
+
+**Status:** Accepted (fix found while writing Quasar, 2026-12-13).
+
+**Context.** `c ? 1 : 2` with a run-time condition has an untyped type
+while both branches are untyped constants. When the context gave it a type
+(a format argument, `auto`, the other operand of `==`), `nc_coerce` set
+that type on the `?:` node only. The branches stayed untyped, and
+lowering stopped with an internal error ("untyped constant reached
+lowering"). Only a declaration with a numeric type worked, because
+`check_cond` coerces the branches itself when it has an expected type.
+
+**Alternatives.**
+1. Coerce the branches whenever an untyped `?:` is coerced.
+2. Default the branches to `i32`/`f64` in `check_cond` when the condition
+   is not constant. This would reject `u64 z = (c ? 1 : 2) + y`, which works
+   today.
+
+**Decision.** (1). `nc_coerce` coerces both branches of an untyped `?:` to
+the target type. Each branch must fit that type (E4041 otherwise), the same
+rule `check_cond` already applies with an expected type.
+
+**Also fixed.** `nc_session_init` did not initialise `op_ifaces[]` (D-084)
+or `fmt_display` (D-085). In a module that does not load `core.ops`, an
+operator on an enum read uninitialised memory. Depending on the stack
+contents, `tests/diag/generics.nc`, `sema_enum.nc` and `sema_struct.nc`
+crashed. Both are now set to NULL at session start.
+
+**Tests.** `tests/run/cond_untyped.nc` and `tests/diag/cond_untyped.nc`.

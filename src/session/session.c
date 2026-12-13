@@ -22,6 +22,8 @@ void nc_session_init(nc_session *s, FILE *diag_out)
     s->nsemas = s->cap_semas = 0;
     s->unit = NULL;
     s->free_semas = NULL;
+    for (size_t i = 0; i < sizeof s->op_ifaces / sizeof s->op_ifaces[0]; i++) s->op_ifaces[i] = NULL;
+    s->fmt_display = NULL; /* both are set when core.ops / core.fmt are checked */
 }
 
 void nc_session_free(nc_session *s)

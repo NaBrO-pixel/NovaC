@@ -6,6 +6,15 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed — untyped `?:` and session start (D-091)
+
+- `c ? 1 : 2` with a run-time condition no longer stops with an internal
+  error when the context gives it a type (a format argument, `auto`, an
+  operator's other operand): both branches take that type.
+- The session's operator and `Display` interface pointers start as NULL.
+  An enum operator in a module that does not load `core.ops` no longer
+  reads uninitialised memory.
+
 ### Added — strings, maps, files and arguments (Phase 6, F-523, D-090)
 
 - `alloc.string.String<A>` and `alloc.map.Map<K, V, A>`; `core.hash`.

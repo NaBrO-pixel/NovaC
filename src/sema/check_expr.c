@@ -104,6 +104,19 @@ bool nc_coerce(nc_sema *sm, nc_expr **slot, const nc_type *to, const char *what)
         *slot = conv;
         return true;
     }
+    if (nc_ty_is_untyped(from) && e->kind == NC_E_COND) {
+        /* `c ? 1 : 2` is untyped only while both branches are: the type it
+         * takes is the type of each branch, or lowering would meet an
+         * untyped branch (D-091). */
+        bool ok = nc_coerce(sm, &e->u.cond.then_e, to, what);
+        ok &= nc_coerce(sm, &e->u.cond.else_e, to, what);
+        if (!ok) {
+            fail(e);
+            return false;
+        }
+        set_type(e, to);
+        return true;
+    }
     if (from->kind == NC_TY_UNTYPED_INT) {
         if (nc_ty_is_integer(to)) {
             if (nc_cv_fits(e->cval, to)) {
