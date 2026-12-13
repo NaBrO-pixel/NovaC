@@ -335,9 +335,39 @@ static void put(sbuf *b, const char *fmt, ...)
 
 static nc_session *sm_strtab; /* for code(): set by instantiate() */
 
-/* Type codes for mangled names (NOVAC_ABI.md §7). */
-static void code(sbuf *b, const nc_type *t)
+/* The module that declares a struct, union or enum type, or NULL. */
+static const nc_sema *type_home(const nc_type *t)
 {
+    if (t->kind == NC_TY_STRUCT || t->kind == NC_TY_UNION) return t->agg->generic ? t->agg->generic->home : t->agg->home;
+    if (t->kind == NC_TY_ENUM) return t->en->home;
+    return NULL;
+}
+
+/* `N <module path> M` before a named type's code: two modules may each
+ * declare a type of the same name, and instances over them must not share
+ * a symbol (D-094). */
+static void put_home(sbuf *b, const nc_type *t)
+{
+    const nc_sema *home = type_home(t);
+    if (!home || !home->path.count) return;
+    put(b, "N");
+    for (uint32_t i = 0; i < home->path.count; i++) {
+        const char *p = nc_sym_str(&sm_strtab->strtab, home->path.parts[i]);
+        put(b, "%zu%s", strlen(p), p);
+    }
+    put(b, "M");
+}
+
+static void code_in(sbuf *b, const nc_type *t, bool qualify);
+
+/* Type codes for mangled names (NOVAC_ABI.md §7). */
+static void code(sbuf *b, const nc_type *t) { code_in(b, t, true); }
+
+/* qualify: whether a named type carries its module (false only for the
+ * owner of a method, whose module path the symbol already starts with). */
+static void code_in(sbuf *b, const nc_type *t, bool qualify)
+{
+    if (qualify) put_home(b, t);
     switch (t->kind) {
     case NC_TY_PTR: put(b, "P%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
     case NC_TY_REF: put(b, "R%s", t->pointee_const ? "K" : ""); code(b, t->elem); return;
@@ -765,7 +795,7 @@ const char *nc_sema_type_code(nc_sema *sm, const nc_type *t)
 {
     sbuf b = {0};
     sm_strtab = sm->s;
-    code(&b, t);
+    code_in(&b, t, false);
     const char *r = nc_arena_strndup(&sm->s->arena, b.p, b.len);
     free(b.p);
     return r;

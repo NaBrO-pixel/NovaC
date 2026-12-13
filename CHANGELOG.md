@@ -6,6 +6,14 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed — instances over same-named types from different modules (D-094)
+
+- A struct, union or enum's type code in mangled names now includes its
+  module (`N3std2fsM5Error`). Generic instances over two types of the same
+  name, such as `core.fmt.show` for `std.fs.Error` and a program's own
+  `Error`, no longer share one symbol, so the linker no longer replaces
+  one with the other. Symbols of instances over named types change.
+
 ### Fixed — `try` on `result<void, E>` as a statement (D-093)
 
 - `try step();` no longer warns W4001 when `step` returns

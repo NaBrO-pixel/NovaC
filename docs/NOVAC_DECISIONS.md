@@ -2673,3 +2673,43 @@ may return, and its value is `void`, so nothing is lost.
 
 **Tests.** `tests/diag/try_void.nc`.
 
+
+## D-094 — Type codes name the module that declares the type
+
+**Status:** Accepted (found while testing Quasar's SDK, 2026-12-13).
+
+**Context.** A struct, union or enum's type code (NOVAC_ABI.md §7) was
+its name alone. Two modules may each declare a type of the same name,
+e.g. `std.fs.Error` and a program's own `Error`. Instances over them, such
+as `core.fmt.show::<Error>`, then had the same symbol. Instances are
+`linkonce_odr`, so when two objects each made one, the linker kept one
+body for both. The other type was then formatted with the wrong function:
+in Quasar, an `std.fs.Error` printed as `Unknown error 65536`, and a
+message length was read out of bounds and panicked. Within one object,
+LLVM renamed the second definition, so the bug showed only across
+objects, and only where the instance was not inlined (it appeared at
+-O0).
+
+**Alternatives.**
+1. Prefix every named type's code with its module path,
+   `N <module path> M`: `N3std2fsM5Error`.
+2. Make instances `internal` to each object. This removes the sharing
+   instances rely on (a generic type's destructor is made in one object
+   and called from others, D-090) and duplicates code.
+3. Reject two same-named types in one program. This breaks modularity.
+
+**Decision.** (1). A struct, union or enum declared in a module is coded
+as `N`, its module path, `M`, then its name (and `I...E` for a generic
+instance's arguments, D-062). `N` was not used by any other code. A type
+whose module has no path keeps the bare name. The owner of a method is
+still coded without its module, since the symbol already begins with that
+module's path; its type arguments are qualified.
+
+**Consequences.** The symbols of generic instances over named types
+change, so objects built by older compilers do not link with new ones;
+the NovaC-native ABI is not stable (D-018).
+
+**Tests.** `tests/run/same_type_names.nc` with `tests/run/mods/same/`:
+instances made in three objects over two `Error` and two `Kind` types,
+including generic functions and `Display` formatting. Before the fix,
+`b.show` printed `a.Error 26984 a.Second`.

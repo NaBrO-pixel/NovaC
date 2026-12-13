@@ -128,6 +128,7 @@ struct nc_enum_type {
     uint32_t nitems;
     nc_layout_state state;
     nc_type *type;
+    void *home;      /* the module that declares it (struct nc_sema *), for type codes */
 };
 
 const nc_type *nc_ty_prim(nc_prim p);

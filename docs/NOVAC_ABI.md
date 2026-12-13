@@ -244,10 +244,13 @@ that pointer is not detected; such a call is undefined behaviour.
   `_NC4core3memM4swapI3u64E`. The `M` separator prevents a collision
   between module `a.b` item `c` and module `a` item `b.c`.
 
-  Type codes (D-061): a primitive, struct, union or enum is its
-  length-prefixed name (`3u64`, `5Point`), and an instance of a generic
-  struct or union (D-062) is that name followed by `I`, its type
-  arguments' codes and `E` (`4PairI3i322u8E`); `P` pointer, `R` reference and
+  Type codes (D-061): a primitive is its length-prefixed name (`3u64`).
+  A struct, union or enum is `N`, the module path of the module that
+  declares it, `M` and its length-prefixed name (`N4geomM5Point`, D-094),
+  and an instance of a generic struct or union (D-062) is that followed by
+  `I`, its type arguments' codes and `E` (`N4geomM4PairI3i322u8E`). The
+  owner of a method is coded without the `N...M` part, since the symbol
+  already begins with that module (`_NC4geomM5Point3len`); `P` pointer, `R` reference and
   `S` slice, each followed by `K` when the pointee is const, then the
   element; `A<len>_` array; `O` optional; `Q` result (ok, then error);
   `F` function pointer, then `C` with `@callconv(c)`, `U` for an
@@ -259,7 +262,8 @@ that pointer is not detected; such a call is undefined behaviour.
   Instances have `linkonce_odr` linkage in a COMDAT group of their own
   name (D-065), so objects that compile the same instance share one. A
   method of a generic impl's instance is mangled through its owner's code:
-  `Cell<i32>.get` → `_NC6gimplsM4CellI3i32E3get`.
+  `Cell<i32>.get` → `_NC6gimplsM4CellI3i32E3get`, and `Cell<Point>.get`
+  → `_NC6gimplsM4CellIN6gimplsM5PointE3get`.
 
 - Implemented (D-063): a module that declares a `public` generic function
   gives its private functions and statics external linkage with `hidden`

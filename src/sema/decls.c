@@ -331,6 +331,7 @@ void nc_sema_collect(nc_sema *sm)
             en->name = name;
             en->span = span;
             en->decl = d;
+            en->home = sm;
             nc_ty_new_enum(sm->s, en);
             ms.kind = NC_MSYM_ENUM;
             ms.info = en;
