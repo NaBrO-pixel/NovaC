@@ -263,6 +263,7 @@ typedef struct nc_nir_static {
     bool hidden;            /* private, but used from other objects: hidden visibility */
     nc_sym section;         /* @section, or 0 */
     bool used;              /* @used */
+    bool thread_local;      /* @thread_local (D-092) */
 } nc_nir_static;
 
 typedef struct nc_nir_module {

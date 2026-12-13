@@ -119,6 +119,7 @@ typedef struct nc_static_info {
     uint64_t align;       /* @align(N), or 0: at least this alignment */
     nc_sym section;       /* @section("name"), or 0 */
     bool used;            /* @used: kept though unreferenced */
+    bool thread_local;    /* @thread_local: one instance per thread (D-092) */
     nc_layout_state state;
     const nc_path *module;   /* its module path, for the mangled symbol (D-063) */
     void *home;              /* the module that declares it (struct nc_sema *) */

@@ -1641,6 +1641,7 @@ static void gen_statics(cg *g)
         LLVMSetLinkage(gv, st->is_public || st->hidden ? LLVMExternalLinkage : LLVMInternalLinkage);
         if (st->hidden) LLVMSetVisibility(gv, LLVMHiddenVisibility);
         placement(g, gv, st->section, st->used);
+        if (st->thread_local) LLVMSetThreadLocal(gv, 1); /* D-092 */
         uint64_t align = nc_ty_align(st->type);
         if (st->align > align) align = st->align; /* @align(N) only raises it */
         LLVMSetAlignment(gv, (unsigned)align);

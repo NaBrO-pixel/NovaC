@@ -379,8 +379,11 @@ sum along a call path, which the kernel's own audit computes.
 
 ### 9.4 Thread-local storage
 
-`@thread_local` statics use ELF TLS (local-exec model for static
-executables). Unavailable on freestanding targets (E7020).
+`@thread_local` statics use ELF TLS (D-092). The compiler emits LLVM's
+default general-dynamic model, and the linker relaxes it to local-exec (or
+initial-exec in a PIE) when it links an executable, so a static executable
+reaches its TLS through `%fs` (x86-64) or `tpidr_el0` (AArch64) without a
+call. Unavailable on freestanding targets (E7020).
 
 ## 10. NovarisOS specifics
 

@@ -443,6 +443,7 @@ DRIVER_CASES = [
 for _arch, _emu in (("x86_64", None), ("aarch64", "qemu-aarch64"), ("riscv64", "qemu-riscv64")):
     _t = "--target=" + _arch + "-unknown-none"
     DRIVER_CASES.append(([_t, "-c", "tests/freestanding/bare.nc", "-o", "{tmp}/bare-" + _arch + ".o"], 0, [], ""))
+    DRIVER_CASES.append(([_t, "--check", "tests/freestanding/thread_local.nc"], 1, ["E7020"], ""))
     if not shutil.which("ld.lld") or (_emu and not shutil.which(_emu)):
         SKIPPED.add(f"{_arch}-unknown-none programs (ld.lld or {_emu} not installed)")
         continue

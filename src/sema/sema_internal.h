@@ -209,6 +209,7 @@ enum {
     NC_ATTR_NAKED = 1u << 14,
     NC_ATTR_INTERRUPT = 1u << 15,
     NC_ATTR_UNSAFE_IMPL = 1u << 16,
+    NC_ATTR_THREAD_LOCAL = 1u << 17,
 };
 /* The string argument of an accepted `@name("...")` attribute, or 0. */
 nc_sym nc_sema_attr_string(nc_sema *sm, const nc_attr *a, uint32_t n, const char *name);

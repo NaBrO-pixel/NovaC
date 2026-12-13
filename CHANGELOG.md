@@ -6,6 +6,12 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `@thread_local` statics (D-092)
+
+- `@thread_local static T x = init;` gives each thread its own instance
+  (ELF TLS). Mutable ones are accessed in `unsafe`, like other mutable
+  statics. E7020 on freestanding targets; E3041 with `@section`.
+
 ### Fixed — untyped `?:` and session start (D-091)
 
 - `c ? 1 : 2` with a run-time condition no longer stops with an internal

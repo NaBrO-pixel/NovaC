@@ -1910,6 +1910,7 @@ nc_nir_module *nc_nir_lower(nc_session *s, nc_module_ast *m)
         ns->align = st->align;
         ns->section = st->section;
         ns->used = st->used;
+        ns->thread_local = st->thread_local;
         if (st->export_symbol) ns->is_public = true;
         ns->is_import = st->is_import;
         ns->symbol = st->symbol;

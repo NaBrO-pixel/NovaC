@@ -52,6 +52,7 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
                         : strcmp(name, "naked") == 0 ? NC_ATTR_NAKED
                         : strcmp(name, "interrupt") == 0 ? NC_ATTR_INTERRUPT
                         : strcmp(name, "unsafe_impl") == 0 ? NC_ATTR_UNSAFE_IMPL
+                        : strcmp(name, "thread_local") == 0 ? NC_ATTR_THREAD_LOCAL
                                                      : 0;
         if (!flag) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E9001", "attribute '@%s' is not implemented in this version", name);
@@ -62,7 +63,8 @@ unsigned nc_sema_attrs(nc_sema *sm, const nc_attr *a, uint32_t n, unsigned allow
             continue;
         }
         if ((flag == NC_ATTR_PACKED || flag == NC_ATTR_PANIC_HANDLER || flag == NC_ATTR_NORETURN || flag == NC_ATTR_CONFIG ||
-             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT || flag == NC_ATTR_USED || flag == NC_ATTR_NAKED) &&
+             flag == NC_ATTR_NOCOPY || flag == NC_ATTR_FORMAT || flag == NC_ATTR_USED || flag == NC_ATTR_NAKED ||
+             flag == NC_ATTR_THREAD_LOCAL) &&
             a[i].has_parens) {
             nc_diag_error(NC_DIAG(sm), a[i].span, "E3041", "'@%s' takes no arguments", name);
             continue;
@@ -1326,7 +1328,23 @@ nc_static_info *nc_sema_static(nc_sema *sm, nc_module_sym *ms)
     st->state = NC_LAYOUT_BUSY;
     nc_decl *d = st->decl;
     if (d->u.var.in_extern_block) return import_static(sm, st);
-    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs, NC_ATTR_EXPORT | NC_ATTR_ALIGN | NC_ATTR_SECTION | NC_ATTR_USED);
+    unsigned attrs = nc_sema_attrs(sm, d->attrs, d->nattrs,
+                                   NC_ATTR_EXPORT | NC_ATTR_ALIGN | NC_ATTR_SECTION | NC_ATTR_USED | NC_ATTR_THREAD_LOCAL);
+    if (attrs & NC_ATTR_THREAD_LOCAL) {
+        /* D-092: per-thread storage needs the hosted C runtime's TLS. */
+        const nc_target *tg = sm->s->target ? sm->s->target : nc_target_host();
+        if (nc_target_freestanding(tg)) {
+            nc_diag_error(NC_DIAG(sm), d->u.var.name_span, "E7020",
+                          "'@thread_local' static '%s' needs a hosted target; this target is freestanding",
+                          nc_sema_sym(sm, st->name));
+            nc_diag_help(NC_DIAG(sm), "keep per-CPU data in a structure the kernel indexes itself");
+        } else if (attrs & NC_ATTR_SECTION) {
+            nc_diag_error(NC_DIAG(sm), d->u.var.name_span, "E3041",
+                          "'@thread_local' and '@section' cannot be combined; thread-local data has its own sections");
+        } else {
+            st->thread_local = true;
+        }
+    }
     if (attrs & NC_ATTR_EXPORT) st->export_symbol = nc_sema_attr_string(sm, d->attrs, d->nattrs, "export");
     if (attrs & NC_ATTR_SECTION) st->section = nc_sema_attr_string(sm, d->attrs, d->nattrs, "section");
     st->used = attrs & NC_ATTR_USED;

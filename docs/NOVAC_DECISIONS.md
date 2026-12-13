@@ -2620,3 +2620,36 @@ contents, `tests/diag/generics.nc`, `sema_enum.nc` and `sema_struct.nc`
 crashed. Both are now set to NULL at session start.
 
 **Tests.** `tests/run/cond_untyped.nc` and `tests/diag/cond_untyped.nc`.
+
+## D-092 — `@thread_local` statics
+
+**Status:** Accepted (needed by Quasar's CPU layer, 2026-12-13).
+
+**Context.** The specification lists `@thread_local` (NOVAC_SPEC.md §9,
+NOVAC_ABI.md §9.4), but the compiler rejected it with E9001. Quasar needs
+per-thread state that a signal handler can reach: the guest call frame of
+the interrupted thread.
+
+**Alternatives.**
+1. Lower `@thread_local` statics to ELF TLS globals and keep every other
+   static rule: a mutable one is read and written in `unsafe`, like any
+   mutable static.
+2. Make access to a mutable `@thread_local` static safe, since no other
+   thread sees the same instance. A reference to it can still be sent to
+   another thread and outlive its owner, which the borrow checker does
+   not track for statics, so this needs more design.
+3. A library type (`std.thread.local<T>`) over `pthread_key_create`.
+   Slower, and not usable from an async-signal context before its first
+   use allocates.
+
+**Decision.** (1). `@thread_local` applies to statics, takes no arguments,
+and cannot be combined with `@section` (TLS data has its own sections). On
+a freestanding target it is E7020. Codegen marks the global thread-local
+with LLVM's default model (NOVAC_ABI.md §9.4). Access rules do not change;
+(2) can be reconsidered later without breaking code.
+
+**Tests.** `tests/run/thread_local.nc` (four threads, each with its own
+copy, at -O0 and -O2), `tests/diag/thread_local.nc` (E3041 on functions,
+structs, with arguments, with `@section`) and
+`tests/freestanding/thread_local.nc` (E7020, through the driver cases).
+
