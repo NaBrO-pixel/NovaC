@@ -13,6 +13,8 @@ released versions yet.
   `make install-test` checks an install.
 - `LLVM_RPATH=` links ncc without an RPATH, for distribution packages.
 - `debian/` builds the `novac` package (Debian 13, amd64, `non-free`).
+- `ncc(1)`, a manual page (`docs/ncc.1`), installed by `make install`;
+  `make install-test` checks that it names every option of `ncc --help`.
 
 ### Fixed — drops of `is` bindings (D-095)
 

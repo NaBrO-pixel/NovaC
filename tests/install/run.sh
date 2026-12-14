@@ -5,6 +5,7 @@
 # checks that:
 #   - the installed ncc finds its library without NOVAC_LIB and compiles
 #     and runs programs that use core, alloc and std;
+#   - the manual page is installed and names every option of --help;
 #   - every library file is installed, with fixed modes, and two installs
 #     are identical;
 #   - an ncc with no library beside it, or with NOVAC_LIB naming an empty
@@ -31,7 +32,17 @@ got=$(find "$D/a/usr/lib/novac" -type f -name '*.nc' | wc -l)
 [ "$(stat -c %a "$NCC")" = 755 ] && ok || bad "ncc mode $(stat -c %a "$NCC")"
 odd=$(find "$D/a/usr/lib/novac" -type f ! -perm 0644 | head -1)
 [ -z "$odd" ] && ok || bad "library file mode: $odd"
-[ -z "$(find "$D/a" -type f ! -path '*/usr/bin/ncc' ! -path '*/usr/lib/novac/*')" ] && ok || bad "files outside bin/ncc and lib/novac"
+[ -z "$(find "$D/a" -type f ! -path '*/usr/bin/ncc' ! -path '*/usr/lib/novac/*' ! -path '*/usr/share/man/man1/ncc.1')" ] && ok || bad "files outside bin/ncc, lib/novac and the manual page"
+
+# The manual page: installed, and naming every option of `ncc --help`.
+MAN=$D/a/usr/share/man/man1/ncc.1
+[ "$(stat -c %a "$MAN" 2>/dev/null)" = 644 ] && ok || bad "ncc.1 missing or not mode 644"
+page=$(sed -e 's/\\-/-/g' -e 's/\\f[BIRP]//g' "$MAN" 2>/dev/null)
+missing=""
+for o in $("$D/a/usr/bin/ncc" --help | grep -E '^ +-' | grep -oE -- '(^|[ ,])-{1,2}[A-Za-z][a-z0-9-]*' | tr -d ' ,' | sort -u); do
+    printf '%s\n' "$page" | grep -qE -- "(^|[^A-Za-z0-9-])$o([^a-z0-9-]|$)" || missing="$missing $o"
+done
+[ -z "$missing" ] && ok || bad "ncc.1 does not describe:$missing"
 diff -r "$D/a" "$D/b" >/dev/null && ok || bad "two installs differ"
 
 # The installed compiler, with no NOVAC_LIB, from an unrelated directory.

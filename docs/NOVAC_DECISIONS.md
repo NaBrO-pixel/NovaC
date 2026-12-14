@@ -2776,8 +2776,9 @@ looks for its library at `<bindir>/../lib/novac` (D-066), and links with
 3. Quasar ships a prebuilt ncc. Debian packages must build from source.
 
 **Decision.** (1).
-- `make install PREFIX=... DESTDIR=...` installs `bin/ncc` and the
-  library sources under `lib/novac`, with fixed modes, in sorted order.
+- `make install PREFIX=... DESTDIR=...` installs `bin/ncc`, the
+  library sources under `lib/novac` and the manual page `ncc.1`
+  (`docs/ncc.1`), with fixed modes, in sorted order.
 - `LLVM_RPATH=` builds without the RPATH.
 - `debian/` builds the `novac` package for amd64. Its build runs
   `make test` and `make install-test`. The tests call LLVM's tools by
@@ -2792,6 +2793,7 @@ looks for its library at `<bindir>/../lib/novac` (D-066), and links with
 - that two installs are identical;
 - that the installed ncc, without `NOVAC_LIB`, compiles and runs a program
   using `core`, `alloc` and `std`;
+- that `ncc.1` names every option that `ncc --help` lists;
 - that an ncc with no library beside it, or with `NOVAC_LIB` naming an empty
   directory, fails with E3034.
 

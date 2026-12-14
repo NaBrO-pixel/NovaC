@@ -157,6 +157,8 @@ install: $(BUILD)/ncc
 	    d=$(DESTDIR)$(PREFIX)/lib/novac/$${f#lib/}; \
 	    install -d "$${d%/*}"; install -m 0644 "$$f" "$$d"; \
 	done
+	install -d $(DESTDIR)$(PREFIX)/share/man/man1
+	install -m 0644 docs/ncc.1 $(DESTDIR)$(PREFIX)/share/man/man1/ncc.1
 	@echo "installed ncc and $(words $(LIB_FILES)) library files under $(DESTDIR)$(PREFIX)"
 
 # Installs into a scratch prefix and checks the installed compiler: it must
