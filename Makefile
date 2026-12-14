@@ -8,10 +8,14 @@
 #   make novarisos-test NOVARISOS_SRC=../novarisos   boot NovarisOS with NovaC kernel modules
 #   make fuzz            build the libFuzzer harness (Clang only)
 #   make fuzz-run FUZZ_SECONDS=1800   run it on the test corpus
+#   make install         install ncc and its library under $(DESTDIR)$(PREFIX)
+#   make install-test    install into build/install-test and compile with it
 #   make clean
 #
 # Variables: CC, DEBUG=1 (sanitizers), UPDATE=1 (rewrite golden files),
-# PYTHON.
+# PYTHON, PREFIX (default /usr/local) and DESTDIR for `make install`,
+# LLVM_RPATH (empty when libLLVM is on the loader's default path, as in a
+# distribution package).
 
 PYTHON ?= python3
 CCNAME := $(notdir $(firstword $(CC)))
@@ -23,7 +27,8 @@ $(error llvm-config not found: install LLVM 18 development files (e.g. llvm-18-d
 endif
 LLVM_INCLUDE := $(shell $(LLVM_CONFIG) --includedir)
 LLVM_LIBDIR := $(shell $(LLVM_CONFIG) --libdir)
-LLVM_LIBS := -L$(LLVM_LIBDIR) -Wl,-rpath,$(LLVM_LIBDIR) $(shell $(LLVM_CONFIG) --libs) $(shell $(LLVM_CONFIG) --system-libs)
+LLVM_RPATH ?= -Wl,-rpath,$(LLVM_LIBDIR)
+LLVM_LIBS := -L$(LLVM_LIBDIR) $(LLVM_RPATH) $(shell $(LLVM_CONFIG) --libs) $(shell $(LLVM_CONFIG) --system-libs)
 
 WARN := -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
         -Wpointer-arith -Wformat=2 -Wno-format-nonliteral
@@ -53,7 +58,8 @@ LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 UNIT_SRC := $(wildcard tests/unit/*.c)
 UNIT_OBJ := $(UNIT_SRC:%.c=$(BUILD)/%.o)
 
-.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help libnovac novarisos-test
+.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help libnovac novarisos-test \
+	install install-test
 
 all: $(BUILD)/ncc
 
@@ -136,6 +142,28 @@ fuzz-run: fuzz
 	    -dict=tests/fuzz/novac.dict -artifact_prefix=$(FUZZ_BUILD)/ $(FUZZ_BUILD)/corpus
 
 -include $(wildcard $(FUZZ_BUILD)/*/*.d $(FUZZ_BUILD)/*/*/*.d)
+
+# ---- installation (D-096) ----
+# ncc finds its library at <bindir>/../lib/novac (D-066), so the two are
+# installed under one prefix. Files are installed with fixed modes, sorted,
+# so that two installs of the same build are identical.
+PREFIX ?= /usr/local
+LIB_FILES := $(sort $(shell find lib/core lib/alloc lib/std -type f -name '*.nc'))
+
+install: $(BUILD)/ncc
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BUILD)/ncc $(DESTDIR)$(PREFIX)/bin/ncc
+	@set -e; for f in $(LIB_FILES); do \
+	    d=$(DESTDIR)$(PREFIX)/lib/novac/$${f#lib/}; \
+	    install -d "$${d%/*}"; install -m 0644 "$$f" "$$d"; \
+	done
+	@echo "installed ncc and $(words $(LIB_FILES)) library files under $(DESTDIR)$(PREFIX)"
+
+# Installs into a scratch prefix and checks the installed compiler: it must
+# find its library without NOVAC_LIB, compile and run a program, and fail
+# cleanly when the library is missing.
+install-test: $(BUILD)/ncc
+	sh tests/install/run.sh $(BUILD) $(abspath build/install-test)
 
 clean:
 	rm -rf build

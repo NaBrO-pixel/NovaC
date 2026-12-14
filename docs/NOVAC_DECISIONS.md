@@ -2756,3 +2756,44 @@ these paths:
 - the `std.fs` case.
 
 Valgrind reports no errors or leaks for the test.
+
+## D-096 — Installation and a Debian package
+
+**Status:** Accepted (QuasarOS integration, 2026-12-14).
+
+**Context.** QuasarOS builds its packages with Debian's tools. A Debian
+source package may only build-depend on other packages, so the Quasar
+package needs NovaC as a package. NovaC had no `make install`. ncc already
+looks for its library at `<bindir>/../lib/novac` (D-066), and links with
+`-Wl,-rpath` to LLVM's directory, which Debian packages do not need.
+
+**Alternatives.**
+1. A `novac` Debian package built from this repository, with
+   `make install`.
+2. Quasar's source package builds NovaC itself from a vendored copy. That
+   is two copies of the compiler, and every NovaC change would need a
+   Quasar update.
+3. Quasar ships a prebuilt ncc. Debian packages must build from source.
+
+**Decision.** (1).
+- `make install PREFIX=... DESTDIR=...` installs `bin/ncc` and the
+  library sources under `lib/novac`, with fixed modes, in sorted order.
+- `LLVM_RPATH=` builds without the RPATH.
+- `debian/` builds the `novac` package for amd64. Its build runs
+  `make test` and `make install-test`. The tests call LLVM's tools by
+  their unversioned names, so the build puts `/usr/lib/llvm-18/bin` first
+  on `PATH`.
+- The package is in `non-free`: the PolyForm Noncommercial licence is not
+  DFSG-free. The maintainer address is a placeholder (`.invalid`) until
+  the owner names one.
+
+**Tests.** `make install-test` (`tests/install/run.sh`) checks:
+- the installed layout and file modes;
+- that two installs are identical;
+- that the installed ncc, without `NOVAC_LIB`, compiles and runs a program
+  using `core`, `alloc` and `std`;
+- that an ncc with no library beside it, or with `NOVAC_LIB` naming an empty
+  directory, fails with E3034.
+
+The package was built in a Debian 13 chroot. Its tests, lintian's report
+and its installation are recorded in QuasarOS's `quasar/packaging/README.md`.

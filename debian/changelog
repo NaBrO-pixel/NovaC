@@ -1,0 +1,6 @@
+novac (0.3.0~dev) unstable; urgency=medium
+
+  * First Debian packaging: `make install` and this source package
+    (D-096). Built from the dev branch.
+
+ -- NovaC developers <novac-maintainers@invalid>  Mon, 14 Dec 2026 00:00:00 +0000

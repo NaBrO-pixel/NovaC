@@ -6,6 +6,14 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `make install` and a Debian package (D-096)
+
+- `make install PREFIX=/usr DESTDIR=...` installs `bin/ncc` and the
+  library in `lib/novac`, where ncc finds it without `NOVAC_LIB`.
+  `make install-test` checks an install.
+- `LLVM_RPATH=` links ncc without an RPATH, for distribution packages.
+- `debian/` builds the `novac` package (Debian 13, amd64, `non-free`).
+
 ### Fixed — drops of `is` bindings (D-095)
 
 - A binding such as `t` in `if (r is ok(t))` is no longer dropped where

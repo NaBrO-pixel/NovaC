@@ -156,6 +156,9 @@ Missing cross tools make the tests skip, and report, those targets.
 | `make test-all` | `make test` with both GCC and Clang |
 | `make fuzz-run FUZZ_SECONDS=1800` | fuzz the front end (Clang with libFuzzer runtime, e.g. `libclang-rt-18-dev`) |
 | `make check-docs` | documentation consistency checks only |
+| `make install PREFIX=/usr/local` | install `ncc` and its library (`lib/novac`); `DESTDIR` for staging |
+| `make install-test` | install into a scratch directory and check the installed compiler |
+| `dpkg-buildpackage -b` | build the `novac` Debian package (Debian 13; runs `make test`) |
 
 ## Contributing
 

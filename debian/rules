@@ -1,0 +1,36 @@
+#!/usr/bin/make -f
+# Debian build for NovaC (docs/NOVAC_DECISIONS.md D-096).
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+BUILD := build/deb
+
+%:
+	dh $@
+
+# libLLVM.so.18.1 is on the loader's default path in Debian, so ncc is
+# linked without an RPATH.
+override_dh_auto_build:
+	$(MAKE) BUILD=$(BUILD) LLVM_RPATH=
+
+# The full suite (unit tests, every test program, ABI and documentation
+# checks) with sanitizers, then the install checks on the packaged build.
+# The tests call LLVM's tools by their unversioned names (clang, ld.lld,
+# llvm-profdata), which Debian keeps in /usr/lib/llvm-18/bin.
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	PATH=/usr/lib/llvm-18/bin:$$PATH $(MAKE) test LLVM_RPATH=
+	$(MAKE) install-test BUILD=$(BUILD) LLVM_RPATH=
+endif
+
+override_dh_auto_install:
+	$(MAKE) install BUILD=$(BUILD) LLVM_RPATH= PREFIX=/usr DESTDIR=$(CURDIR)/debian/novac
+
+# This is a native package: debian/changelog is the package's changelog.
+# Without this, CHANGELOG.md would be installed under that name instead;
+# it is installed as documentation (novac.docs).
+override_dh_installchangelogs:
+	dh_installchangelogs debian/changelog
+	rm -f debian/novac/usr/share/doc/novac/changelog.Debian
+
+override_dh_auto_clean:
+	rm -rf build
