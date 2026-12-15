@@ -2799,3 +2799,31 @@ looks for its library at `<bindir>/../lib/novac` (D-066), and links with
 
 The package was built in a Debian 13 chroot. Its tests, lintian's report
 and its installation are recorded in QuasarOS's `quasar/packaging/README.md`.
+
+## D-097 — A conversion of an untyped `?:` types its branches
+
+**Status:** Accepted (fix found while writing QuasarOS Settings, 2026-12-15).
+
+**Context.** D-091 made `nc_coerce` type both branches of an untyped `?:`.
+A conversion `T(c ? 1 : 0)` with a run-time condition does not go through
+`nc_coerce`: `check_convert` set `T` on the conversion node and left its
+operand, and so both branches, untyped. Lowering stopped with an internal
+error ("untyped constant reached lowering"). It was found with
+`c_int(b ? 1 : 0)` as a variadic C argument in a GTK binding.
+
+**Alternatives.**
+1. In `check_convert`, coerce an untyped operand that is not a constant
+   before converting it: integer branches to `T` (to an enum's underlying
+   type for an enum), float branches to `f64`.
+2. Coerce the operand to its default type (`i32`/`f64`). `i64(c ? 1 :
+   5000000000)` would then be rejected, although each branch fits `i64`.
+
+**Decision.** (1). Each branch must fit the type it is coerced to (E4041
+otherwise), as in D-091. Float branches go through `f64`, so
+`i32(c ? 2.75 : 1.0)` truncates at run time like `i32(f)`. A constant
+operand is unchanged: it is still converted at compile time.
+
+**Tests.** `tests/run/convert_untyped_cond.nc` (integer, float-to-integer,
+integer-to-float and enum conversions, and a variadic C argument) and
+`tests/diag/convert_untyped_cond.nc` (branches that do not fit `u8`, `i8`
+or an enum's `u8`).

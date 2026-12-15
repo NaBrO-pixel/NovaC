@@ -3648,6 +3648,22 @@ static const nc_type *check_convert(nc_sema *sm, nc_expr *e)
         else if (nc_ty_is_ptr(to)) nc_diag_help(NC_DIAG(sm), "use `ptr_cast::<%s>(p)` or `ptr_from_addr::<T>(a)`", nc_type_name(to));
         return fail(e);
     }
+    if (nc_ty_is_untyped(from) && !is_const(x)) {
+        /* `T(c ? 1 : 2)`: an untyped `?:` with a run-time condition (D-097).
+         * Integer branches take T (the enum's underlying type for an enum),
+         * so each must fit it, as in D-091; float branches take f64 and the
+         * value converts at run time. Untyped, they would reach lowering. */
+        const nc_type *as = from->kind == NC_TY_UNTYPED_FLOAT ? nc_ty_prim(NC_PRIM_F64)
+                            : to_enum                       ? to->en->underlying
+                                                            : to;
+        if (!nc_coerce(sm, &e->u.convert.operand, as, "the operand of a conversion")) return fail(e);
+        x = e->u.convert.operand;
+        from = as;
+        if (from == to) {
+            e->cval = x->cval;
+            return set_type(e, to);
+        }
+    }
     set_type(e, to);
     if (!is_const(x)) return to;
 

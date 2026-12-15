@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Fixed — conversions of an untyped `?:` (D-097)
+
+- `T(c ? 1 : 0)` with a run-time condition no longer stops with an
+  internal error ("untyped constant reached lowering"). Integer branches
+  take `T` (an enum's underlying type), float branches `f64`; a branch
+  that does not fit is E4041.
+
 ### Added — `make install` and a Debian package (D-096)
 
 - `make install PREFIX=/usr DESTDIR=...` installs `bin/ncc` and the
