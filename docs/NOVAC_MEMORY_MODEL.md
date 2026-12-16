@@ -1,7 +1,10 @@
 # NovaC Memory Model
 
-Status: **Specification, Phase 1.** Nothing in this document is
-implemented yet; see [FEATURE_STATUS.md](FEATURE_STATUS.md).
+Status: **Specification, Phase 1; partly implemented.** Modes, `unsafe`
+blocks and functions, and the unsafe-operation checks of §2 and §6 are
+implemented since Phase 4b; definite initialisation of locals (§5) since
+Phase 3; ownership and borrowing are Phase 5. [FEATURE_STATUS.md](FEATURE_STATUS.md)
+is authoritative.
 
 This document defines programming modes, ownership, borrowing, lifetimes,
 initialisation, bounds safety, unsafe operations, and the concurrent
@@ -90,10 +93,10 @@ promise that **no call from safe code can cause undefined behaviour**,
 whatever arguments are passed. Breaking that promise is a bug in the
 controlled/kernel module. An `unsafe` function documents its caller's
 obligations in a comment starting `// SAFETY:` (enforced as warning
-W6010 when missing).
+W6010 when missing; planned: the lexer does not yet keep comments).
 
-The driver option `--max-mode=` (D-012) and the `.nci` interface record
-each module's mode, so a build can audit which modules use unsafe
+The driver option `--max-mode=` (D-012; E6004 above the limit) and the
+`.nci` interface record each module's mode, so a build can audit which modules use unsafe
 capabilities.
 
 ## 3. Ownership
@@ -118,9 +121,12 @@ it, or moving from it again is E5001 ("use of moved value"). It can be
 re-initialised by assignment.
 
 Moving out of a place that is not a whole local (e.g. a field `s.f`, an
-element `a[i]`, or `*r`) is E5002 in version 1, except that a struct
-local may be destructured field by field. (Use `core.mem.replace` /
-`swap`, which are safe.)
+element `a[i]`, a static, or `*r`) is E5002 in version 1. Destructuring a
+struct local field by field, and `core.mem.replace` / `swap`, are planned
+(Phase 6).
+
+**Implemented in Phase 5a-2** (D-053): moves are checked on NIR by the
+initialisation analysis, which reports E5001 with a note at the move.
 
 ### 3.3 Destruction
 
@@ -130,10 +136,16 @@ destroyed exactly once:
   declaration;
 - when a place holding it is assigned a new value (the old value is
   destroyed first);
-- when it is passed to `core.mem.drop`.
+- when it is passed to `core.mem.drop` (planned, Phase 6).
 
 Struct fields are destroyed after the struct's own destructor runs, in
-declaration order; array elements in index order.
+declaration order; array elements in index order. A temporary is
+destroyed at the end of the statement that created it.
+
+Where a value may or may not have been moved on the way to a scope exit,
+the compiler keeps a hidden boolean **drop flag** for that local and tests
+it there; elsewhere the decision is made at compile time (D-053).
+**Implemented in Phase 5a-2.**
 
 Where a move happens on only some paths, the compiler inserts a hidden
 **drop flag** (one `bool` local) to decide at scope exit; this is the
@@ -181,6 +193,10 @@ Two-phase borrows: in `v.push(v.len())`, the exclusive auto-borrow of `v`
 for `push` is reserved first and activated after the arguments are
 evaluated, so the shared borrow in `v.len()` is accepted.
 
+**Implemented in Phase 5a-3** (D-054), for references as parameters,
+locals and results. The loans a reference holds are a may-set: after
+`if (c) r = &b;` it may hold the loans of either value.
+
 ### 4.3 Reborrowing
 
 Passing a `T&` to a function expecting `T&` reborrows it for the duration
@@ -199,12 +215,36 @@ Across functions, version 1 (Phase 5a) uses **elision only**:
 - each reference parameter gets a distinct lifetime;
 - if there is exactly one reference parameter, or a `self` receiver that
   is a reference, references in the return type borrow from it;
-- otherwise returning a reference is an error (E5022) until explicit
-  lifetime syntax lands (Phase 5b, Q-07, provisionally `const T&'a`).
+- otherwise an elided lifetime in the result is an error (E5022); name
+  the lifetimes instead (D-055):
 
-Structs containing references require lifetime parameters and are
-therefore Phase 5b. `static` items have the `'static` lifetime; string
-literals are `str` with `'static` lifetime.
+```c
+const i32&'a larger<'a>(const i32&'a a, const i32&'a b);   // borrows from both
+const i32&'a first<'a>(const i32&'a a, const i32& b);      // only from a
+```
+
+A result may borrow only from the parameters whose types name one of its
+lifetimes (E5024). Undeclared lifetimes are E3044.
+
+**Implemented in Phase 5a-3** (D-054): E5020 for a local or temporary
+whose scope ends while a reference to it is still used, E5021 and E5022.
+
+Structs containing references declare lifetime parameters, and every
+reference field names one (E5023); a struct holding references keeps what
+they borrow borrowed for as long as it is used (Phase 5b, D-055):
+
+```c
+struct View<'a> { const i32&'a p; }
+View v = View{ .p = &x };
+x = 2;          // E5011: v still borrows x
+use(*v.p);
+```
+
+A reference stored through another reference must not borrow a local
+(E5025). `static` items have the `'static` lifetime; string literals are
+`str` with `'static` lifetime.
+
+**Implemented in Phase 5b** (D-055).
 
 ### 5.2 Definite initialisation
 
@@ -254,6 +294,12 @@ Code in an `unsafe` context must ensure that:
 - pointer arithmetic stays within one allocation (or one past its end);
 - no data race (§8) is introduced.
 
+These obligations are what code generation relies on: reference
+parameters are `noalias` (and shared ones of types without interior
+mutability `readonly`) for the duration of each call (D-074), so a
+reference that breaks §4.1 can make the program miscompile, not merely
+misbehave at run time.
+
 **Provenance.** Raw pointers carry the provenance of the allocation they
 were derived from (LLVM's model). `addr(p)` exposes the provenance;
 `ptr_from_addr` produces a pointer that may use any exposed provenance.
@@ -288,7 +334,11 @@ In addition to §6.2:
 NovaC uses the C++11/C11 memory model as implemented by LLVM (D-027): a
 program's executions are defined by happens-before over atomic operations
 with orderings `relaxed`, `acquire`, `release`, `acq_rel`, `seq_cst`, and
-fences `fence(order)` / `compiler_fence(order)`.
+fences `fence(order)` / `compiler_fence(order)` (implemented, F-700,
+D-070: builtins on raw pointers, and `core.sync`'s `atomic<T>`,
+`atomic_bool`, `atomic_ptr<T>` and `spin_lock`). Every atomic access is
+naturally aligned; 1-, 2-, 4- and 8-byte operations are lock-free on all
+version-1 targets.
 
 A **data race** is two accesses to the same location, from different
 threads, at least one a write, at least one non-atomic, not ordered by
@@ -301,27 +351,64 @@ Built-in capability interfaces, inferred structurally:
 - `Send`: ownership of the value may move to another thread.
 - `Sync`: `const T&` may be shared between threads.
 
-Scalars, `atomic<T>` and structs of `Send`/`Sync` fields are
-`Send`/`Sync`. Raw pointers are neither. `const T&` is `Send` iff `T` is
-`Sync`. Types that are thread-safe by construction over raw pointers opt
-in with an unsafe attribute `@unsafe_impl(Send)` (controlled/kernel
-modules only).
+**Implemented (Phase 8, F-701, D-071)** as built-in bounds (`T: Send`,
+`T: Sync + Send`), inferred from a type's structure:
 
-`std.thread.spawn` requires its argument to be `Send`; a non-`atomic`
+| Type | `Send` | `Sync` |
+| --- | --- | --- |
+| integers, floats, `bool`, enums, function pointers | yes | yes |
+| raw pointers `T*`, `const T*` | no | no |
+| `const T&`, `slice<const T>` | iff `T` is `Sync` | iff `T` is `Sync` |
+| `T&`, `slice<T>` | iff `T` is `Send` | iff `T` is `Sync` |
+| arrays, `optional<T>`, `result<T, E>` | iff the elements are | iff the elements are |
+| structs, unions (generic instances included) | iff every field is | iff every field is |
+| `core.sync`'s `atomic<T>`, `atomic_bool`, `atomic_ptr<T>`, `spin_lock` | yes | yes |
+
+Types that are thread-safe by construction over raw pointers assert it
+with `@unsafe_impl(Send)`, `@unsafe_impl(Sync)` or `@unsafe_impl(Send,
+Sync)` on their declaration (controlled and kernel modules only, E6001);
+an `impl Send for T` block is E4104. A failed bound is E4100. Planned:
+requiring `Sync` of every `static` read from safe code and of what an
+`@interrupt` handler touches.
+
+`std.thread.spawn` requires its argument to be `Send` and `Owned`
+(holding no references, D-082), since the thread may outlive any borrow;
+scoped threads that may borrow are planned. A non-`atomic`
 mutable `static` is not `Sync`, so safe code cannot share one.
 
 ### 8.3 Userspace synchronisation (library, Phase 8)
 
-`std.sync` provides `mutex<T>` (owns the protected data; access via a
-guard whose destructor unlocks), `rwlock<T>`, `condvar`, `once`, built
-on futex system calls through `std.sys`. `std.thread` provides spawn and
-join. None of this exists in `core`, and none of it is used by kernel
+**Implemented (Phase 8, F-702, D-072) on Linux** (x86-64, AArch64,
+RISC-V; not on NovarisOS until it has a threaded C library or
+libNova-Sys):
+
+- `std.thread`: `spawn(f, arg)` starts `f(arg)` on a POSIX thread; `arg`
+  must be `Send` and `Owned` (E4100) and moves to the new thread. It returns a
+  `thread`, which is not Copy, so `join(t)` waits for it at most once
+  (E5001 on a second join). `spawn` panics if the C library cannot start
+  a thread; also `yield_now()` and `sleep_ms(ms)`.
+- `std.sync`: `mutex<T>` owns the data it protects (D-078). `lock()`
+  returns a `mutex_guard<'a, T>` whose `get()`/`peek()` reach the data
+  and whose destructor unlocks; references into the data cannot outlive
+  the guard. `T` must be `Send`, and the mutex is then `Sync`. It is not
+  Copy. `static const mutex<u64> total = {};` makes one with zeroed data,
+  `mutex::<T>.init(v)` with a value. `wait(cv, &mut g)` waits on a
+  `condvar` with a guard.
+- `raw_mutex` (lock, try_lock, unlock) and `condvar` (wait, notify_one,
+  notify_all), on `futex` system calls, guard no data. Both are
+  interior-mutable, `Sync`, and valid when zero.
+
+Planned: `try_lock` returning an optional guard, `rwlock<T>`, `once`, a fallible spawn returning a `result` (needs moves
+out of `optional`/`result` payloads of non-Copy types), and closures
+(Q-05). None of this exists in `core`, and none of it is used by kernel
 code.
 
 ### 8.4 Kernel concurrency (separate from userspace)
 
 Kernel code must not use `std.sync`. `core.sync` provides only
-primitives with no OS dependency: `atomic<T>`, fences, and `spin_mutex<T>`.
+primitives with no OS dependency: `atomic<T>`, fences, and `spin_lock`
+(implemented), and `spin_mutex<T>`, owning its data behind a
+`spin_guard<'a, T>` that unlocks when dropped (D-078, implemented).
 Interrupt-safe locking (disabling interrupts while holding a lock) and
 per-CPU data are **architecture-specific and belong to the kernel**
 (NovarisOS), built from `core.arch` intrinsics. An interrupt handler is
@@ -335,7 +422,9 @@ with respect to ordinary memory or across devices by the hardware on
 every architecture: x86-64 orders uncached MMIO strongly; AArch64
 requires `dmb`/`dsb` and RISC-V requires `fence io,io` / `fence rw,io`
 for ordering with normal memory. `core.arch.io_barrier()` emits the
-correct instruction per target. Code must not assume x86 ordering.
+correct instruction per target (a compiler barrier on x86-64, `dsb sy` on
+AArch64, `fence iorw, iorw` on RISC-V; implemented, F-607). Code must not
+assume x86 ordering.
 
 ### 8.6 Async
 
@@ -353,11 +442,17 @@ No language-level async in version 1 (D-029).
 | E5020 | borrowed value does not live long enough |
 | E5021 | returning a reference to a local |
 | E5022 | lifetime of returned reference cannot be elided |
+| E5023 | reference in a field, array, pointer or static without a lifetime, or a field missing its type's lifetime arguments |
+| E5024 | result may borrow from a parameter its lifetimes do not name |
+| E5025 | reference to a local stored through a reference |
 | E5030 | explicit call to a destructor |
 | E5031 | use of possibly-uninitialised variable |
 | E5040 | constant index out of bounds |
 | E5050 | borrow of a misaligned field of a `@packed` struct |
-| E6001 | `unsafe` in a safe module |
+| E6001 | `unsafe`, or `@overflow(wrap)`, in a safe module |
 | E6002 | kernel-only operation in a non-kernel module |
 | E6003 | unsafe operation outside an `unsafe` context |
+| E6004 | module `@mode` above the `--max-mode=` limit of the build |
+| E6005 | malformed `asm` operand: a constraint of the wrong kind, an operand of the wrong type, or a template reference to no operand |
+| E6006 | a `@naked` function's body contains something other than `asm` statements without operands (D-067) |
 | W6010 | `unsafe` function without a `// SAFETY:` comment |

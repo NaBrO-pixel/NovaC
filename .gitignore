@@ -40,3 +40,13 @@ __pycache__/
 # Claude Code local settings (machine-specific; may hold credentials)
 .claude/settings.local.json
 .claude/worktrees/
+
+# Debian package build outputs (debian/rules)
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper
+/debian/*.debhelper.log
+/debian/novac/
+/debian/tmp/

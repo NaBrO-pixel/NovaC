@@ -1,0 +1,3 @@
+// Not written by ncc: no interface header line (E3035).
+module nlib.shapes;
+public i32 area(i32 x);

@@ -65,10 +65,10 @@ Keywords (the authoritative list; `tools/check_docs.py` checks that
 ```text
 alignof as asm async auto await bool break case const constexpr continue
 default defer do else enum extern f32 f64 false fallthrough fn for goto
-i16 i32 i64 i8 if impl import in int interface is isize module mut none
-null offsetof public return self Self sizeof some static struct switch
-true try typedef u16 u32 u64 u8 uninit union unsafe usize void volatile
-where while
+i128 i16 i32 i64 i8 if impl import in int interface is isize module mut
+none null offsetof public return self Self sizeof some static struct
+switch true try typedef u128 u16 u32 u64 u8 uninit union unsafe usize
+void volatile where while
 ```
 <!-- keywords:end -->
 
@@ -78,7 +78,7 @@ Reserved but without meaning in version 1: `async`, `await`, `goto`,
 
 Contextual identifiers (ordinary identifiers with meaning in specific
 positions): `C` after `extern`, and the names of the built-in generic
-types `slice`, `optional`, `result`, `atomic`, `mmio`, and the type alias
+types `slice`, `optional`, `result`, `atomic`, and the type alias
 `str`, which are predeclared in the prelude (they may be shadowed, with
 warning W3001).
 
@@ -90,8 +90,8 @@ dec_int      = "0" | nonzero-digit { [ "_" ] digit } ;
 hex_int      = "0x" hex-digit { [ "_" ] hex-digit } ;
 oct_int      = "0o" oct-digit { [ "_" ] oct-digit } ;
 bin_int      = "0b" bin-digit { [ "_" ] bin-digit } ;
-int_suffix   = "i8" | "i16" | "i32" | "i64" | "isize"
-             | "u8" | "u16" | "u32" | "u64" | "usize" ;
+int_suffix   = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+             | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" ;          (* 128-bit: D-076 *)
 
 FLOAT_LIT    = ( dec_float | hex_float ) [ float_suffix ] ;
 dec_float    = digits "." digits [ exponent ] | digits exponent ;
@@ -114,8 +114,12 @@ float with a type suffix applied to a hex integer (`0x1f32`) lexes as the
 integer `0x1f32` — hex literals never take float suffixes; an unknown
 suffix is E1022; an unterminated string is E1030.
 
-Lifetime tokens (`'a` not followed by a closing `'`) are reserved for
-Phase 5b (Q-07).
+A **lifetime** token is a quote followed by an identifier and no closing
+quote: `'a`, `'static` (D-055). `'a'` is a character literal.
+
+```ebnf
+LIFETIME     = "'" IDENT ;                     (* not followed by "'" *)
+```
 
 ### 2.5 Punctuators
 
@@ -140,13 +144,15 @@ parser combines a joint `>` with a following `>` into the shift operator
 module_file   = [ module_decl ] { import_decl } { top_decl } EOF ;            (* [P2]: module_decl, top_decl *)
 module_decl   = attribute_list "module" path ";" ;                            (* [P2] *)
 path          = IDENT { "." IDENT } ;                                         (* [P2] *)
-import_decl   = "import" path [ "as" IDENT ] ";"
-              | "import" path "." "{" IDENT { "," IDENT } [ "," ] "}" ";" ;
+import_decl   = "import" path [ "as" IDENT ] ";"                                 (* [P6] D-063 *)
+              | "import" path "." "{" import_item { "," import_item } [ "," ] "}" ";" ;
+import_item   = IDENT [ "as" IDENT ] ;
 
 top_decl      = attribute_list [ "public" ]
                 ( function_decl | struct_decl | union_decl | enum_decl
                 | typedef_decl | static_decl | constexpr_decl
-                | impl_block | interface_decl | extern_block ) ;            (* [P2]: function_decl only *)
+                | impl_block | interface_decl | extern_block | module_asm ) ; (* [P2]: function_decl only *)
+module_asm    = "asm" "(" STRING_LIT ")" ";" ;                                 (* [P7] D-067, kernel modules *)
 
 attribute_list = { attribute } ;
 attribute      = "@" IDENT [ "(" attr_arg { "," attr_arg } ")" ] ;
@@ -161,12 +167,13 @@ must then be a valid identifier.
 ```ebnf
 function_decl = fn_qualifiers type IDENT [ generic_params ]
                 "(" param_list ")" ( block | ";" ) ;                          (* [P2] *)
-fn_qualifiers = [ "extern" STRING_LIT ] [ "unsafe" ] ;
+fn_qualifiers = [ "constexpr" ] [ "extern" STRING_LIT ] [ "unsafe" ] ;      (* "constexpr": D-059 *)
 param_list    = [ "void" | param { "," param } [ "," "..." ] ] ;             (* [P2] without "..." *)
 param         = type ( IDENT | "self" ) ;                                     (* [P2]: type IDENT *)
 generic_params = "<" generic_param { "," generic_param } ">" ;
 generic_param  = IDENT [ ":" path { "+" path } ]
-               | "constexpr" type IDENT ;
+               | "constexpr" type IDENT
+               | LIFETIME ;
 ```
 
 A function without a body (`;`) is permitted only inside an
@@ -216,15 +223,15 @@ statement).
 ```ebnf
 type          = [ "const" ] base_type { type_suffix } ;                       (* [P2]: primitive only *)
 base_type     = primitive | path [ generic_args ] | "Self" ;
-primitive     = "i8" | "i16" | "i32" | "i64" | "isize"
-              | "u8" | "u16" | "u32" | "u64" | "usize"
+primitive     = "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+              | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
               | "f32" | "f64" | "bool" | "void" | "int" ;                     (* [P2] *)
 type_suffix   = "*" [ "const" ]
-              | "&" [ "const" ]
+              | "&" [ LIFETIME ] [ "const" ]
               | "[" expr "]"
               | "fn" "(" [ type { "," type } [ "," "..." ] ] ")" ;
 generic_args  = "<" generic_arg { "," generic_arg } ">" ;
-generic_arg   = type | INT_LIT | "(" expr ")" ;
+generic_arg   = type | INT_LIT | "(" expr ")" | LIFETIME ;
 ```
 
 Reading rules (D-005, D-006):
@@ -389,6 +396,7 @@ contents are a primitive type the parser reports **E2031** with the fix-it
 | E1030 | unterminated string or character literal |
 | E1031 | invalid escape sequence (including `\u{...}` in a character literal) |
 | E1032 | invalid character literal (empty, more than one character, non-ASCII) |
+| E1033 | NUL byte (`\0`, `\x00`) in a C string literal `c"..."` |
 | E2001 | unexpected token (generic) |
 | E2010 | chained relational/equality operator (`a < b < c`) |
 | E2020 | C-style array declarator (`int a[4]`) — fix-it `i32[4] a` |

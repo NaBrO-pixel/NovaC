@@ -1,0 +1,15 @@
+(module -
+  (interface Shape
+    (fn area (ret i64) (params (param (ref (const Self)) self)) -)
+    (fn hidden (attr cfg (bool false)) (ret void) (params (param (ref Self) self)) -)
+    (fn grow (ret void) (params (param (ref Self) self) (param i64 by)) -))
+  (impl (path Shape) for (path Sq)
+    (fn area (ret i64) (params (param (ref (const Self)) self))
+      (block
+        (return (int 0)))))
+  (fn pick (generics T:2 U) (ret (path T)) (params (param (path T) a) (param (path U) b))
+    (block
+      (return (name a))))
+  (fn f (ret void) (params)
+    (block
+      (expr (call (generic (name pick) (args (path Sq) i32)) (name s) (int 1))))))

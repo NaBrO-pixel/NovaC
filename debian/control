@@ -1,0 +1,32 @@
+Source: novac
+Section: non-free/devel
+Priority: optional
+Maintainer: NovaC developers <novac-maintainers@invalid>
+Build-Depends: debhelper-compat (= 13),
+               llvm-18-dev,
+               python3,
+               clang-18 <!nocheck>,
+               lld-18 <!nocheck>,
+               llvm-18 <!nocheck>,
+               libclang-rt-18-dev <!nocheck>,
+               binutils <!nocheck>
+Standards-Version: 4.7.2
+Homepage: https://github.com/NaBrO-pixel/NovaC
+Vcs-Git: https://github.com/NaBrO-pixel/NovaC.git -b dev
+Rules-Requires-Root: no
+
+Package: novac
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, gcc | c-compiler
+Suggests: libclang-rt-18-dev, lld-18
+Description: compiler for the NovaC systems programming language
+ NovaC is a C-derived systems language with ownership, borrow checking,
+ generics and a checked formatting library, compiled through LLVM 18.
+ .
+ This package installs the compiler, ncc, and the NovaC library sources
+ (core, alloc, std) in /usr/lib/novac. ncc links programs with the system
+ C compiler (cc). libclang-rt-18-dev is needed only for -fprofile-generate,
+ and lld-18 only for --linker=lld.
+ .
+ NovaC is distributed under the PolyForm Noncommercial License 1.0.0,
+ which does not meet the Debian Free Software Guidelines.

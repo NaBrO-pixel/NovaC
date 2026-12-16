@@ -17,14 +17,15 @@ typedef struct nc_type nc_type; /* sema/types.h */
 struct nc_var;                  /* sema/sema_internal.h */
 typedef struct nc_expr nc_expr;
 typedef struct nc_stmt nc_stmt;
+typedef struct nc_attr nc_attr;
 typedef struct nc_decl nc_decl;
 typedef struct nc_type_expr nc_type_expr;
 
 /* ---- primitive types ------------------------------------------------------ */
 
 typedef enum nc_prim {
-    NC_PRIM_I8, NC_PRIM_I16, NC_PRIM_I32, NC_PRIM_I64, NC_PRIM_ISIZE,
-    NC_PRIM_U8, NC_PRIM_U16, NC_PRIM_U32, NC_PRIM_U64, NC_PRIM_USIZE,
+    NC_PRIM_I8, NC_PRIM_I16, NC_PRIM_I32, NC_PRIM_I64, NC_PRIM_I128, NC_PRIM_ISIZE,
+    NC_PRIM_U8, NC_PRIM_U16, NC_PRIM_U32, NC_PRIM_U64, NC_PRIM_U128, NC_PRIM_USIZE,
     NC_PRIM_F32, NC_PRIM_F64, NC_PRIM_BOOL, NC_PRIM_VOID,
     NC_PRIM_COUNT
 } nc_prim;
@@ -42,9 +43,33 @@ typedef struct nc_path {
 } nc_path;
 
 typedef struct nc_generic_arg {
-    nc_type_expr *type; /* exactly one of type / expr is set */
+    nc_type_expr *type; /* exactly one of type / expr / lifetime is set */
     nc_expr *expr;
+    nc_sym lifetime;    /* `'a` (without the quote) */
+    nc_span span;
 } nc_generic_arg;
+
+typedef enum nc_generic_param_kind {
+    NC_GP_TYPE,     /* `T: Bound + Other` */
+    NC_GP_CONST,    /* `constexpr usize N` */
+    NC_GP_LIFETIME, /* `'a` (Q-07, D-055) */
+} nc_generic_param_kind;
+
+typedef struct nc_generic_param {
+    nc_generic_param_kind kind;
+    nc_sym name;
+    nc_span span;
+    nc_path *bounds;      /* TYPE */
+    uint32_t nbounds;
+    nc_type_expr *type;   /* CONST */
+} nc_generic_param;
+
+/* `<...>` after a function, struct, union, interface or `impl`. */
+typedef struct nc_generics {
+    nc_generic_param *params;
+    uint32_t n;
+    nc_span span;
+} nc_generics;
 
 /* ---- type expressions --------------------------------------------------------- */
 
@@ -65,6 +90,8 @@ struct nc_type_expr {
     /* PRIM/PATH/SELF: leading `const` on the base type.
      * PTR/REF/ARRAY/FN: `const` written after this level's suffix. */
     bool is_const;
+    nc_sym lifetime;   /* REF: `T&'a` (D-055), or 0 when elided */
+    nc_span lt_span;
     union {
         nc_prim prim;
         struct {
@@ -82,6 +109,8 @@ struct nc_type_expr {
             nc_type_expr **params;
             uint32_t nparams;
             bool variadic;
+            bool c_conv;         /* `@callconv(c)` */
+            bool is_unsafe;      /* `R unsafe fn(P...)` (D-088) */
         } fn;
     } u;
 };
@@ -117,6 +146,7 @@ typedef struct nc_pattern {
     nc_sym binding;  /* bound variable, 0 if none; `_` is interned as "_" */
     bool has_parens;
     nc_span span;
+    struct nc_var *var; /* sema: the bound variable, if any */
 } nc_pattern;
 
 /* ---- expressions --------------------------------------------------------------------- */
@@ -143,8 +173,51 @@ typedef enum nc_expr_kind {
     NC_E_GENERIC,  /* name::<args> */
     NC_E_IS,
     NC_E_AGGREGATE, /* produced by sema from initialiser lists and struct literals */
+    NC_E_BUILTIN,   /* produced by sema from calls of addr, ptr_cast, ptr_cast_mut, ptr_from_addr */
     NC_E_ERROR,
 } nc_expr_kind;
+
+/* Built-in pointer functions (NOVAC_TYPE_SYSTEM.md §5.3). */
+typedef enum nc_builtin {
+    NC_BUILTIN_ADDR,          /* addr(p): usize, safe */
+    NC_BUILTIN_PTR_CAST,      /* ptr_cast::<U*>(p): keeps const, safe */
+    NC_BUILTIN_PTR_CAST_MUT,  /* ptr_cast_mut::<U*>(p): may remove const, unsafe */
+    NC_BUILTIN_PTR_FROM_ADDR, /* ptr_from_addr::<T>(a): T*, unsafe */
+    NC_BUILTIN_VOLATILE_LOAD,  /* volatile_load::<T>(p): T, unsafe (D-027) */
+    NC_BUILTIN_VOLATILE_STORE, /* volatile_store::<T>(p, v): void, unsafe (D-027) */
+    NC_BUILTIN_TRUNCATE,      /* truncate::<T>(x): the low bits of an integer, safe */
+    NC_BUILTIN_BITCAST,       /* bitcast::<T>(x): the same bits as another scalar of the same size, safe */
+    NC_BUILTIN_SLICE_SUB,     /* s.sub(a, b): operand s, value a, value2 b (D-057) */
+    NC_BUILTIN_SLICE_PTR,     /* s.as_ptr(): the first element's address, const T* or T* */
+    NC_BUILTIN_OK,            /* ok(v) / ok(): operand v or NULL (D-058) */
+    NC_BUILTIN_ERR,           /* err(e) */
+    NC_BUILTIN_UNWRAP,        /* x.unwrap(): the value of some / ok, else a panic */
+    NC_BUILTIN_UNWRAP_ERR,    /* r.unwrap_err() */
+    NC_BUILTIN_OR,            /* x.or(d): operand x, value d */
+    NC_BUILTIN_IS_SOME,       /* x.is_some() / is_none() / is_ok() / is_err() */
+    NC_BUILTIN_IS_NONE,
+    NC_BUILTIN_IS_OK,
+    NC_BUILTIN_IS_ERR,
+    NC_BUILTIN_AS_REF,          /* x.as_ref(): optional<const T&> / result<const T&, const E&>, borrowing x (D-089) */
+    /* Atomics (F-700, D-070): unsafe operations on a T* (T an integer or raw
+     * pointer type) with orderings fixed at compile time; fences are safe. */
+    NC_BUILTIN_ATOMIC_LOAD,     /* atomic_load::<T>(p, ord): T */
+    NC_BUILTIN_ATOMIC_STORE,    /* atomic_store::<T>(p, v, ord) */
+    NC_BUILTIN_ATOMIC_RMW,      /* atomic_swap / atomic_fetch_{add,sub,and,or,xor}::<T>(p, v, ord): the old T */
+    NC_BUILTIN_ATOMIC_CAS,      /* atomic_cas::<T>(p, expected, desired, success, failure): the old T */
+    NC_BUILTIN_FENCE,           /* fence(ord) */
+    NC_BUILTIN_COMPILER_FENCE,  /* compiler_fence(ord): orders this thread only */
+    NC_BUILTIN_PANIC,           /* panic("message"): operand is the string literal; never returns */
+    NC_BUILTIN_PTR_READ,        /* ptr_read::<T>(p): a bitwise copy of *p, which keeps its value (D-072) */
+    NC_BUILTIN_PTR_WRITE,       /* ptr_write::<T>(p, v): moves v into *p without dropping the old value */
+    NC_BUILTIN_SLICE_FROM_RAW,  /* slice_from_raw(p, n): slice<T> / slice<const T> over n elements at p, unsafe (D-090) */
+    NC_BUILTIN_ENUM_NAME,       /* from format arguments only (D-089): the str name of enum value operand, "?" if none */
+} nc_builtin;
+
+/* Memory orderings of the atomic builtins (NOVAC_MEMORY_MODEL.md §8.1). */
+typedef enum nc_ordering { NC_ORD_RELAXED, NC_ORD_ACQUIRE, NC_ORD_RELEASE, NC_ORD_ACQ_REL, NC_ORD_SEQ_CST } nc_ordering;
+/* ATOMIC_RMW operations. */
+typedef enum nc_rmw_op { NC_RMW_XCHG, NC_RMW_ADD, NC_RMW_SUB, NC_RMW_AND, NC_RMW_OR, NC_RMW_XOR } nc_rmw_op;
 
 typedef enum nc_unop {
     NC_UN_NEG, NC_UN_PLUS, NC_UN_NOT, NC_UN_BITNOT,
@@ -175,7 +248,7 @@ typedef enum nc_cval_kind { NC_CV_NONE, NC_CV_INT, NC_CV_FLOAT, NC_CV_BOOL } nc_
 typedef struct nc_cval {
     nc_cval_kind kind;
     bool neg;      /* INT: value is negative (mag > 0) */
-    uint64_t mag;  /* INT: magnitude */
+    nc_u128 mag;   /* INT: magnitude (D-076) */
     double f;      /* FLOAT */
     bool b;        /* BOOL */
 } nc_cval;
@@ -186,6 +259,7 @@ typedef enum nc_binding_kind {
     NC_BIND_FN,     /* struct nc_fn_info* */
     NC_BIND_STATIC, /* struct nc_static_info* */
     NC_BIND_FIELD,  /* MEMBER: binding holds the field index (uintptr_t) */
+    NC_BIND_CPARAM, /* a constant generic parameter in its generic definition (const nc_type*, D-083) */
 } nc_binding_kind;
 
 struct nc_expr {
@@ -195,9 +269,10 @@ struct nc_expr {
     nc_cval cval;         /* set by sema for constant expressions */
     nc_binding_kind binding_kind;
     void *binding;        /* NAME: struct nc_var* or struct nc_fn_info* (sema/symbols.h) */
+    void *module;         /* NAME: the imported module it is looked up in (`m.f`, D-063), or NULL */
     union {
         struct {
-            uint64_t value;
+            nc_u128 value;
             nc_suffix suffix;
         } int_lit;
         struct {
@@ -260,6 +335,15 @@ struct nc_expr {
             nc_pattern pattern;
         } is;
         struct {
+            nc_builtin kind;
+            nc_expr *operand;
+            nc_expr *value;      /* volatile_store: the value stored; SLICE_SUB: the start */
+            nc_expr *value2;     /* SLICE_SUB: the end */
+            nc_type_expr *type;  /* the explicit type argument, or NULL */
+            uint8_t order, order2; /* atomics: nc_ordering (order2: a CAS's failure ordering) */
+            uint8_t rmw;         /* ATOMIC_RMW: nc_rmw_op */
+        } builtin;
+        struct {
             nc_expr **elems;     /* struct: one per field in order; array: one per element */
             uint32_t nelems;
             uint32_t union_field; /* union: the initialised field (nelems == 1) */
@@ -274,7 +358,10 @@ typedef enum nc_stmt_kind {
     NC_S_BREAK, NC_S_CONTINUE, NC_S_RETURN, NC_S_EXPR, NC_S_EMPTY,
     NC_S_SWITCH,
     NC_S_FALLTHROUGH,
-    NC_S_UNSUPPORTED, /* defer, unsafe, asm: recognised, skipped */
+    NC_S_UNSAFE,      /* unsafe { ... }: u.unsafe_body is the block */
+    NC_S_ASM,         /* asm [volatile] ("template" : outputs : inputs : clobbers); (D-028) */
+    NC_S_DEFER,       /* defer stmt; (D-034): u.defer_body */
+    NC_S_UNSUPPORTED, /* goto: recognised, skipped */
 } nc_stmt_kind;
 
 typedef struct nc_case {
@@ -285,6 +372,24 @@ typedef struct nc_case {
     uint32_t nstmts;
     nc_span span;
 } nc_case;
+
+typedef struct nc_asm_operand {
+    nc_sym name;        /* `[name]`, or 0 */
+    nc_sym constraint;  /* GCC constraint string, e.g. "=a", "Nd", "+r", "m" */
+    nc_expr *expr;
+    nc_span span;
+} nc_asm_operand;
+
+typedef struct nc_asm {
+    nc_sym tmpl;
+    bool is_volatile;
+    nc_asm_operand *outputs;
+    uint32_t noutputs;
+    nc_asm_operand *inputs;
+    uint32_t ninputs;
+    nc_sym *clobbers;
+    uint32_t nclobbers;
+} nc_asm;
 
 typedef struct nc_declarator {
     nc_sym name;
@@ -305,6 +410,8 @@ typedef struct nc_var_decl {
 struct nc_stmt {
     nc_stmt_kind kind;
     nc_span span;
+    nc_attr *attrs;   /* `@cfg(...)` before a statement (D-056) */
+    uint32_t nattrs;
     union {
         struct {
             nc_stmt **stmts;
@@ -333,6 +440,9 @@ struct nc_stmt {
             nc_case *cases;
             uint32_t ncases;
         } switch_;
+        nc_stmt *unsafe_body; /* UNSAFE: a BLOCK */
+        nc_stmt *defer_body;  /* DEFER */
+        nc_asm *asm_;         /* ASM */
         nc_expr *ret; /* RETURN: NULL for `return;` */
         nc_expr *expr;
         const char *unsupported; /* construct name */
@@ -346,13 +456,13 @@ typedef struct nc_attr_arg {
     nc_expr *value;
 } nc_attr_arg;
 
-typedef struct nc_attr {
+struct nc_attr {
     nc_sym name;
     nc_span span;
     nc_attr_arg *args;
     uint32_t nargs;
     bool has_parens;
-} nc_attr;
+};
 
 typedef struct nc_param {
     nc_type_expr *type;
@@ -377,6 +487,13 @@ typedef struct nc_enumerator_decl {
     nc_span span;
 } nc_enumerator_decl;
 
+/* One name of `import a.b.{f, g as h};`. */
+typedef struct nc_import_item {
+    nc_sym name;
+    nc_sym alias; /* `as h`, or 0 */
+    nc_span span;
+} nc_import_item;
+
 typedef enum nc_decl_kind {
     NC_D_FUNCTION,
     NC_D_STRUCT,
@@ -385,6 +502,10 @@ typedef enum nc_decl_kind {
     NC_D_TYPEDEF,
     NC_D_STATIC,
     NC_D_CONSTEXPR,
+    NC_D_IMPL,
+    NC_D_INTERFACE, /* `interface Name { R m(...); ... }` (D-033, D-061) */
+    NC_D_IMPORT,    /* `import a.b;`, `import a.b as x;`, `import a.b.{f, g as h};` (D-019, D-063) */
+    NC_D_ASM,       /* module-level `asm("...");` (D-028, F-606) */
     NC_D_UNSUPPORTED,
 } nc_decl_kind;
 
@@ -400,21 +521,22 @@ struct nc_decl {
             nc_span name_span;
             nc_sym extern_abi;  /* "C" in `extern "C"`, or 0 */
             bool has_extern;
+            bool in_extern_block; /* declared inside `extern "C" { ... }` */
             bool is_unsafe;
+            bool is_constexpr;  /* `constexpr R f(...)`: callable at compile time (D-059) */
             nc_type_expr *ret;
-            uint32_t ngeneric;  /* generic parameters (Phase 6) */
-            nc_span generic_span;
+            nc_generics gen;    /* generic parameters */
             nc_param *params;
             uint32_t nparams;
             bool variadic;
             nc_stmt *body;      /* NULL for a declaration without body */
             struct nc_fn_info *info; /* set by sema; NULL for a rejected duplicate */
+            struct nc_decl *impl;    /* the enclosing impl block, for methods */
         } fn;
         struct {
             nc_sym name;
             nc_span name_span;
-            uint32_t ngeneric;
-            nc_span generic_span;
+            nc_generics gen;
             bool opaque;           /* `struct Name;` */
             nc_field_decl *fields;
             uint32_t nfields;
@@ -431,11 +553,42 @@ struct nc_decl {
             nc_span name_span;
             nc_type_expr *type;
             nc_init *init;         /* STATIC: may be NULL; CONSTEXPR: an expression */
+            bool in_extern_block;  /* STATIC declared in `extern "C" { ... }`: imported */
+            nc_sym extern_abi;     /* its ABI string, when in_extern_block */
         } var; /* TYPEDEF, STATIC, CONSTEXPR */
+        struct {
+            nc_type_expr *target;  /* the type the methods belong to */
+            nc_type_expr *iface;   /* `impl I for T`: the interface (Phase 6), or NULL */
+            nc_generics gen;
+            nc_decl **items;       /* FUNCTION declarations */
+            uint32_t nitems;
+        } impl;
+        struct {
+            nc_sym name;
+            nc_span name_span;
+            nc_generics gen;
+            nc_decl **items;       /* FUNCTION declarations without bodies */
+            uint32_t nitems;
+        } iface;
+        struct {
+            nc_path path;            /* the module */
+            nc_sym alias;            /* `as x`, or 0: the module's last component */
+            nc_span alias_span;
+            bool has_items;          /* `.{...}`: these names, unqualified */
+            nc_import_item *items;
+            uint32_t nitems;
+            void *module;            /* sema: the imported module (nc_sema *) */
+        } import;
+        nc_sym asm_text; /* ASM: the assembly, copied to the object verbatim */
         const char *unsupported; /* "import", ... */
     } u;
     void *sema; /* the symbol semantic analysis created for this declaration */
 };
+
+/* A deep copy of a declaration with every field set by semantic analysis
+ * cleared, for instantiating generics (clone.c, D-061). Attributes are
+ * shared. Allocated in `arena`. */
+nc_decl *nc_ast_clone_decl(struct nc_arena *arena, const nc_decl *d);
 
 typedef struct nc_module_ast {
     uint32_t file;
@@ -445,6 +598,10 @@ typedef struct nc_module_ast {
     uint32_t nattrs;
     nc_decl **decls;
     uint32_t ndecls;
+    uint32_t nsource_decls; /* decls from the source; sema appends instances after them */
+    bool is_interface;      /* parsed from a .nci file: never compiled (D-064) */
+    bool has_iface_hash;    /* the driver computed iface_hash (D-064) */
+    uint64_t iface_hash;
 } nc_module_ast;
 
 /* ---- dump (NOVAC_COMPILER_ARCHITECTURE.md §7.3) ----------------------------------- */

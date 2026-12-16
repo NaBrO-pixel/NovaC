@@ -167,6 +167,8 @@ Warnings use `W` with the same ranges. Codes defined in this document:
 | E8003 | the linker could not be started (not installed, or a wrong `--linker=`) |
 | E8004 | an executable was requested but no input defines `main` |
 | E8005 | `main` does not have the signature `i32 main()` |
+| E8006 | the `x86_64-novaris` target has no LibNovaC (`--libnovac=`, `NOVAC_LIBNOVAC`) |
+| E8007 | an executable was requested for `x86_64-novaris-kernel`, whose objects go into the kernel's own link (use `-c`) |
 | E8010 | object compiled against a different interface hash of an imported module |
 | E9002 | command-line option recognised but not implemented in this version |
 | E9003 | code generation requested but not implemented (reported by Phase 2 only; retired, never reused) |
@@ -248,6 +250,48 @@ tests:
   same interface (E8010), which is the "interface checking" requirement.
 - `.nci` is a versioned text format (Phase 6) so it can be diffed and
   golden-tested. It is not an ABI promise across compiler versions.
+  (As implemented, D-064, it holds every declaration, private ones
+  included, rather than only the public ones: see below.)
+
+**Implemented (Phase 6, D-063): modules from source.** The driver installs
+a loader (`src/driver/frontend.c`) that sema calls for each `import`: it
+finds `a/b.nc` under the inputs' source roots and `--module-path`
+directories, parses it, and checks it in the same session before the
+importer continues (a module being checked when its own import is reached
+is a cycle, E3031). Each module's semantic state (`struct nc_sema`) lives
+until the session ends, so importers use its resolved signatures,
+layouts, constants and methods; `src/sema/imports.c` binds the names and
+looks them up (privacy, E3030–E3035). `m.f` is rewritten in place to a
+NAME looked up in `m`. Functions, statics and aggregates record the module
+that declares them: an instance of another module's generic function or
+type is declared, laid out and checked with that module's names, but
+belongs to the object being compiled (`session.unit`). Lowering adds a
+declaration for each function or static of another module on first use;
+code generation mangles every symbol with its own module's path.
+
+**Library modules (D-066).** The loader's last directory is the library:
+`$NOVAC_LIB`, else `lib/` of the source tree `ncc` was built in (found from
+`/proc/self/exe`), else `<prefix>/lib/novac`. `core.fmt` and `std.io` are
+ordinary NovaC modules there.
+
+**Implemented (Phase 6, D-064): interface files.** `--emit=nci`
+(`src/driver/interface.c`) prints the checked module's declarations as
+written (after `@cfg`), each declaration's source text with the bodies of
+non-generic, non-`constexpr` functions and methods replaced by `;`, after
+the header line `// NovaC interface 1`. Private declarations are kept:
+generic bodies may use them. The loader looks for `a/b.nc`, then
+`a/b.nci`, in each directory; a `.nci` unit is parsed and checked like a
+source (sema accepts functions without bodies in it) but never compiled.
+The interface hash is FNV-1a 64 of that text: computed from the source for
+a module checked here, from the file after its header for a `.nci`. The
+driver records the module's own hash and its direct imports' in the NIR
+module; code generation defines `__nova_iface_<path>_<hash>` and
+`__nova_module_<path>` (weak) and references both of each import through a
+private array kept by `llvm.used`. `src/driver/link.c` captures the
+linker's messages: an unresolved `__nova_iface_` symbol whose
+`__nova_module_` one is resolved is E8010; otherwise the messages are
+printed and a failure is E8002. `public import` (D-079) adds the modules
+an import re-exports, transitively, to the hashes an object records.
 
 ## 9. Middle and back end
 
@@ -272,13 +316,15 @@ NIR is not SSA; LLVM's `mem2reg`/SROA produce SSA. A verifier checks
 well-formedness after lowering, in every build (a failure is an internal
 compiler error). `--dump-nir` (`--emit=nir`) prints a stable text form.
 
-**Implemented in Phases 3 and 4a** (`src/nir/`): a place is a local or a
-static followed by field and element projections (`_3.v[_5]`); an
+**Implemented in Phases 3 and 4** (`src/nir/`): a place is a local or a
+static followed by field, element and dereference projections
+(`_3.v[_5]`, `_1.*.next`); an
 element index is a constant (checked by sema, E5040) or a `usize`
 temporary that a preceding `assert` bounds-checked. Statements are
 `assign(place, rvalue)` and `checked(op, a, b)`, which writes the wrapped
-result and an overflow flag. Rvalues are `use`, `binary`, `unary`, `cast`
-and `aggregate`; operands are `copy`, `const` and `zeroed`. Terminators
+result and an overflow flag. Rvalues are `use`, `binary`, `unary`, `cast`,
+`aggregate`, `addr`, `ptr_add`/`ptr_sub` and `ptr_diff`; operands are
+`copy`, `const`, `zeroed` and `uninit`. Terminators
 are `goto`, `branch`, `switch`, `call`, `return`, `unreachable` and
 `assert(cond, expected, message)`. Every run-time check of
 NOVAC_TYPE_SYSTEM.md (overflow, division by zero, `MIN / -1`, shift
@@ -343,18 +389,23 @@ features, code model, and its C ABI classifier
   vectorisation, register allocation, instruction selection:** provided by
   the LLVM pipelines above; NovaC contributes good input (NIR check
   elimination, precise aliasing information: `noalias` on exclusive
-  borrows, `readonly` on shared ones — only where the borrow rules make
-  that sound).
+  reference parameters, `noalias readonly` on shared ones whose type is
+  not interior-mutable (D-074)).
 - **CPU-specific selection:** `-mcpu=native|<name>`, `-mattr=`.
-- **LTO:** `-flto=thin|full` emits bitcode objects; requires `ld.lld`
-  (Phase 8).
-- **PGO:** `-fprofile-generate` instruments via LLVM's `pgo-instr-gen`
-  pass and requires LLVM's profile runtime at link time (an opt-in
-  runtime dependency for instrumented builds only); `-fprofile-use=FILE`
-  applies the merged profile (Phase 8).
+- **LTO (D-073):** `-flto` (`-flto=full`) runs `lto-pre-link<O>` on each
+  NovaC source, keeps it as bitcode, links the modules inside ncc,
+  internalises NovaC-mangled symbols, runs `lto<O>` and passes one object
+  to the usual linker, so any linker works. Executables only (E0003).
+  `-flto=thin` is planned (E9002).
+- **PGO (D-073):** `-fprofile-generate` runs `pgo-instr-gen,instrprof`
+  before the pipeline and links LLVM's `libclang_rt.profile-<arch>.a`
+  (override: `$NOVAC_PROFILE_RT`; a runtime dependency of instrumented
+  builds only; hosted targets only). `-fprofile-use=FILE` runs
+  `pgo-instr-use` with a profile from `llvm-profdata merge`.
 
 No claim is made that any of this is "zero-cost" or competitive with C
-until the Phase 8 benchmark suite shows it.
+beyond what the benchmark suite (`bench/`, D-075) measures; its recorded
+results are in `bench/RESULTS.md`.
 
 ## 11. Driver (`ncc`)
 
@@ -363,18 +414,19 @@ ncc [options] <file.nc>...
 
   -o <file>               output file
   -c | -S                 stop after object | assembly
-  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe
+  --emit=<k>              tokens|ast|typed|nir|llvm-ir|llvm-bc|asm|obj|exe|c-header|nci
   --dump-tokens | --dump-ast | --dump-nir     (aliases of --emit to stdout)
   --check                 front end only: diagnostics, no output
   -O0 -O1 -O2 -O3 -Os -Oz -Ofast
   -g | -g0
   --target=<name>  -mcpu=<cpu>  -mattr=<features>
   --freestanding  --max-mode=<safe|controlled|kernel>
-  --module-path=<dir>     (repeatable)
+  --module-path=<dir>, --module-path <dir>, -I<dir>   (repeatable; D-063)
   --feature=<name>        (repeatable; for @cfg)
-  --linker=<lld|ld|cc>  -T <script>  -L <dir>  -l <lib>
-  -flto=<thin|full>  -fprofile-generate  -fprofile-use=<file>
+  --linker=<lld|ld|cc>  -T <script>  -e <entry>  -L <dir>  -l <lib>
+  -flto[=full]  -fprofile-generate  -fprofile-use=<file>      (D-073)
   -fpanic=<verbose|minimal>  -fstack-probes  -fstack-protector  -ffunction-sections
+  --emit-stack-sizes  --max-stack=<bytes>
   --diag-format=<text|json>  --color=<auto|always|never>  -Werror  --error-limit=<n>
   --version  --help
 ```
@@ -385,9 +437,11 @@ Exit status: 0 success; 1 compilation errors; 2 command-line errors;
 The default action compiles and links an executable (`a.out`). The
 default optimisation level is `-O0`. Without `-o`, `-c`, `-S` and
 `--emit=llvm-bc` write `<stem>.o`, `.s` and `.bc` in the current
-directory, and `--emit=llvm-ir` writes to standard output. Executables are
+directory, and `--emit=llvm-ir`, `--emit=c-header` and `--emit=nci` write to standard output. Executables are
 linked by the target's C compiler driver: `cc` for the host, and
-`<triple>-gcc` when cross-compiling (`--linker=` overrides it). Options are introduced in the phase that
+`<triple>-gcc` when cross-compiling (`--linker=` overrides it with any command;
+`--linker=lld` means `ld.lld` for freestanding and LibNovaC links and that
+driver with `-fuse-ld=lld` for hosted ones). Options are introduced in the phase that
 implements them; an option that exists in this list but is not yet
 implemented is rejected with E9002, not ignored.
 

@@ -1,0 +1,216 @@
+.\" ncc(1): the NovaC compiler. Every option of `ncc --help` must appear
+.\" here (tests/install/run.sh checks it).
+.TH NCC 1 2026-12-14 "NovaC 0.3.0-dev" "NovaC"
+.SH NAME
+ncc \- compile NovaC programs
+.SH SYNOPSIS
+.B ncc
+.RI [ options ]
+.IR file.nc ...
+.SH DESCRIPTION
+.B ncc
+compiles NovaC modules through LLVM 18 and, by default, links an executable
+.RB ( a.out )
+with the system C compiler.
+Imported modules are found next to the importing file, in each
+.B \-\-module\-path
+directory, and in the NovaC library
+.RB ( core ,
+.BR alloc ,
+.BR std ),
+which an installed
+.B ncc
+finds in
+.I ../lib/novac
+relative to its own directory.
+.PP
+The language is described in
+.I NOVAC_SPEC.md
+in the NovaC source tree;
+.I docs/FEATURE_STATUS.md
+lists what is implemented.
+.SH OPTIONS
+.SS Output
+.TP
+.BI \-o " file"
+Write the output to
+.IR file .
+.TP
+.B \-c
+Compile to an object file (also
+.BR \-\-emit=obj ).
+.TP
+.B \-S
+Compile to assembly (also
+.BR \-\-emit=asm ).
+.TP
+.BI \-\-emit= kind
+One of
+.BR tokens ,
+.BR ast ,
+.BR typed ,
+.BR nir ,
+.BR llvm\-ir ,
+.BR llvm\-bc ,
+.BR asm ,
+.BR obj ,
+.BR exe ,
+.B c\-header
+(a C header for the module's exported API) or
+.B nci
+(the module's interface, for importers without its source).
+.TP
+.B \-\-check
+Run every compile-time check and produce no output.
+.TP
+.B \-\-dump\-tokens\fR, \fB\-\-dump\-ast\fR, \fB\-\-dump\-nir
+Aliases of
+.B \-\-emit
+that write to standard output.
+.SS Code generation
+.TP
+.B \-O0 \-O1 \-O2 \-O3 \-Os \-Oz \-Ofast
+Optimisation level (default
+.BR \-O0 ).
+.B \-Ofast
+relaxes floating point only and keeps every safety check.
+.TP
+.B \-g\fR, \fB\-g0
+DWARF line tables on or off.
+.TP
+.BI \-\-target= name
+.B x86_64\-linux\-gnu
+(the default),
+.BR aarch64\-linux\-gnu ,
+.BR riscv64\-linux\-gnu ,
+.B x86_64\-novaris
+(static, against LibNovaC),
+.BR x86_64\-novaris\-kernel ,
+.BR x86_64\-unknown\-none ,
+.B aarch64\-unknown\-none
+or
+.BR riscv64\-unknown\-none .
+.TP
+.BI \-mcpu= cpu\fR, \fB\-mattr= features
+CPU and features beyond the target's baseline.
+.TP
+.BI \-T " script" "\fR, \fP\-e " symbol
+Linker script and entry symbol, passed to the linker.
+.TP
+.BI \-\-linker= command
+The linker driver (default:
+.BR cc ,
+or
+.IB triple \-gcc
+when cross-compiling).
+.TP
+.BI \-\-module\-path " dir" "\fR, \fP\-I" dir
+Also look for imported modules in
+.I dir
+(as
+.I dir/a/b.nc
+for
+.BR "import a.b;" ).
+.TP
+.BI \-l lib "\fR, \fP\-L" dir "\fR, \fPfile.o\fR, \fPfile.a"
+Passed to the linker, in order.
+.TP
+.BI \-\-libnovac= dir
+The LibNovaC build directory
+.RB ( crt0.o ,
+.BR libNovaC.a )
+for
+.BR x86_64\-novaris ;
+the default is
+.BR $NOVAC_LIBNOVAC .
+.TP
+.B \-fpanic=verbose\fR|\fBminimal
+Panic messages with, or without, text and file name.
+.TP
+.B \-flto\fR, \fB\-flto=full\fR, \fB\-fno\-lto
+Whole-program optimisation of the NovaC modules linked into an executable,
+or none.
+.TP
+.B \-fprofile\-generate
+Instrument the program. Running it writes
+.B default.profraw
+(or
+.BR $LLVM_PROFILE_FILE ).
+Needs the clang profile runtime
+.RB ( libclang\-rt\-18\-dev ).
+.TP
+.BI \-fprofile\-use= file
+Optimise with a profile merged by
+.BR "llvm\-profdata merge" .
+.TP
+.B \-fstack\-probes
+Probe each page of large stack frames (x86-64, AArch64).
+.TP
+.B \-\-emit\-stack\-sizes
+Print each function's stack frame size (needs machine code).
+.TP
+.BI \-\-max\-stack= bytes
+Error E7050 for a function whose frame is larger.
+.TP
+.B \-\-max\-mode=safe\fR|\fBcontrolled\fR|\fBkernel
+Reject modules with a higher
+.BR @mode .
+.TP
+.BI \-D NAME = VALUE
+The value of
+.BI "@config constexpr " NAME
+(an integer, or
+.B true
+or
+.BR false ;
+.BI \-D NAME
+means 1).
+Names that no module declares are ignored.
+.TP
+.BI \-\-feature= name
+Make
+.BI @cfg(feature(" name "))
+true.
+.SS Diagnostics
+.TP
+.B \-Werror
+Treat warnings as errors.
+.TP
+.BI \-\-error\-limit= n
+Stop after
+.I n
+errors (default 50; 0 means no limit).
+.TP
+.B \-\-help\fR, \fB\-\-version
+Print the usage or the version, and exit.
+.PP
+Options documented for later phases are rejected with E9002.
+.SH ENVIRONMENT
+.TP
+.B NOVAC_LIB
+The library directory holding
+.BR core/ ,
+.B alloc/
+and
+.BR std/ ,
+instead of the one found from
+.BR ncc 's
+location.
+.TP
+.B NOVAC_LIBNOVAC
+The default for
+.BR \-\-libnovac .
+.TP
+.B TMPDIR
+Where intermediate files are written while linking.
+.SH EXIT STATUS
+0 on success; 1 when compilation or linking fails; 2 for invalid
+command-line usage.
+.SH EXAMPLES
+.nf
+ncc \-O2 hello.nc \-o hello
+ncc \-\-check \-Werror src/main.nc \-\-module\-path src
+.fi
+.SH SEE ALSO
+.BR cc (1),
+.BR clang (1)

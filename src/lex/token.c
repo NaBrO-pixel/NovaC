@@ -21,9 +21,9 @@ bool nc_tok_is_keyword(nc_tok kind)
 
 const char *nc_suffix_name(nc_suffix s)
 {
-    static const char *const names[] = {
-        "", "i8", "i16", "i32", "i64", "isize",
-        "u8", "u16", "u32", "u64", "usize", "f32", "f64",
+    static const char *const names[NC_SUF_F64 + 1] = {
+        "", "i8", "i16", "i32", "i64", "i128", "isize",
+        "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64",
     };
     if ((unsigned)s >= sizeof names / sizeof names[0]) return "?";
     return names[s];

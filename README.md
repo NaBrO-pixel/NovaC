@@ -6,16 +6,17 @@ with compile-time ownership and borrow checking, LLVM-based native code
 generation, C ABI interoperability, and freestanding compilation for
 kernels and drivers. It has no garbage collector and requires no runtime.
 
-> **Project status: native compilation (Phase 3).**
-> `ncc` compiles a first subset of the language (functions, primitive
-> types, variables, arithmetic, control flow) to native executables for
-> x86-64, AArch64 and RISC-V 64 Linux through LLVM. Every integer
-> overflow, division by zero, oversized shift and out-of-range conversion
-> panics instead of being undefined. Programs cannot yet call C or print
-> anything: they communicate through their exit status. Most of the
-> language in the documents below is designed but not implemented;
+> **Project status: Phases 0–5, 7 and 8 complete; Phase 6 has open items.**
+> `ncc` compiles NovaC to native executables and objects for x86-64,
+> AArch64 and RISC-V 64 Linux, to freestanding targets, and to objects for
+> the NovarisOS kernel, through LLVM 18. The language has ownership,
+> moves, destructors and a borrow checker; references with lifetimes;
+> generics, modules and interface files; slices, `optional`/`result`,
+> checked formatting; atomics, `Send`/`Sync` and threads; and `i128`/`u128`.
+> Every integer overflow, division by zero, oversized shift, out-of-range
+> conversion and out-of-bounds index panics instead of being undefined.
 > [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md) is the authoritative
-> record of what works.
+> record of what works and what is planned.
 
 ## What exists today
 
@@ -25,16 +26,22 @@ kernels and drivers. It has no garbage collector and requires no runtime.
 | Phase 1 language specification | [docs/](docs/) |
 | Phase 2 front end: lexer, parser, name resolution, type checker, diagnostics | [src/](src/), tests in [tests/](tests/) |
 | Phase 3 back end: NIR with explicit checks, initialisation analysis, LLVM code generation, linking, cross-compilation, debug line tables | [src/nir/](src/nir/), [src/codegen/](src/codegen/) |
+| Phase 4: aggregates, enums, `switch`, raw pointers, modes and `unsafe`, `extern "C"` with per-target C ABI lowering, the `x86_64-novaris` target | [src/target/abi.c](src/target/abi.c), conformance tests in [tests/abi/](tests/abi/) |
+| Phase 5: references, ownership, destructors, the non-lexical borrow checker, explicit lifetimes, `@overflow` | [docs/NOVAC_MEMORY_MODEL.md](docs/NOVAC_MEMORY_MODEL.md) |
+| Phase 6 (in part): `defer`, `@cfg`, slices and `str`, `optional`/`result`, generics (with lifetime parameters), modules and `.nci` interfaces, the first `core`/`std` modules, checked formatting, C headers | [lib/](lib/) |
+| Phase 7: freestanding targets, `@interrupt`, `@naked`, `asm`, `@section`, `mmio<T>`, stack probes; 33 NovarisOS kernel modules in NovaC | [tests/novarisos/](tests/novarisos/) |
+| Phase 8: atomics and `core.sync`, `Send`/`Sync`, `std.thread`/`std.sync` (locks owning their data), LTO and PGO, `noalias`, `i128`/`u128`, the benchmark suite | [bench/](bench/) |
 | Documentation consistency checker | `tools/check_docs.py` (`make check-docs`) |
 
-Not implemented yet: C interoperability, structs, pointers and `unsafe`
-(Phase 4), ownership and borrowing
-(Phase 5), modules, generics, slices and the libraries (Phase 6), kernel
-features (Phase 7), concurrency and optimisation (Phase 8). The front end
-recognises these constructs and rejects them with error E9001, naming the
+Not implemented yet: what [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md)
+lists as planned, among them Phase 6's `public import`, the rest of the
+generics list, `alloc` and most of `std`, and formatting of user types,
+and later closures, `f16`/`f128`, ThinLTO, JSON diagnostics and
+reproducible builds. Constructs the front end recognises
+but cannot compile yet are rejected with error E9001 or E9002, naming the
 phase that will implement them.
 
-Next: **Phase 4**, C interoperability with structs, pointers and `unsafe`.
+Next: Phase 6's open items, then **Phase 9**, the stable release.
 See [docs/NOVAC_ROADMAP.md](docs/NOVAC_ROADMAP.md).
 
 ## Trying it
@@ -49,6 +56,18 @@ build/release-cc/ncc -O2 examples/phase2.nc -o phase2 && ./phase2; echo $?
 
 ```bash
 build/release-cc/ncc --target=aarch64-linux-gnu examples/phase2.nc -o phase2-arm64
+```
+
+```bash
+build/release-cc/ncc -O2 examples/phase4.nc -o phase4 && ./phase4
+```
+
+For NovarisOS, build LibNovaC (`make lib` in its checkout) and link
+against it; the result is a static executable that also runs on x86-64
+Linux:
+
+```bash
+build/release-cc/ncc --target=x86_64-novaris --libnovac=<libnovac>/build/target examples/phase4.nc -o phase4
 ```
 
 `--dump-tokens`, `--dump-ast`, `--emit=typed`, `--emit=nir` and
@@ -105,6 +124,7 @@ int main(void) {
 | [NOVAC_DECISIONS.md](docs/NOVAC_DECISIONS.md) | architectural decision records, open questions |
 | [FEATURE_STATUS.md](docs/FEATURE_STATUS.md) | implemented / planned / open / unsupported |
 | [NOVARISOS_INTEGRATION.md](docs/NOVARISOS_INTEGRATION.md) | Phase 0 report, integration requirements, risks |
+| [NOVARISOS_MIGRATION.md](docs/NOVARISOS_MIGRATION.md) | Porting the NovarisOS kernel to NovaC: verified modules, how to port, what remains |
 
 ## The NovarisOS ecosystem
 
@@ -136,6 +156,9 @@ Missing cross tools make the tests skip, and report, those targets.
 | `make test-all` | `make test` with both GCC and Clang |
 | `make fuzz-run FUZZ_SECONDS=1800` | fuzz the front end (Clang with libFuzzer runtime, e.g. `libclang-rt-18-dev`) |
 | `make check-docs` | documentation consistency checks only |
+| `make install PREFIX=/usr/local` | install `ncc` and its library (`lib/novac`); `DESTDIR` for staging |
+| `make install-test` | install into a scratch directory and check the installed compiler |
+| `dpkg-buildpackage -b` | build the `novac` Debian package (Debian 13; runs `make test`) |
 
 ## Contributing
 

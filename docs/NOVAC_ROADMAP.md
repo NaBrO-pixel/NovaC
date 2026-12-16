@@ -11,8 +11,8 @@ repository. Feature-level status is in [FEATURE_STATUS.md](FEATURE_STATUS.md).
 | 1 | Formal specification | ✅ Complete (this commit series) |
 | 2 | Compiler foundation | ✅ Complete |
 | 3 | Native compilation | ✅ Complete |
-| 4 | C interoperability (plus aggregates, raw pointers, unsafe) | Next |
-| 5 | Memory safety | Planned |
+| 4 | C interoperability (plus aggregates, raw pointers, unsafe) | ✅ Complete |
+| 5 | Memory safety | 5a ✅ complete; 5b (explicit lifetimes) planned |
 | 6 | Advanced language features | Planned |
 | 7 | Systems programming | Planned |
 | 8 | Concurrency and optimisation | Planned |
@@ -175,8 +175,11 @@ says which).
 ## Phase 4 — C interoperability, aggregates and unsafe
 
 Phase 4 is delivered in four steps, each committed with its tests:
-4a aggregates and `switch` (done: F-300); 4b raw pointers and `unsafe`;
-4c C interoperability and ABI lowering; 4d the `x86_64-novaris` target.
+4a aggregates and `switch` (done: F-300); 4b raw pointers and `unsafe`
+(done: F-301, F-302); 4c C interoperability (done: F-303 to F-305;
+function pointers deferred by D-046, then brought forward by D-049); 4d the `x86_64-novaris`
+target (done: F-306, verified on the Linux host; running inside
+NovarisOS awaits an image). Phase 4 is complete.
 
 - Structs, unions, enums, fixed arrays, raw pointers, `typedef`, statics,
   `constexpr` items, `switch`.
@@ -201,6 +204,23 @@ Phase 4 is delivered in four steps, each committed with its tests:
 - Tests: `tests/borrow/` with a negative test for every E5xxx code and a
   corpus of programs that must be accepted.
 
+**5a is complete**, in four steps: 5a-1 references as parameters, `impl`
+blocks and methods (D-047); 5a-2 moves, destructors and drop elaboration
+(D-053); 5a-3 reference locals and results with the NLL borrow checker and
+elided lifetimes (D-054); 5a-4 `@overflow` (D-016) and bounds-check
+elimination. Every E5xxx code has a negative test in `tests/diag/` (the
+suite the runner already has, rather than a separate `tests/borrow/`), and
+`tests/run/{methods,drops,borrows}.nc` are programs that must be
+accepted and run. Definite initialisation was brought forward to Phase 3
+(D-041).
+**5b is complete** (D-055): lifetime syntax `T&'a`, lifetime parameters
+on functions, structs and `impl` blocks, references in structs, and the
+borrow checker following them across calls (`tests/run/lifetimes.nc`,
+`tests/diag/lifetimes*.nc`).
+A 30-minute libFuzzer run of the front end, including the NIR analyses,
+completed with no findings (7.2 million inputs), after a fix for the one
+bug an earlier run found.
+
 ## Phase 6 — Advanced language features
 
 Modules and imports with `.nci` interfaces (D-019); generics and
@@ -208,6 +228,24 @@ interfaces (D-033); `optional`, `result`, `try`, `is` patterns; slices and
 `str`; compile-time evaluation including `constexpr` functions; `@cfg`;
 `defer`; the first `core`, `alloc` and `std` modules (D-021), including
 compile-time-checked formatting.
+
+**Progress.** Done: `defer` (D-034), `@cfg` (D-056), slices and `str`
+(D-057), `optional`, `result`, `is` and `try` (D-058), `constexpr`
+functions (D-059), C header generation for exports (D-060), generic
+functions and interfaces (D-061), generic structs and unions (D-062),
+modules and imports from source (D-063), `.nci` interface files and the
+link-time interface check (D-064), generic impl blocks (D-065),
+compile-time-checked formatting with the first library modules `core.fmt`
+and `std.io` (D-066), lifetime parameters on generic types (F-516,
+D-077), and with them the data-owning `mutex<T>` and `spin_mutex<T>`
+(D-078), `public import` (F-512, D-079). Remaining: the rest of the
+generics list (F-510), the rest of `core`, `alloc` and `std` (F-507: done
+by D-087; F-523: done by D-090, except `std.sys` over libNova-Sys, F-524),
+and
+formatting of user types (F-515, done: D-085) and of other values
+(F-522, done: D-089), and
+pointers to unsafe functions, methods and variadic C functions (F-312,
+done: D-088).
 
 ## Phase 7 — Systems programming
 
@@ -219,6 +257,15 @@ driver from NOVAC_SPEC.md §13.4) linked into the NovarisOS kernel with its
 existing linker script and booted in QEMU — performed in a NovarisOS
 checkout, not by modifying NovarisOS from this repository.
 
+**Progress.** Done before Phase 7 proper: `x86_64-novaris-kernel`, `asm`,
+`@panic_handler`, volatile access (the K-series). Done: `@section` and
+`@used` (F-608), `@naked` and module-level `asm` (F-606, D-067),
+`@interrupt` (F-603), freestanding targets (F-600, D-068), `mmio<T>` and
+`core.arch` (F-607, D-069), stack probes and stack-size reports (F-804).
+The kernel demonstration is `tests/novarisos/`: 33 NovarisOS kernel
+modules in NovaC, linked by the kernel's own linker script and booted under
+QEMU by its own test. Phase 7 is complete.
+
 ## Phase 8 — Concurrency and optimisation
 
 `atomic<T>`, fences, `Send`/`Sync`, `core.sync.spin_mutex`; `std.thread`
@@ -226,6 +273,25 @@ and `std.sync` on Linux (on NovarisOS only once a threaded C library or
 libNova-Sys exists); LTO, PGO, `noalias` emission; the benchmark suite
 comparing NovaC with GCC- and Clang-compiled C (execution time, binary
 size, memory, compile time, check overhead).
+
+**Progress.** Done: atomics, fences and `core.sync` (F-700, D-070);
+`Send` and `Sync` (F-701, D-071); `std.thread` and `std.sync` on Linux
+(F-702, D-072); full LTO and instrumentation PGO (F-703, D-073); `core.sync.spin_mutex<T>` and `std.sync.mutex<T>` owning their
+data behind a guard (D-078, completed in Phase 6 after lifetime parameters on
+generic types, D-077); `noalias` on reference
+parameters (F-705, D-074); the benchmark suite (F-704, D-075); `i128` and `u128` (F-805, D-076;
+`f16` and `f128` moved to Phase 9 as F-806).
+
+Phase 8 is complete. Every feature it scheduled is implemented except
+these, which stay planned with the reason recorded:
+- `std.thread` and `std.sync` on NovarisOS, which wait for a threaded C
+  library or libNova-Sys (Q-02).
+- ThinLTO (`-flto=thin`, E9002) and sampling PGO (D-073), and `f16` and
+  `f128` (F-806, D-076), all moved to Phase 9.
+
+The benchmark suite's recorded run (`bench/RESULTS.md`) puts ncc at a
+geometric mean of 1.22× Clang's time over six workloads, and explains the
+two outliers.
 
 ## Phase 9 — Stable release
 

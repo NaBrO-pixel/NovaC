@@ -58,6 +58,7 @@ It aims to combine:
 | [NOVAC_DECISIONS.md](NOVAC_DECISIONS.md) | decision records and open questions |
 | [FEATURE_STATUS.md](FEATURE_STATUS.md) | implemented / planned / unsupported |
 | [NOVARISOS_INTEGRATION.md](NOVARISOS_INTEGRATION.md) | Phase 0 findings and integration requirements |
+| [NOVARISOS_MIGRATION.md](NOVARISOS_MIGRATION.md) | NovarisOS kernel modules ported to NovaC, the porting guide |
 
 When documents disagree, the order of precedence is: NOVAC_DECISIONS.md
 (newest record), then NOVAC_GRAMMAR.md for syntax, NOVAC_TYPE_SYSTEM.md
@@ -88,10 +89,10 @@ Keywords (must equal the list in NOVAC_GRAMMAR.md §2.3; checked by
 ```text
 alignof as asm async auto await bool break case const constexpr continue
 default defer do else enum extern f32 f64 false fallthrough fn for goto
-i16 i32 i64 i8 if impl import in int interface is isize module mut none
-null offsetof public return self Self sizeof some static struct switch
-true try typedef u16 u32 u64 u8 uninit union unsafe usize void volatile
-where while
+i128 i16 i32 i64 i8 if impl import in int interface is isize module mut
+none null offsetof public return self Self sizeof some static struct
+switch true try typedef u128 u16 u32 u64 u8 uninit union unsafe usize
+void volatile where while
 ```
 <!-- keywords:end -->
 
@@ -113,19 +114,53 @@ i32 helper() { ... }       // private to net.tcp
 ```
 
 - `import a.b;` binds the module name `b`; members are accessed as
-  `b.member`. `as` renames. `.{x, y}` imports members unqualified.
-- Importing a name that collides with a local declaration is E3030.
-- Import cycles are E3031 (version 1).
+  `b.member`, types as `b.Type`, enumerators as `b.Enum.ITEM`. `as`
+  renames (`import a.b as x;`). `.{x, y as z}` imports members
+  unqualified, each optionally renamed. Imports come before the module's
+  other declarations (E2001).
+- A name bound by an import that collides with a declaration of the
+  module, with another import, or with a local variable (for a module's
+  name) is E3030; `b.f` therefore always means the module's `f`.
+- Using a member that is not `public` is E3032; one that does not exist,
+  or a module that was not imported, is E3001.
+- `public import` re-exports (D-079): `public import a.b.{f, g as h};`
+  makes `f` and `h` reachable as items of this module (`m.f`,
+  `import m.{h}`), and `public import a.b as x;` makes the module
+  reachable as `m.x` (`m.x.f`, `m.x.T`, `import m.{x}`). A re-exported
+  item is the original item, not a copy. Names imported without
+  `public` are not visible to importers (E3032).
+- Import cycles are E3031 (version 1). A module cannot import itself.
 - A module's **mode** is declared on its `module` declaration
-  (NOVAC_MEMORY_MODEL.md §2).
-- Module lookup: `--module-path DIR` (repeatable); `a.b.c` is found at
-  `DIR/a/b/c.nc` or as a precompiled interface `DIR/a/b/c.nci`.
+  (NOVAC_MEMORY_MODEL.md §2); importing does not change either module's.
+- Module lookup: `--module-path DIR` (repeatable; `-IDIR` for short) and
+  the source root of each input (its directory, less one directory per
+  leading component of its module path); `a.b.c` is found at
+  `DIR/a/b/c.nc`, else its interface `DIR/a/b/c.nci`, trying each
+  directory in turn (E3034 if nowhere). A file found as `a.b.c` must declare
+  `module a.b.c;` (E3033); only a one-component module may rely on its
+  file name.
+- **Interface files** (D-064): `ncc --emit=nci a/b/c.nc -o DIR/a/b/c.nci`
+  writes the module's declarations as written, with the bodies of
+  functions and methods replaced by `;` except those of generic and
+  `constexpr` functions, which importers instantiate or evaluate. A `.nci`
+  starts with the line `// NovaC interface 1`; any other file is E3035, as
+  is a `.nci` given as an input. An importer that finds only the interface
+  compiles against it; the module's object is linked separately.
+- Every object records the interface hash of each module it imports. Linking
+  objects compiled against another version of a module's interface than the
+  one linked is E8010; a module whose object is missing is E8002.
+- Linking an executable compiles every imported module whose source was
+  found; `-c` compiles only the inputs, and each module's object is linked
+  separately (`ncc main.o geo.o -o prog`).
 
 ### 5.2 Visibility
 
 Declarations are private to their module unless marked `public`. Struct
 fields are private unless marked `public`, so a module can maintain
-invariants that unsafe code relies on.
+invariants that unsafe code relies on: another module can neither read
+nor write a private field, nor initialise the type with braces (which
+sets every field), E3032. Methods follow the same rule; the methods of an
+`impl I for T` are reached through the interface wherever `T: I` holds.
 
 ### 5.3 Program entry
 
@@ -174,7 +209,7 @@ scope: `i32 a = 1, b = a;` is valid.
 ```c
 constexpr usize PAGE_SIZE = 4096;          // compile-time constant, no address
 static const str BANNER = "NovaC";         // immutable global, readable from safe code
-static atomic<u64> ticks = 0;              // Sync interior mutability: safe to use
+static const atomic<u64> ticks = {};       // interior mutability (core.sync, D-070)
 static i32 legacy_counter = 0;             // mutable, non-Sync: access is unsafe
 typedef u64 PhysAddr;
 ```
@@ -211,7 +246,8 @@ Structs, unions, enums, `impl` blocks and interfaces: see
 - Integer arithmetic semantics: NOVAC_TYPE_SYSTEM.md §2.2.
 - Conversions: NOVAC_TYPE_SYSTEM.md §5.
 - `sizeof(T)` / `alignof(T)` / `offsetof(T, f)` have type `usize` and are
-  constant.
+  constant; for a type parameter `T` they are the size and alignment in
+  each instance (D-086).
 - `try e` propagates `none`/`err` (D-026).
 - `a is pattern` tests an `optional`/`result`/enum value.
 
@@ -227,8 +263,8 @@ they apply to. Unknown attributes are E3040.
 | `@export("sym")` | function, static | safe | external symbol name | 4 |
 | `@link_name("sym")` | extern item | controlled | bind to a differently named symbol | 4 |
 | `@callconv(cc)` | function, fn type | kernel (except `c`) | calling convention (NOVAC_ABI.md §6) | 4/7 |
-| `@interrupt`, `@interrupt(level)` | function | kernel | interrupt handler | 7 |
-| `@naked` | function | kernel | no prologue/epilogue | 7 |
+| `@interrupt`, `@interrupt(level)` | function | kernel | interrupt handler, per target (NOVAC_ABI.md §6.1; E7040–E7042) | 7 |
+| `@naked` | function | kernel | no prologue/epilogue; the body is `asm` statements without operands (E6006, D-067) | 7 |
 | `@section(".s")` | function, static | controlled | place in section | 7 |
 | `@used` | function, static | controlled | keep even if unreferenced | 7 |
 | `@align(N)` | struct, field, static | safe | raise alignment | 4 |
@@ -243,8 +279,10 @@ they apply to. Unknown attributes are E3040.
 | `@thread_local` | static | safe | per-thread storage (hosted) | 8 |
 | `@overflow(wrap\|trap)` | module, function | controlled | overflow policy (D-016) | 5 |
 | `@panic_handler` | function | controlled | defines `__nova_panic` (NOVAC_ABI.md §9.1) | 7 |
+| `@config` | constexpr | safe | the value can be set with `-DNAME=VALUE` (§10, D-050, D-052) | 5 |
+| `@format` | function (not a method or `extern`) | safe | its last parameter, a `core.fmt.Args`, is built at each call from a checked format string (§12.1, D-066) | 6 |
 | `@asm_syntax(att\|intel)` | function, module | kernel | x86 assembly dialect | 7 |
-| `@unsafe_impl(Send\|Sync)` | struct | controlled | assert thread safety | 8 |
+| `@unsafe_impl(Send, Sync)` | struct, union | controlled | assert `Send`, `Sync` or both (implemented, D-071) | 8 |
 
 ## 10. Conditional compilation
 
@@ -261,14 +299,46 @@ Conditions are constant expressions over:
 | `feature("name")` | `bool`, set by `--feature name` |
 
 Combined with `&&`, `||`, `!`, `==`, `!=`. Removed code must still parse;
-it is not name-resolved or type-checked.
+it is not name-resolved or type-checked. Any other expression is E3045.
+
+```c
+@cfg(target.arch == "x86_64") void pause() { asm volatile("pause"); }
+@cfg(target.arch != "x86_64") void pause() { }
+i32 f() {
+    @cfg(feature("trace")) log(c"f");
+    return 0;
+}
+```
+
+**Implemented in Phase 6** (D-056) for declarations, `impl` items, fields
+and statements.
+
+Build-time values (implemented, D-050): `@config constexpr T NAME = v;`
+with `T` an integer type or `bool` takes its value from `-DNAME=VALUE` on
+the command line when one is given (the last one wins), and is `v`
+otherwise. `VALUE` is a decimal, `0x` or `0b` integer (C's `u` and `l`
+suffixes are accepted and ignored) or `true`/`false`; `-DNAME` alone
+means 1. A value that does not fit `T` is E3043. `-D` names that no
+compiled module declares are ignored, so one set of flags can be passed
+to every object of a build. Code that C guards with `#if NAME` becomes an
+ordinary `if (NAME != 0)`, folded away when the condition is constant.
+
+A `constexpr const c_char* NAME = c"...";` (D-052) is a C string
+constant: its value must be a `c"..."` literal or another such constexpr,
+and each use of `NAME` is that literal. With `@config`, `-DNAME="text"` -
+the quotes are part of the value, as a C build passes `-DNAME=\"text\"` -
+replaces it; C's simple, octal and `\x` escapes are decoded, and a value
+that is not a quoted string, or contains a NUL, is E3043. C's
+`#ifdef NAME` on a string macro becomes an empty default, `c""`, tested
+with `NAME[0] != 0`.
 
 ## 11. Errors and panics
 
 Recoverable errors are values (`optional<T>`, `result<T, E>`, D-026).
 Unrecoverable errors panic (D-015). Built-in panic sources: arithmetic
 checks, conversion checks, bounds checks, `unwrap` of `none`/`err`, and
-`panic("message")` (a prelude function). A panic never unwinds.
+`panic("message")` (a builtin taking a string literal; a call ends the
+path like a `@noreturn` call). A panic never unwinds.
 
 ## 12. Standard library layering
 
@@ -283,8 +353,102 @@ Linux it is initially implemented over the C library (LibNovaC or glibc)
 through `extern "C"`; it will be re-targeted to libNova-Sys when that
 exists (D-021, Q-02).
 
-The library modules themselves are Planned (Phase 6 onwards); see
-FEATURE_STATUS.md.
+The library lives in `lib/` (`lib/core/fmt.nc` is `core.fmt`); `ncc`
+finds it without `-I`: `$NOVAC_LIB`, else the `lib/` of the source tree it
+was built in, else `<prefix>/lib/novac` beside an installed
+`<prefix>/bin/ncc`. Linking an executable compiles the library modules it
+imports, as any imported source. Implemented: `core.fmt` and `std.io`
+(D-066), `core.sync` (D-070), `core.ops` (operator interfaces, D-084),
+`std.thread` and `std.sync` (D-072, D-078), `core.mem`, `core.num`,
+`alloc.allocator`, `alloc.vec`, `alloc.boxed`, `std.heap`, `std.process`
+and `std.time` (D-087), `core.ffi`, `core.hash`, `alloc.string`,
+`alloc.map`, `std.sys`, `std.env` and `std.fs` (D-090). `std.sys` binding
+libNova-Sys waits for it to exist (Q-02).
+
+| Module | Contents |
+| --- | --- |
+| `core.mem` | `swap`, `replace`, `drop`; `copy`, `fill`, `equal` on byte slices; `align_up` |
+| `core.num` | `min`, `max`, `clamp` (`T: Ord + Copy`); `abs`, `gcd`, `pow` (`T: Integer`); `is_power_of_two`; `parse_u64`, `parse_i64` returning `result<_, ParseError>` |
+| `alloc.allocator` | `interface Allocator { alloc; free }`; `Bump`, a front-to-back allocator over caller memory |
+| `core.ffi` | the C types as `ffi.c_int` and so on (also predeclared, D-045); `strlen`, `to_str` (unsafe), `to_cstr` into a buffer |
+| `core.hash` | `interface Hash { u64 hash(const Self&) }`, implemented for the integer types, `bool` and `str`; `mix`, `bytes`, `combine` |
+| `core.ops` | also `Eq` and `Ord` for `str`: `==` and `<` compare contents bytewise (D-090) |
+| `alloc.vec` | `Vec<T, A: Allocator>`: `with`, `push`, `pop`, `at`, `at_mut`, `as_slice`, `as_mut_slice`, `insert`, `remove`, `clear`, `reserve`, `len`, `capacity` |
+| `alloc.string` | `String<A>`: `with`, `from`, `push`, `push_str`, `pop`, `truncate`, `clear`, `as_str`, `equals`, `len`; a `Write` sink, `Display`, `Eq`, `Hash` |
+| `alloc.map` | `Map<K: Hash + Eq, V, A>`: `with`, `insert`, `get`, `get_mut`, `contains`, `remove`, `clear`, `len`; slot-wise iteration with `slots`, `key_at`, `value_at` |
+| `alloc.boxed` | `Box<T, A: Allocator>`: `new`, `get`, `get_mut`, `into_inner` |
+| `std.heap` | `Heap`: the C library's `malloc`/`free` as an `Allocator` |
+| `std.process` | `exit(code)`, `abort()` |
+| `std.time` | `monotonic_ns()`, `unix_ns()` |
+| `std.sys` | the OS interface the rest of `std` uses (C library today): memory, files, clocks, `errno`, the program's arguments |
+| `std.env` | `args_len()`, `arg(i)`: the command-line arguments as `str` |
+| `std.fs` | `File` (`open`, `create`, `append`, `read`, `write_all`, `read_to`; closed when dropped), `read_to_string`, `write_file`, `remove`; errors as `fs.Error` (errno) |
+
+`slice_from_raw(p, n)` (unsafe) makes a `slice<T>` (or `slice<const T>`
+from a `const T*`) of the n elements at p, which must be non-null and
+aligned. A built-in type (integer, float, `bool`, slice, raw pointer) can
+implement an interface only in the module that declares the interface
+(E4093 elsewhere), which is how `core.hash` and `core.ops` give them
+`Hash` and `Eq`. `@format` functions may be generic, as
+`core.fmt.write_to<W: Write>(W& w, ...)` is.
+
+### 12.1 Formatting (D-066)
+
+A call of a function marked `@format`, such as `io.println("x = {}, y =
+{:x}", x, y)`, passes its leading arguments, then a **string literal**
+format (E4110 otherwise), then one value per placeholder. The compiler
+checks the format string. `{}` formats (D-089):
+- any integer, float, `bool` or `str`;
+- an enum by its enumerator's name, a raw pointer as `0x` and its
+  address in hexadecimal, and a reference as its target;
+- an optional as `none` or `some(v)` and a result as `ok(v)` or `err(e)`,
+  when the payloads can be formatted;
+- a value whose type implements `core.fmt.Display` (which takes priority
+  over the rules above for enums);
+- a value of a type parameter bounded by `Format` (any of the above),
+  `Integer` or `Display`.
+
+`{:x}`, `{:X}` and `{:b}` format an integer in hexadecimal or binary;
+`{{` and `}}` are literal braces. A placeholder may give a width and a
+precision (D-085, D-089): `{:[[fill]align][0][width|*][.prec|.*][x|X|b]}`,
+where `align` is `<` (left), `>` (right) or `^` (centre), `fill` is any
+printable ASCII character but `{` (default space), `width` is at most
+255 and `prec`, the digits after a float's point, at most 18 (default 6;
+`.0` prints no point). `*` takes the width or precision from the argument
+before the value (width first), an unsigned integer of at most 64 bits
+(E4112); a precision applies only to floats (E4112). Numbers and pointers
+align right by default and everything else left; the `0` flag pads a
+number with zeros after its sign or `0x`, unless an alignment is given.
+Anything else is E4110. The arguments must match the placeholders, at
+most 16 placeholders (E4111), and each value must have a type it can
+format (E4112). The call then passes a `core.fmt.Args` holding the
+literal pieces and the values (integers widened to `i64`/`u64`, floats
+to `f64`, a `Display` value, optional or result as its address and an
+instance of `core.fmt.show`, `show_opt` or `show_res`); the library
+renders it, evaluating each placeholder's width and precision arguments
+before its value. Floats print in fixed notation, rounded half away from
+zero (`nan`, `inf`, `-inf`).
+
+A type implements `Display` with `void fmt(const Self& self, fmt.Out& o)`,
+writing with the `@format` function `fmt.put(o, ...)`:
+
+```
+impl fmt.Display for Point {
+    void fmt(const Self& self, fmt.Out& o) { fmt.put(o, "({}, {})", self->x, self->y); }
+}
+io.println("[{:>10}]", p);   // [    (1, 2)]
+```
+
+A `Display` value is borrowed, not moved, for the call (shared borrow:
+E5012 while it is borrowed exclusively).
+
+| Function | Output |
+| --- | --- |
+| `std.io.print`, `println` | standard output, through the C library's `printf` (so it interleaves with C output) |
+| `std.io.eprintln` | standard error, after flushing standard output |
+| `core.fmt.format(slice<u8> buf, ...)` | into `buf`, cut at its end; returns the bytes written |
+| `core.fmt.formatted_len(...)` | the length the output needs |
+| `core.fmt.write<W: Write>(W& w, const Args& a)` | into any sink with `void write_str(Self& self, str s)` |
 
 ## 13. Examples
 
@@ -311,7 +475,7 @@ int main(void) {
     int a = 10;
     int b = 20;
     int result = a + b;            // panics on overflow instead of UB
-    io.println("Result: {}", result);   // format checked at compile time (Phase 6)
+    io.println("Result: {}", result);   // format checked at compile time (D-066; examples/hello.nc)
     return 0;
 }
 ```
@@ -395,7 +559,7 @@ object links into the existing C kernel (NOVAC_ABI.md §10.2).
 | Proposed | Decision | Record |
 | --- | --- | --- |
 | `#include <nova/stdio.h>` | replaced by `import` | D-004 |
-| `nova_print("...%d", x)` | compile-time-checked formatting, Phase 6 | D-004 |
+| `nova_print("...%d", x)` | compile-time-checked formatting (`io.println("...{}", x)`, implemented) | D-004, D-066 |
 | `optional int result;` | `optional<i32> result;` | D-008 |
 | `slice<int> numbers;` | kept: `slice<i32>` (exclusive) / `slice<const i32>` (shared) | D-008 |
 | `atomic int counter = 0;` | `atomic<i32> counter = 0;` with explicit orderings | D-008 |
@@ -404,7 +568,7 @@ object links into the existing C kernel (NOVAC_ABI.md §10.2).
 | `import math; ... add(10, 20)` | `import math.{add};` or `math.add(10, 20)` | D-019 |
 | `@kernel @no_runtime void kernel_entry(void)` | `@mode(kernel)` on the module; freestanding is a target property; no runtime is ever required | D-012, D-022 |
 | `int` | kept as alias of `i32` | D-031 |
-| explicit `i8 … u64`, `f32`, `f64`, `bool`, `usize`, `isize` | kept | NOVAC_TYPE_SYSTEM.md §2 |
+| explicit `i8 … u64`, `i128`/`u128` (D-076), `f32`, `f64`, `bool`, `usize`, `isize` | kept | NOVAC_TYPE_SYSTEM.md §2 |
 
 ## 15. Diagnostics
 
@@ -422,11 +586,22 @@ here:
 | E3006 | a name used as a type does not name a type |
 | E3011 | C type name (`char`, `long`, `short`, `unsigned`, …) used (D-031) |
 | E3020 | user declaration of a reserved `__` identifier |
-| E3030 | imported name collides with a declaration |
-| E3031 | import cycle |
+| E3030 | imported name collides with a declaration, another import or (a module's name) a local |
+| E3031 | import cycle, or a module importing itself |
+| E3032 | use of an item, field or method that is private to another module |
+| E3033 | a module file declares another module path than the import names, or has no module declaration though its path has several components |
+| E3034 | imported module not found |
+| E3035 | an imported `.nci` file without this compiler's interface header, or a `.nci` file given as an input |
 | E3040 | unknown attribute |
 | E3041 | attribute not applicable to this declaration, or malformed arguments |
+| E3042 | `@panic_handler` with the wrong signature, or a second one in the module |
+| E3045 | invalid `@cfg` condition |
+| E3043 | `@config` on a constexpr that is not an integer, `bool` or `const c_char*`, or a `-D` value that is not valid for its type |
+| E3044 | undeclared lifetime |
 | E4060 | missing return value on some path |
 | E4061 | `@noreturn` function can return |
 | E4070 | duplicate `case` value |
+| E4110 | a `@format` call's format string is not a string literal, or has a malformed placeholder or an unmatched `}` |
+| E4111 | a format string's placeholders do not match the values given, or more than 16 values |
+| E4112 | a value whose type the placeholder cannot format |
 | W3001 | prelude name shadowed |

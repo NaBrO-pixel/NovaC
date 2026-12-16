@@ -61,7 +61,7 @@ static void literal_values(void)
     nc_session_free(&s);
 
     nc_session_init(&s, NULL);
-    src = "18446744073709551616";
+    src = "340282366920938463463374607431768211456"; /* 2^128 */
     f = nc_source_add(&s.sources, "o.nc", src, strlen(src));
     nc_lex(&s, f);
     CHECK(s.diag.errors == 1); /* E1023 */

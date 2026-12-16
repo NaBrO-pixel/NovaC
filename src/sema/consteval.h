@@ -1,18 +1,18 @@
 /* Compile-time integer and float arithmetic for constant folding
- * (NOVAC_TYPE_SYSTEM.md §9). Integers are sign + 64-bit magnitude, so every
- * i64 and u64 value is representable, and untyped constants may range over
- * [-(2^64-1), 2^64-1]. Every operation reports overflow instead of wrapping
+ * (NOVAC_TYPE_SYSTEM.md §9). Integers are sign + 128-bit magnitude, so every
+ * i128 and u128 value is representable, and untyped constants may range over
+ * [-(2^128-1), 2^128-1] (D-076). Every operation reports overflow instead of wrapping
  * silently. */
 #ifndef NC_SEMA_CONSTEVAL_H
 #define NC_SEMA_CONSTEVAL_H
 
 #include "sema/types.h"
 
-nc_cval nc_cv_int(bool neg, uint64_t mag);
+nc_cval nc_cv_int(bool neg, nc_u128 mag);
 nc_cval nc_cv_float(double f);
 nc_cval nc_cv_bool(bool b);
 
-/* Exact arithmetic within [-(2^64-1), 2^64-1]; false on overflow. */
+/* Exact arithmetic within [-(2^128-1), 2^128-1]; false on overflow. */
 bool nc_cv_add(nc_cval a, nc_cval b, nc_cval *out);
 bool nc_cv_sub(nc_cval a, nc_cval b, nc_cval *out);
 bool nc_cv_mul(nc_cval a, nc_cval b, nc_cval *out);
@@ -26,8 +26,8 @@ bool nc_cv_fits(nc_cval v, const nc_type *t);
 
 /* Two's-complement bit pattern of `v` (any value) truncated to `t`'s width,
  * and back. Used by wrapping and bitwise operations. */
-uint64_t nc_cv_bits(nc_cval v, const nc_type *t);
-nc_cval nc_cv_from_bits(uint64_t bits, const nc_type *t);
+nc_u128 nc_cv_bits(nc_cval v, const nc_type *t);
+nc_cval nc_cv_from_bits(nc_u128 bits, const nc_type *t);
 
 /* Is the integer exactly representable as f32/f64? */
 bool nc_cv_int_exact_in_float(nc_cval v, const nc_type *ft);

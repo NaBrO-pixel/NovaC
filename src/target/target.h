@@ -1,10 +1,14 @@
 /* Compilation targets (NOVAC_ABI.md §2). Phase 3 implements the three
- * hosted Linux targets; the NovarisOS and freestanding targets are
- * recognised and rejected until Phases 4 and 7. */
+ * hosted Linux targets and Phase 4 the NovarisOS userspace target; the
+ * freestanding and kernel targets are recognised and rejected until
+ * Phase 7. */
 #ifndef NC_TARGET_TARGET_H
 #define NC_TARGET_TARGET_H
 
 #include <stdbool.h>
+
+/* The C calling convention (NOVAC_ABI.md §5). */
+typedef enum nc_c_abi { NC_CABI_SYSV_X86_64, NC_CABI_AAPCS64, NC_CABI_LP64D } nc_c_abi;
 
 typedef struct nc_target {
     const char *name;         /* --target value */
@@ -17,7 +21,25 @@ typedef struct nc_target {
     const char *sysroot;      /* emulator library prefix (QEMU_LD_PREFIX) */
     bool implemented;
     int phase;                /* when not implemented: the phase that adds it */
+    nc_c_abi c_abi;
+    bool char_signed;         /* C `char` (core.ffi.c_char): signed on x86-64, unsigned on AArch64 and RISC-V Linux */
+    /* Aggregates may cross `extern "C"` by value only once tests/abi passes
+     * for the target (E7032 otherwise). */
+    bool abi_verified;
+    /* Linked statically against LibNovaC, not by the C compiler driver
+     * (NOVAC_ABI.md §10.1): non-PIC code, `ld`, crt0.o and libNovaC.a. */
+    bool libnovac;
+    /* The NovarisOS kernel (NOVAC_ABI.md §10.2): freestanding objects with
+     * the kernel code model, no red zone, no SSE/MMX (so no floating point,
+     * E7010), no default panic handler, and no library-call idioms. */
+    bool kernel;
+    /* No FPU registers in the generated code (-sse...,+soft-float), so
+     * floating point is rejected (E7010): the kernel and x86_64-unknown-none. */
+    bool no_fpu;
 } nc_target;
+
+/* No operating system below the code (`@cfg(target.freestanding)`). */
+bool nc_target_freestanding(const nc_target *t);
 
 /* NULL if unknown. */
 const nc_target *nc_target_find(const char *name);

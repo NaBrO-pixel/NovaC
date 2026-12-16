@@ -83,12 +83,19 @@ bool nc_parse_generic_args(nc_parser *p, nc_generic_arg **out, uint32_t *n)
     if (!nc_p_at(p, NC_T_GT)) {
         do {
             nc_generic_arg a = {0};
-            if (nc_p_at(p, NC_T_INT_LIT)) {
+            a.span = nc_p_cur(p)->span;
+            if (nc_p_at(p, NC_T_LIFETIME)) {
+                a.lifetime = nc_p_advance(p)->v.sym;
+            } else if (nc_p_at(p, NC_T_INT_LIT)) {
                 /* Only the literal: `f::<u32, 4>(x)` must not parse `4 > (x)`. */
                 const nc_token *t = nc_p_advance(p);
                 a.expr = nc_p_expr(p, NC_E_INT, t->span);
                 a.expr->u.int_lit.value = t->v.i.value;
                 a.expr->u.int_lit.suffix = t->v.i.suffix;
+            } else if (nc_p_at(p, NC_T_KW_TRUE) || nc_p_at(p, NC_T_KW_FALSE)) {
+                const nc_token *t = nc_p_advance(p);
+                a.expr = nc_p_expr(p, NC_E_BOOL, t->span);
+                a.expr->u.bool_lit = t->kind == NC_T_KW_TRUE;
             } else if (nc_p_at(p, NC_T_LPAREN)) {
                 nc_p_advance(p);
                 a.expr = nc_parse_expr(p);
@@ -96,6 +103,7 @@ bool nc_parse_generic_args(nc_parser *p, nc_generic_arg **out, uint32_t *n)
             } else {
                 a.type = nc_parse_type(p);
             }
+            a.span = nc_span_join(a.span, nc_p_prev(p)->span);
             nc_vec_push(&args, a);
         } while (nc_p_accept(p, NC_T_COMMA));
     }
@@ -146,10 +154,32 @@ static nc_type_expr *parse_base(nc_parser *p)
     return nc_p_type_node(p, NC_TE_ERROR, t->span);
 }
 
+bool nc_p_at_callconv(nc_parser *p, uint32_t pos)
+{
+    return pos + 1 < p->count && p->toks[pos].kind == NC_T_AT && p->toks[pos + 1].kind == NC_T_IDENT &&
+           strcmp(nc_sym_str(&p->s->strtab, p->toks[pos + 1].v.sym), "callconv") == 0;
+}
+
 nc_type_expr *nc_parse_type(nc_parser *p)
 {
     if (!nc_p_enter(p)) return nc_p_type_node(p, NC_TE_ERROR, nc_p_cur_span(p));
     nc_span start = nc_p_cur_span(p);
+    /* `@callconv(c) R fn(P...)`: the convention of the function type that follows (D-049). */
+    bool c_conv = false;
+    nc_span cc_span = start;
+    if (nc_p_at_callconv(p, p->pos)) {
+        nc_p_advance(p);
+        nc_p_advance(p);
+        c_conv = true;
+        bool ok = nc_p_expect(p, NC_T_LPAREN, "'(' after '@callconv'");
+        if (ok && (!nc_p_at(p, NC_T_IDENT) || strcmp(nc_sym_str(&p->s->strtab, nc_p_cur(p)->v.sym), "c") != 0)) {
+            nc_p_recoverable(p, nc_p_cur_span(p), "E2001", "'@callconv' takes one argument, `c`");
+        } else if (ok) {
+            nc_p_advance(p);
+        }
+        if (ok) nc_p_expect(p, NC_T_RPAREN, "')'");
+        cc_span = nc_span_join(start, nc_p_prev(p)->span);
+    }
     bool leading_const = nc_p_accept(p, NC_T_KW_CONST);
     nc_type_expr *t = parse_base(p);
     t->is_const = leading_const;
@@ -158,8 +188,10 @@ nc_type_expr *nc_parse_type(nc_parser *p)
     unsigned links = 0; /* each suffix adds one level to the type tree */
     for (;;) {
         nc_type_expr *n;
+        /* `R unsafe fn(P...)` (D-088) */
+        bool unsafe_fn = nc_p_at(p, NC_T_KW_UNSAFE) && p->pos + 1 < p->count && p->toks[p->pos + 1].kind == NC_T_KW_FN;
         bool suffix = nc_p_at(p, NC_T_STAR) || nc_p_at(p, NC_T_AMP) || nc_p_at(p, NC_T_LBRACKET) ||
-                      nc_p_at(p, NC_T_KW_FN);
+                      nc_p_at(p, NC_T_KW_FN) || unsafe_fn;
         if (!suffix) break;
         if (!nc_p_enter(p)) {
             t = nc_p_type_node(p, NC_TE_ERROR, t->span);
@@ -171,6 +203,11 @@ nc_type_expr *nc_parse_type(nc_parser *p)
             nc_p_advance(p);
             n = nc_p_type_node(p, ptr ? NC_TE_PTR : NC_TE_REF, nc_span_join(t->span, nc_p_prev(p)->span));
             n->u.inner = t;
+            if (!ptr && nc_p_at(p, NC_T_LIFETIME)) {
+                n->lifetime = nc_p_cur(p)->v.sym;
+                n->lt_span = nc_p_advance(p)->span;
+                n->span = nc_span_join(n->span, n->lt_span);
+            }
             if (nc_p_accept(p, NC_T_KW_CONST)) {
                 n->is_const = true;
                 n->span = nc_span_join(n->span, nc_p_prev(p)->span);
@@ -182,10 +219,14 @@ nc_type_expr *nc_parse_type(nc_parser *p)
             n->u.array.len = nc_parse_expr(p);
             nc_p_expect(p, NC_T_RBRACKET, "']'");
             n->span = nc_span_join(t->span, nc_p_prev(p)->span);
-        } else if (nc_p_at(p, NC_T_KW_FN)) {
+        } else if (nc_p_at(p, NC_T_KW_FN) || unsafe_fn) {
+            if (unsafe_fn) nc_p_advance(p);
             nc_p_advance(p);
             n = nc_p_type_node(p, NC_TE_FN, t->span);
+            n->u.fn.is_unsafe = unsafe_fn;
             n->u.fn.ret = t;
+            n->u.fn.c_conv = c_conv;
+            c_conv = false;
             NC_VEC(nc_type_expr *) params = {0};
             if (nc_p_expect(p, NC_T_LPAREN, "'(' after 'fn'")) {
                 if (!nc_p_at(p, NC_T_RPAREN)) {
@@ -209,6 +250,7 @@ nc_type_expr *nc_parse_type(nc_parser *p)
         }
         t = n;
     }
+    if (c_conv) nc_p_recoverable(p, cc_span, "E2001", "'@callconv' applies to a function type `R fn(P...)`");
     while (links--) nc_p_leave(p);
     nc_p_leave(p);
     return t;
@@ -233,6 +275,12 @@ static uint32_t skip_group(nc_parser *p, uint32_t pos, nc_tok open, nc_tok close
 
 uint32_t nc_skip_type(nc_parser *p, uint32_t pos)
 {
+    if (nc_p_at_callconv(p, pos)) {
+        pos += 2;
+        if (pos >= p->count || p->toks[pos].kind != NC_T_LPAREN) return UINT32_MAX;
+        pos = skip_group(p, pos, NC_T_LPAREN, NC_T_RPAREN);
+        if (pos == UINT32_MAX) return pos;
+    }
     if (pos < p->count && p->toks[pos].kind == NC_T_KW_CONST) pos++;
     if (pos >= p->count) return UINT32_MAX;
     const nc_token *t = &p->toks[pos];
@@ -259,7 +307,8 @@ uint32_t nc_skip_type(nc_parser *p, uint32_t pos)
         } else if (k == NC_T_LBRACKET) {
             pos = skip_group(p, pos, NC_T_LBRACKET, NC_T_RBRACKET);
             if (pos == UINT32_MAX) return pos;
-        } else if (k == NC_T_KW_FN) {
+        } else if (k == NC_T_KW_FN || (k == NC_T_KW_UNSAFE && pos + 1 < p->count && p->toks[pos + 1].kind == NC_T_KW_FN)) {
+            if (k == NC_T_KW_UNSAFE) pos++;
             pos++;
             if (pos >= p->count || p->toks[pos].kind != NC_T_LPAREN) return UINT32_MAX;
             pos = skip_group(p, pos, NC_T_LPAREN, NC_T_RPAREN);

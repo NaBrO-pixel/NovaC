@@ -18,6 +18,14 @@ typedef struct nc_span {
     uint32_t hi;
 } nc_span;
 
+/* 128-bit host integers for constant evaluation of i128/u128 (F-805,
+ * D-076). Every supported host compiler (GCC, Clang on 64-bit hosts) has
+ * them. */
+__extension__ typedef unsigned __int128 nc_u128;
+#define NC_U128_MAX (~(nc_u128)0)
+/* Decimal digits of v into buf (at least 40 bytes); returns buf. */
+char *nc_u128_str(nc_u128 v, char *buf);
+
 #define NC_NO_FILE UINT32_MAX
 #define NC_NO_SPAN ((nc_span){NC_NO_FILE, 0, 0})
 

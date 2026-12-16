@@ -38,7 +38,22 @@ static void generic_args(dumper *d, const nc_generic_arg *args, uint32_t n)
     for (uint32_t i = 0; i < n; i++) {
         fputc(' ', d->out);
         if (args[i].type) type_expr(d, args[i].type);
+        else if (args[i].lifetime) fprintf(d->out, "'%s", sym(d, args[i].lifetime));
         else expr(d, args[i].expr);
+    }
+    fputc(')', d->out);
+}
+
+static void generics(dumper *d, const nc_generics *g)
+{
+    if (!g->n) return;
+    fputs(" (generics", d->out);
+    for (uint32_t i = 0; i < g->n; i++) {
+        const nc_generic_param *gp = &g->params[i];
+        if (gp->kind == NC_GP_LIFETIME) fprintf(d->out, " '%s", sym(d, gp->name));
+        else if (gp->kind == NC_GP_CONST) fprintf(d->out, " (constexpr %s)", gp->name ? sym(d, gp->name) : "?");
+        else fprintf(d->out, " %s", gp->name ? sym(d, gp->name) : "?");
+        if (gp->kind == NC_GP_TYPE && gp->nbounds) fprintf(d->out, ":%u", gp->nbounds);
     }
     fputc(')', d->out);
 }
@@ -67,6 +82,7 @@ static void type_expr(dumper *d, const nc_type_expr *t)
     case NC_TE_REF:
         fputs(t->kind == NC_TE_PTR ? "(ptr " : "(ref ", d->out);
         type_expr(d, t->u.inner);
+        if (t->lifetime) fprintf(d->out, " '%s", sym(d, t->lifetime));
         fputc(')', d->out);
         break;
     case NC_TE_ARRAY:
@@ -77,7 +93,8 @@ static void type_expr(dumper *d, const nc_type_expr *t)
         fputc(')', d->out);
         break;
     case NC_TE_FN:
-        fputs("(fn-type ", d->out);
+        fputs(t->u.fn.c_conv ? "(fn-type callconv-c " : "(fn-type ", d->out);
+        if (t->u.fn.is_unsafe) fputs("unsafe ", d->out);
         type_expr(d, t->u.fn.ret);
         fputs(" (params", d->out);
         for (uint32_t i = 0; i < t->u.fn.nparams; i++) {
@@ -146,7 +163,11 @@ static void close_expr(dumper *d, const nc_expr *e)
         else d->print_type(d->out, e->type);
         /* Compile-time value, for golden tests of constant folding. */
         switch (e->cval.kind) {
-        case NC_CV_INT: fprintf(d->out, " =%s%llu", e->cval.neg ? "-" : "", (unsigned long long)e->cval.mag); break;
+        case NC_CV_INT: {
+            char digits[40];
+            fprintf(d->out, " =%s%s", e->cval.neg ? "-" : "", nc_u128_str(e->cval.mag, digits));
+            break;
+        }
         case NC_CV_FLOAT: fprintf(d->out, " =%.17g", e->cval.f); break;
         case NC_CV_BOOL: fprintf(d->out, " =%s", e->cval.b ? "true" : "false"); break;
         case NC_CV_NONE: break;
@@ -270,6 +291,31 @@ static void expr(dumper *d, const nc_expr *e)
             expr(d, e->u.agg.elems[i]);
         }
         break;
+    case NC_E_BUILTIN: {
+        static const char *const names[] = {"addr", "ptr_cast", "ptr_cast_mut", "ptr_from_addr", "volatile_load",
+                                            "volatile_store", "truncate", "bitcast", "slice_sub", "slice_ptr",
+                                            "ok", "err", "unwrap", "unwrap_err", "or", "is_some", "is_none", "is_ok",
+                                            "is_err", "atomic_load", "atomic_store", "atomic_rmw", "atomic_cas",
+                                            "fence", "compiler_fence", "panic", "ptr_read", "ptr_write"};
+        fprintf(d->out, "(builtin %s", names[e->u.builtin.kind]);
+        if (e->u.builtin.type) {
+            fputc(' ', d->out);
+            type_expr(d, e->u.builtin.type);
+        }
+        if (e->u.builtin.operand) {
+            fputc(' ', d->out);
+            expr(d, e->u.builtin.operand);
+        }
+        if (e->u.builtin.value) {
+            fputc(' ', d->out);
+            expr(d, e->u.builtin.value);
+        }
+        if (e->u.builtin.value2) {
+            fputc(' ', d->out);
+            expr(d, e->u.builtin.value2);
+        }
+        break;
+    }
     case NC_E_IS:
         fputs("(is ", d->out);
         expr(d, e->u.is.operand);
@@ -367,6 +413,41 @@ static void stmt(dumper *d, const nc_stmt *s, int depth)
         break;
     case NC_S_EMPTY: fputs("(empty)", d->out); break;
     case NC_S_FALLTHROUGH: fputs("(fallthrough)", d->out); break;
+    case NC_S_ASM: {
+        const nc_asm *a = s->u.asm_;
+        fputs(a->is_volatile ? "(asm volatile " : "(asm ", d->out);
+        nc_print_escaped(d->out, sym(d, a->tmpl), nc_sym_len(&d->s->strtab, a->tmpl));
+        for (int part = 0; part < 2; part++) {
+            const nc_asm_operand *ops = part ? a->inputs : a->outputs;
+            uint32_t n = part ? a->ninputs : a->noutputs;
+            fputs(part ? " (in" : " (out", d->out);
+            for (uint32_t i = 0; i < n; i++) {
+                fputc(' ', d->out);
+                if (ops[i].name) fprintf(d->out, "[%s] ", sym(d, ops[i].name));
+                nc_print_escaped(d->out, sym(d, ops[i].constraint), nc_sym_len(&d->s->strtab, ops[i].constraint));
+                fputc(' ', d->out);
+                expr(d, ops[i].expr);
+            }
+            fputc(')', d->out);
+        }
+        fputs(" (clobbers", d->out);
+        for (uint32_t i = 0; i < a->nclobbers; i++) {
+            fputc(' ', d->out);
+            nc_print_escaped(d->out, sym(d, a->clobbers[i]), nc_sym_len(&d->s->strtab, a->clobbers[i]));
+        }
+        fputs("))", d->out);
+        break;
+    }
+    case NC_S_DEFER:
+        fputs("(defer", d->out);
+        stmt(d, s->u.defer_body, depth + 1);
+        fputc(')', d->out);
+        break;
+    case NC_S_UNSAFE:
+        fputs("(unsafe", d->out);
+        stmt(d, s->u.unsafe_body, depth + 1);
+        fputc(')', d->out);
+        break;
     case NC_S_SWITCH:
         fputs("(switch ", d->out);
         expr(d, s->u.switch_.expr);
@@ -404,6 +485,34 @@ static void attrs(dumper *d, const nc_attr *a, uint32_t n)
     }
 }
 
+static void fn_decl(dumper *d, const nc_decl *dc, int depth)
+{
+    fprintf(d->out, "(fn %s", sym(d, dc->u.fn.name));
+    if (dc->is_public) fputs(" public", d->out);
+    if (dc->u.fn.has_extern) {
+        fputs(" extern ", d->out);
+        nc_print_escaped(d->out, sym(d, dc->u.fn.extern_abi), nc_sym_len(&d->s->strtab, dc->u.fn.extern_abi));
+    }
+    if (dc->u.fn.is_unsafe) fputs(" unsafe", d->out);
+    if (dc->u.fn.is_constexpr) fputs(" constexpr", d->out);
+    attrs(d, dc->attrs, dc->nattrs);
+    generics(d, &dc->u.fn.gen);
+    fputs(" (ret ", d->out);
+    type_expr(d, dc->u.fn.ret);
+    fputs(") (params", d->out);
+    for (uint32_t i = 0; i < dc->u.fn.nparams; i++) {
+        const nc_param *p = &dc->u.fn.params[i];
+        fputs(" (param ", d->out);
+        type_expr(d, p->type);
+        fprintf(d->out, " %s)", p->is_self ? "self" : sym(d, p->name));
+    }
+    if (dc->u.fn.variadic) fputs(" ...", d->out);
+    fputc(')', d->out);
+    if (dc->u.fn.body) stmt(d, dc->u.fn.body, depth + 1);
+    else fputs(" -", d->out);
+    fputc(')', d->out);
+}
+
 static void decl(dumper *d, const nc_decl *dc)
 {
     indent(d, 1);
@@ -411,12 +520,15 @@ static void decl(dumper *d, const nc_decl *dc)
     case NC_D_UNSUPPORTED:
         fprintf(d->out, "(unsupported %s)", dc->u.unsupported);
         return;
+    case NC_D_ASM:
+        fprintf(d->out, "(asm \"%s\")", sym(d, dc->u.asm_text));
+        return;
     case NC_D_STRUCT:
     case NC_D_UNION:
         fprintf(d->out, "(%s %s", dc->kind == NC_D_STRUCT ? "struct" : "union", sym(d, dc->u.agg.name));
         if (dc->is_public) fputs(" public", d->out);
         attrs(d, dc->attrs, dc->nattrs);
-        if (dc->u.agg.ngeneric) fprintf(d->out, " (generics %u)", dc->u.agg.ngeneric);
+        generics(d, &dc->u.agg.gen);
         if (dc->u.agg.opaque) fputs(" opaque", d->out);
         for (uint32_t i = 0; i < dc->u.agg.nfields; i++) {
             const nc_field_decl *f = &dc->u.agg.fields[i];
@@ -452,6 +564,7 @@ static void decl(dumper *d, const nc_decl *dc)
         fprintf(d->out, "(%s %s", dc->kind == NC_D_TYPEDEF ? "typedef" : dc->kind == NC_D_STATIC ? "static" : "constexpr",
                 sym(d, dc->u.var.name));
         if (dc->is_public) fputs(" public", d->out);
+        if (dc->kind == NC_D_STATIC && dc->u.var.in_extern_block) fputs(" extern", d->out);
         attrs(d, dc->attrs, dc->nattrs);
         fputc(' ', d->out);
         type_expr(d, dc->u.var.type);
@@ -462,31 +575,50 @@ static void decl(dumper *d, const nc_decl *dc)
         fputc(')', d->out);
         return;
     case NC_D_FUNCTION:
-        break;
+        fn_decl(d, dc, 1);
+        return;
+    case NC_D_IMPL:
+        fputs("(impl ", d->out);
+        if (dc->u.impl.gen.n) {
+            generics(d, &dc->u.impl.gen);
+            fputc(' ', d->out);
+        }
+        if (dc->u.impl.iface) {
+            type_expr(d, dc->u.impl.iface);
+            fputs(" for ", d->out);
+        }
+        type_expr(d, dc->u.impl.target);
+        for (uint32_t i = 0; i < dc->u.impl.nitems; i++) {
+            indent(d, 2);
+            fn_decl(d, dc->u.impl.items[i], 2);
+        }
+        fputc(')', d->out);
+        return;
+    case NC_D_IMPORT:
+        fputs("(import ", d->out);
+        path(d, &dc->u.import.path);
+        if (dc->u.import.alias) fprintf(d->out, " as %s", nc_sym_str(&d->s->strtab, dc->u.import.alias));
+        for (uint32_t i = 0; i < dc->u.import.nitems; i++) {
+            const nc_import_item *it = &dc->u.import.items[i];
+            fprintf(d->out, " (item %s", nc_sym_str(&d->s->strtab, it->name));
+            if (it->alias) fprintf(d->out, " as %s", nc_sym_str(&d->s->strtab, it->alias));
+            fputc(')', d->out);
+        }
+        fputc(')', d->out);
+        return;
+    case NC_D_INTERFACE:
+        fprintf(d->out, "(interface %s", nc_sym_str(&d->s->strtab, dc->u.iface.name));
+        if (dc->u.iface.gen.n) {
+            fputc(' ', d->out);
+            generics(d, &dc->u.iface.gen);
+        }
+        for (uint32_t i = 0; i < dc->u.iface.nitems; i++) {
+            indent(d, 2);
+            fn_decl(d, dc->u.iface.items[i], 2);
+        }
+        fputc(')', d->out);
+        return;
     }
-    fprintf(d->out, "(fn %s", sym(d, dc->u.fn.name));
-    if (dc->is_public) fputs(" public", d->out);
-    if (dc->u.fn.has_extern) {
-        fputs(" extern ", d->out);
-        nc_print_escaped(d->out, sym(d, dc->u.fn.extern_abi), nc_sym_len(&d->s->strtab, dc->u.fn.extern_abi));
-    }
-    if (dc->u.fn.is_unsafe) fputs(" unsafe", d->out);
-    attrs(d, dc->attrs, dc->nattrs);
-    if (dc->u.fn.ngeneric) fprintf(d->out, " (generics %u)", dc->u.fn.ngeneric);
-    fputs(" (ret ", d->out);
-    type_expr(d, dc->u.fn.ret);
-    fputs(") (params", d->out);
-    for (uint32_t i = 0; i < dc->u.fn.nparams; i++) {
-        const nc_param *p = &dc->u.fn.params[i];
-        fputs(" (param ", d->out);
-        type_expr(d, p->type);
-        fprintf(d->out, " %s)", p->is_self ? "self" : sym(d, p->name));
-    }
-    if (dc->u.fn.variadic) fputs(" ...", d->out);
-    fputc(')', d->out);
-    if (dc->u.fn.body) stmt(d, dc->u.fn.body, 2);
-    else fputs(" -", d->out);
-    fputc(')', d->out);
 }
 
 void nc_ast_dump(nc_session *s, const nc_module_ast *m, nc_type_printer print_type, FILE *out)

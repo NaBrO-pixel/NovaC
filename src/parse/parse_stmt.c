@@ -14,6 +14,8 @@ bool nc_p_is_decl_start(nc_parser *p)
     case NC_T_KW_CONST:
     case NC_T_KW_SELF_TYPE:
         return true;
+    case NC_T_AT: /* `@callconv(c) R fn(P) f` */
+        return nc_p_at_callconv(p, p->pos);
     case NC_T_IDENT: {
         /* Also covers C type names: `long x`, `unsigned int x`. */
         uint32_t after = nc_skip_type(p, p->pos);
@@ -75,26 +77,74 @@ nc_stmt *nc_parse_var_decl(nc_parser *p, bool require_semi)
     return s;
 }
 
-/* Recognised statements a later phase implements: report E9001, then skip
- * them syntactically (NOVAC_ROADMAP.md, Phase 2 scope). */
-static nc_stmt *unsupported(nc_parser *p, const char *what, int phase)
+/* asm_operands = [ "[" IDENT "]" ] STRING "(" expr ")" { "," ... } */
+static void asm_operands(nc_parser *p, nc_asm_operand **out, uint32_t *n)
 {
-    const nc_token *t = nc_p_advance(p);
-    nc_stmt *s = nc_p_stmt(p, NC_S_UNSUPPORTED, t->span);
-    s->u.unsupported = what;
-    nc_p_recoverable(p, t->span, "E9001", "'%s' is not implemented in this version (Phase %d)", what, phase);
-    switch (t->kind) {
-    case NC_T_KW_UNSAFE:
-        if (nc_p_at(p, NC_T_LBRACE)) nc_parse_block(p);
-        break;
-    case NC_T_KW_DEFER:
-        nc_parse_stmt(p);
-        break;
-    default:
-        nc_p_sync_stmt(p);
-        break;
+    NC_VEC(nc_asm_operand) ops = {0};
+    if (nc_p_at(p, NC_T_STRING_LIT) || nc_p_at(p, NC_T_LBRACKET)) {
+        do {
+            nc_asm_operand op = {0};
+            op.span = nc_p_cur_span(p);
+            if (nc_p_accept(p, NC_T_LBRACKET)) {
+                if (nc_p_at(p, NC_T_IDENT)) op.name = nc_p_advance(p)->v.sym;
+                else nc_p_expected(p, "an operand name");
+                nc_p_expect(p, NC_T_RBRACKET, "']'");
+            }
+            if (!nc_p_at(p, NC_T_STRING_LIT)) {
+                nc_p_expected(p, "a constraint string");
+                break;
+            }
+            op.constraint = nc_p_advance(p)->v.sym;
+            if (!nc_p_expect(p, NC_T_LPAREN, "'(' before the operand")) break;
+            op.expr = nc_parse_expr(p);
+            nc_p_expect(p, NC_T_RPAREN, "')' after the operand");
+            op.span = nc_span_join(op.span, nc_p_prev(p)->span);
+            nc_vec_push(&ops, op);
+        } while (nc_p_accept(p, NC_T_COMMA) && !p->panic);
     }
-    s->span = nc_span_join(s->span, nc_p_prev(p)->span);
+    *n = (uint32_t)ops.len;
+    *out = ops.len ? nc_arena_memdup(&p->s->arena, ops.data, ops.len * sizeof *ops.data) : NULL;
+    nc_vec_free(&ops);
+}
+
+/* asm [volatile] ( STRING [ : outputs [ : inputs [ : clobbers ] ] ] ) ; (D-028) */
+static nc_stmt *asm_stmt(nc_parser *p)
+{
+    const nc_token *kw = nc_p_advance(p);
+    nc_stmt *s = nc_p_stmt(p, NC_S_ASM, kw->span);
+    nc_asm *a = nc_p_alloc(p, sizeof *a);
+    s->u.asm_ = a;
+    a->is_volatile = nc_p_accept(p, NC_T_KW_VOLATILE);
+    if (!nc_p_expect(p, NC_T_LPAREN, "'(' after 'asm'")) return s;
+    if (!nc_p_at(p, NC_T_STRING_LIT)) {
+        nc_p_expected(p, "the assembly template string");
+        return s;
+    }
+    a->tmpl = nc_p_advance(p)->v.sym;
+    if (nc_p_accept(p, NC_T_COLON)) {
+        asm_operands(p, &a->outputs, &a->noutputs);
+        if (nc_p_accept(p, NC_T_COLON)) {
+            asm_operands(p, &a->inputs, &a->ninputs);
+            if (nc_p_accept(p, NC_T_COLON)) {
+                NC_VEC(nc_sym) cl = {0};
+                if (nc_p_at(p, NC_T_STRING_LIT)) {
+                    do {
+                        if (!nc_p_at(p, NC_T_STRING_LIT)) {
+                            nc_p_expected(p, "a clobber string");
+                            break;
+                        }
+                        nc_vec_push(&cl, nc_p_advance(p)->v.sym);
+                    } while (nc_p_accept(p, NC_T_COMMA));
+                }
+                a->nclobbers = (uint32_t)cl.len;
+                a->clobbers = cl.len ? nc_arena_memdup(&p->s->arena, cl.data, cl.len * sizeof *cl.data) : NULL;
+                nc_vec_free(&cl);
+            }
+        }
+    }
+    nc_p_expect(p, NC_T_RPAREN, "')' to close the asm statement");
+    nc_p_expect(p, NC_T_SEMI, "';'");
+    s->span = nc_span_join(kw->span, nc_p_prev(p)->span);
     return s;
 }
 
@@ -238,6 +288,19 @@ static nc_stmt *for_stmt(nc_parser *p)
 nc_stmt *nc_parse_stmt(nc_parser *p)
 {
     const nc_token *t = nc_p_cur(p);
+    if (t->kind == NC_T_AT && nc_p_peek(p, 1)->kind == NC_T_IDENT &&
+        strcmp(nc_sym_str(&p->s->strtab, nc_p_peek(p, 1)->v.sym), "cfg") == 0) {
+        /* `@cfg(cond) statement` (D-056) */
+        nc_attr *attrs;
+        uint32_t nattrs;
+        nc_p_parse_attrs(p, &attrs, &nattrs);
+        nc_stmt *st = nc_parse_stmt(p);
+        if (st) {
+            st->attrs = attrs;
+            st->nattrs = nattrs;
+        }
+        return st;
+    }
     nc_stmt *s;
     switch (t->kind) {
     case NC_T_LBRACE: {
@@ -304,9 +367,28 @@ nc_stmt *nc_parse_stmt(nc_parser *p)
         s = nc_p_stmt(p, NC_S_FALLTHROUGH, t->span);
         nc_p_expect(p, NC_T_SEMI, "';'");
         break;
-    case NC_T_KW_UNSAFE: return unsupported(p, "unsafe", 4);
-    case NC_T_KW_DEFER: return unsupported(p, "defer", 6);
-    case NC_T_KW_ASM: return unsupported(p, "asm", 7);
+    case NC_T_KW_UNSAFE: {
+        /* unsafe { ... } (NOVAC_MEMORY_MODEL.md §2) */
+        const nc_token *kw = nc_p_advance(p);
+        nc_stmt *us = nc_p_stmt(p, NC_S_UNSAFE, kw->span);
+        if (!nc_p_at(p, NC_T_LBRACE)) {
+            nc_p_expected(p, "'{' after 'unsafe'");
+            us->kind = NC_S_EMPTY;
+            return us;
+        }
+        us->u.unsafe_body = nc_parse_block(p);
+        us->span = nc_span_join(kw->span, nc_p_prev(p)->span);
+        return us;
+    }
+    case NC_T_KW_DEFER: {
+        const nc_token *kw = nc_p_advance(p);
+        nc_stmt *ds = nc_p_stmt(p, NC_S_DEFER, kw->span);
+        ds->u.defer_body = nc_parse_stmt(p);
+        if (!ds->u.defer_body) ds->kind = NC_S_EMPTY;
+        ds->span = nc_span_join(kw->span, nc_p_prev(p)->span);
+        return ds;
+    }
+    case NC_T_KW_ASM: return asm_stmt(p);
     case NC_T_KW_GOTO:
         nc_p_advance(p);
         s = nc_p_stmt(p, NC_S_UNSUPPORTED, t->span);

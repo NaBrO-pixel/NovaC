@@ -1,0 +1,14 @@
+(module fnt
+  (struct Ops
+    (field (fn-type i32 (params i32)) op)
+    (field (fn-type callconv-c (path c_int) (params (ptr (const (path c_void))) usize)) cb))
+  (static K (fn-type (const i32) (params i32)) (name add1))
+  (fn pick (ret (fn-type i32 (params i32))) (params (param bool b))
+    (block
+      (return (name add1))))
+  (fn use (ret void) (params (param (fn-type void (params)) f) (param (fn-type callconv-c void (params i32)) g))
+    (block
+      (decl (fn-type i32 (params i32 i64)) (var h (name two)))
+      (decl (fn-type callconv-c u8 (params)) (var c (name cf)))
+      (expr (call (name f)))
+      (expr (call (member (name ops) op) (int 1))))))

@@ -18,6 +18,8 @@ typedef enum nc_action {
     NC_ACT_LLVM_BC, /* --emit=llvm-bc */
     NC_ACT_ASM,     /* -S, --emit=asm */
     NC_ACT_OBJ,     /* -c, --emit=obj */
+    NC_ACT_C_HEADER, /* --emit=c-header: a C header for the exported API */
+    NC_ACT_NCI,     /* --emit=nci: the module's interface file (D-064) */
 } nc_action;
 
 typedef struct nc_options {
@@ -25,18 +27,34 @@ typedef struct nc_options {
     const char **inputs;
     int ninputs;
     const char *output;   /* -o, or NULL */
+    const char **link_args; /* -l, -L, .o/.a/.so inputs: passed to the linker in order */
+    int nlink_args;
     char opt;             /* '0' '1' '2' '3' 's' 'z' */
     bool fast_math;       /* -Ofast */
     bool debug;           /* -g */
     bool panic_minimal;   /* -fpanic=minimal */
+    bool stack_probes;    /* -fstack-probes (F-804) */
+    bool stack_sizes;     /* --emit-stack-sizes: report each function's frame (F-804) */
+    unsigned long long max_stack; /* --max-stack=N: E7050 above N bytes; 0: no limit */
+    bool lto;             /* -flto, -flto=full (F-703, D-073) */
+    bool profile_gen;     /* -fprofile-generate (F-703, D-073) */
+    const char *profile_use; /* -fprofile-use=<file.profdata> */
     const nc_target *target;
     const char *cpu;      /* -mcpu= */
     const char *features; /* -mattr= */
     const char *linker;   /* --linker= */
+    const char *libnovac; /* --libnovac= (or NOVAC_LIBNOVAC): directory with crt0.o and libNovaC.a */
     bool help;
     bool version;
     bool werror;
     unsigned error_limit;
+    unsigned max_mode;    /* --max-mode=: 0 safe, 1 controlled, 2 kernel (default: no limit) */
+    const char **defines; /* -DNAME=VALUE / -DNAME: values of @config constexprs (D-050) */
+    int ndefines;
+    const char **cfg_features; /* --feature=NAME (D-056) */
+    int ncfg_features;
+    const char **import_dirs;  /* -I: module search directories (D-063) */
+    int nimport_dirs;
 } nc_options;
 
 /* Parses argv. Diagnostics go to `d`. Returns false on a command-line error

@@ -3,13 +3,19 @@
 #   make                 build the compiler: build/release-<cc>/ncc
 #   make test            build with sanitizers and run every test suite
 #   make test-all        `make test` with both CC=gcc and CC=clang
+#   make test LIBNOVAC_SRC=../libnovac   also test x86_64-novaris against LibNovaC
 #   make check-docs      documentation consistency checks
+#   make novarisos-test NOVARISOS_SRC=../novarisos   boot NovarisOS with NovaC kernel modules
 #   make fuzz            build the libFuzzer harness (Clang only)
 #   make fuzz-run FUZZ_SECONDS=1800   run it on the test corpus
+#   make install         install ncc and its library under $(DESTDIR)$(PREFIX)
+#   make install-test    install into build/install-test and compile with it
 #   make clean
 #
 # Variables: CC, DEBUG=1 (sanitizers), UPDATE=1 (rewrite golden files),
-# PYTHON.
+# PYTHON, PREFIX (default /usr/local) and DESTDIR for `make install`,
+# LLVM_RPATH (empty when libLLVM is on the loader's default path, as in a
+# distribution package).
 
 PYTHON ?= python3
 CCNAME := $(notdir $(firstword $(CC)))
@@ -21,11 +27,15 @@ $(error llvm-config not found: install LLVM 18 development files (e.g. llvm-18-d
 endif
 LLVM_INCLUDE := $(shell $(LLVM_CONFIG) --includedir)
 LLVM_LIBDIR := $(shell $(LLVM_CONFIG) --libdir)
-LLVM_LIBS := -L$(LLVM_LIBDIR) -Wl,-rpath,$(LLVM_LIBDIR) $(shell $(LLVM_CONFIG) --libs) $(shell $(LLVM_CONFIG) --system-libs)
+LLVM_RPATH ?= -Wl,-rpath,$(LLVM_LIBDIR)
+LLVM_LIBS := -L$(LLVM_LIBDIR) $(LLVM_RPATH) $(shell $(LLVM_CONFIG) --libs) $(shell $(LLVM_CONFIG) --system-libs)
 
 WARN := -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
         -Wpointer-arith -Wformat=2 -Wno-format-nonliteral
-BASE_CFLAGS := -std=c11 $(WARN) -Isrc -isystem $(LLVM_INCLUDE) -MMD -MP
+LLVM_MAJOR := $(firstword $(subst ., ,$(shell $(LLVM_CONFIG) --version)))
+# Where -fprofile-generate finds compiler-rt's profile runtime (D-073).
+BASE_CFLAGS := -std=c11 $(WARN) -Isrc -isystem $(LLVM_INCLUDE) -MMD -MP \
+               -DNC_CLANG_RT_DIR='"$(LLVM_LIBDIR)/clang/$(LLVM_MAJOR)/lib/linux"'
 
 ifeq ($(DEBUG),1)
 CONFIG := debug
@@ -48,7 +58,8 @@ LIB_OBJ := $(LIB_SRC:%.c=$(BUILD)/%.o)
 UNIT_SRC := $(wildcard tests/unit/*.c)
 UNIT_OBJ := $(UNIT_SRC:%.c=$(BUILD)/%.o)
 
-.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help
+.PHONY: all test test-here test-all check check-docs unit fuzz fuzz-run clean help libnovac novarisos-test \
+	install install-test
 
 all: $(BUILD)/ncc
 
@@ -74,10 +85,24 @@ unit: $(BUILD)/unit_tests
 test:
 	$(MAKE) DEBUG=1 test-here
 
-test-here: $(BUILD)/ncc $(BUILD)/unit_tests
+# LIBNOVAC_SRC=<LibNovaC checkout> also runs tests/run and tests/abi for
+# x86_64-novaris, against a LibNovaC built out of tree in build/libnovac.
+LIBNOVAC_SRC ?=
+LIBNOVAC_BUILD := $(abspath build/libnovac)
+ifneq ($(LIBNOVAC_SRC),)
+TEST_ENV := NOVAC_LIBNOVAC=$(LIBNOVAC_BUILD)/target
+LIBNOVAC_DEP := libnovac
+endif
+
+libnovac:
+	@test -n "$(LIBNOVAC_SRC)" || { echo "set LIBNOVAC_SRC to a LibNovaC checkout"; exit 1; }
+	$(MAKE) -C $(LIBNOVAC_SRC) BUILD=$(LIBNOVAC_BUILD) lib
+
+test-here: $(BUILD)/ncc $(BUILD)/unit_tests $(LIBNOVAC_DEP)
 	$(BUILD)/unit_tests
-	$(PYTHON) tests/run_tests.py --ncc $(BUILD)/ncc $(if $(filter 1,$(UPDATE)),--update)
+	$(TEST_ENV) $(PYTHON) tests/run_tests.py --ncc $(BUILD)/ncc $(if $(filter 1,$(UPDATE)),--update)
 	$(PYTHON) tests/run_tests.py --ncc $(BUILD)/ncc --selftest
+	$(PYTHON) tests/abi/gen.py --check
 	$(PYTHON) tools/check_docs.py
 
 test-all:
@@ -88,6 +113,12 @@ check: test
 
 check-docs:
 	$(PYTHON) tools/check_docs.py
+
+# Builds NovarisOS with the kernel modules in tests/novarisos/kernel in
+# NovaC and runs its amd64 boot test under QEMU (docs/NOVARISOS_MIGRATION.md).
+novarisos-test: $(BUILD)/ncc
+	@test -n "$(NOVARISOS_SRC)" || { echo "set NOVARISOS_SRC to a NovarisOS checkout"; exit 2; }
+	tests/novarisos/run.sh $(NOVARISOS_SRC) $(BUILD)/ncc
 
 # ---- fuzzing (NOVAC_ROADMAP.md step 2.8) ----
 FUZZ_BUILD := build/fuzz
@@ -112,10 +143,34 @@ fuzz-run: fuzz
 
 -include $(wildcard $(FUZZ_BUILD)/*/*.d $(FUZZ_BUILD)/*/*/*.d)
 
+# ---- installation (D-096) ----
+# ncc finds its library at <bindir>/../lib/novac (D-066), so the two are
+# installed under one prefix. Files are installed with fixed modes, sorted,
+# so that two installs of the same build are identical.
+PREFIX ?= /usr/local
+LIB_FILES := $(sort $(shell find lib/core lib/alloc lib/std -type f -name '*.nc'))
+
+install: $(BUILD)/ncc
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BUILD)/ncc $(DESTDIR)$(PREFIX)/bin/ncc
+	@set -e; for f in $(LIB_FILES); do \
+	    d=$(DESTDIR)$(PREFIX)/lib/novac/$${f#lib/}; \
+	    install -d "$${d%/*}"; install -m 0644 "$$f" "$$d"; \
+	done
+	install -d $(DESTDIR)$(PREFIX)/share/man/man1
+	install -m 0644 docs/ncc.1 $(DESTDIR)$(PREFIX)/share/man/man1/ncc.1
+	@echo "installed ncc and $(words $(LIB_FILES)) library files under $(DESTDIR)$(PREFIX)"
+
+# Installs into a scratch prefix and checks the installed compiler: it must
+# find its library without NOVAC_LIB, compile and run a program, and fail
+# cleanly when the library is missing.
+install-test: $(BUILD)/ncc
+	sh tests/install/run.sh $(BUILD) $(abspath build/install-test)
+
 clean:
 	rm -rf build
 
 help:
-	@sed -n '3,13p' Makefile
+	@sed -n '3,14p' Makefile
 
 -include $(LIB_OBJ:.o=.d) $(UNIT_OBJ:.o=.d) $(BUILD)/src/driver/main.d

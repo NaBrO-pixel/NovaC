@@ -1,0 +1,19 @@
+(module geom
+  (struct Point
+    (field f64 x)
+    (field f64 y))
+  (impl (path Point)
+    (fn len2 public (ret f64) (params (param (ref (const Self)) self))
+      (block
+        (return (binary + (binary * (arrow (self) x) (arrow (self) x)) (binary * (arrow (self) y) (arrow (self) y))))))
+    (fn scale (ret void) (params (param (ref Self) self) (param f64 k))
+      (block
+        (expr (assign *= (arrow (self) x) (name k)))))
+    (fn origin (ret Self) (params)
+      (block
+        (return (struct-lit Self (float 0) (float 0))))))
+  (impl (path Shape) for (path Point))
+  (fn use (ret void) (params (param (ref (path Point)) p) (param (ref (const i32)) n))
+    (block
+      (expr (call (arrow (name p) scale) (float 2)))
+      (decl f64 (var l (binary + (binary + (call (arrow (name p) len2)) (call (member (call (member (name Point) origin)) len2))) (member (call (member (name Self) origin)) x)))))))

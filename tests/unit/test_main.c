@@ -9,6 +9,7 @@ int main(void)
     test_diag();
     test_consteval();
     test_lexer();
+    test_types();
     if (nc_test_failures) {
         fprintf(stderr, "unit tests: %d of %d checks FAILED\n", nc_test_failures, nc_test_checks);
         return 1;

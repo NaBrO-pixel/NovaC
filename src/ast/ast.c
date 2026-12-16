@@ -3,7 +3,7 @@
 const char *nc_prim_name(nc_prim p)
 {
     static const char *const names[NC_PRIM_COUNT] = {
-        "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
         "f32", "f64", "bool", "void",
     };
     return (unsigned)p < NC_PRIM_COUNT ? names[p] : "?";
@@ -17,11 +17,13 @@ bool nc_prim_from_token(nc_tok kind, nc_prim *out)
     case NC_T_KW_I32: *out = NC_PRIM_I32; return true;
     case NC_T_KW_INT: *out = NC_PRIM_I32; return true; /* D-031 */
     case NC_T_KW_I64: *out = NC_PRIM_I64; return true;
+    case NC_T_KW_I128: *out = NC_PRIM_I128; return true;
     case NC_T_KW_ISIZE: *out = NC_PRIM_ISIZE; return true;
     case NC_T_KW_U8: *out = NC_PRIM_U8; return true;
     case NC_T_KW_U16: *out = NC_PRIM_U16; return true;
     case NC_T_KW_U32: *out = NC_PRIM_U32; return true;
     case NC_T_KW_U64: *out = NC_PRIM_U64; return true;
+    case NC_T_KW_U128: *out = NC_PRIM_U128; return true;
     case NC_T_KW_USIZE: *out = NC_PRIM_USIZE; return true;
     case NC_T_KW_F32: *out = NC_PRIM_F32; return true;
     case NC_T_KW_F64: *out = NC_PRIM_F64; return true;
