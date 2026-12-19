@@ -146,6 +146,12 @@ Optimise with a profile merged by
 .B \-fstack\-probes
 Probe each page of large stack frames (x86-64, AArch64).
 .TP
+.B \-funwind\-tables
+Emit unwind tables (\fB.eh_frame\fR) for every function, so that other
+code can walk NovaC frames.
+.B \-fno\-unwind\-tables
+turns them off (the default).
+.TP
 .B \-\-emit\-stack\-sizes
 Print each function's stack frame size (needs machine code).
 .TP

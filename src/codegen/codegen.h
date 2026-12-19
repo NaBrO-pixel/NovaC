@@ -33,6 +33,7 @@ typedef struct nc_codegen_options {
     bool lto;             /* -flto: NC_OUT_OBJ writes pre-link-optimised bitcode for nc_codegen_lto */
     bool profile_gen;     /* -fprofile-generate: instrumentation (D-073) */
     const char *profile_use; /* -fprofile-use: an indexed profile, or NULL */
+    bool unwind_tables;   /* -funwind-tables: uwtable(async) on every function (D-098) */
 } nc_codegen_options;
 
 /* Generates `m` and writes it to `path` (NULL writes LLVM IR to stdout).

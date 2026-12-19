@@ -57,6 +57,8 @@ void nc_print_help(FILE *out)
           "                        (or $LLVM_PROFILE_FILE)\n"
           "  -fprofile-use=<file>  optimise with a profile merged by `llvm-profdata merge`\n"
           "  -fstack-probes        probe each page of large stack frames (x86-64, AArch64)\n"
+          "  -funwind-tables       emit unwind tables (.eh_frame) for every function, so that\n"
+          "                        other code can walk NovaC frames; -fno-unwind-tables: off (default)\n"
           "  --emit-stack-sizes    print each function's stack frame size (needs machine code)\n"
           "  --max-stack=<bytes>   error E7050 for a function whose frame is larger\n"
           "  --max-mode=safe|controlled|kernel   reject modules with a higher @mode\n"
@@ -272,6 +274,10 @@ bool nc_parse_options(int argc, char **argv, nc_options *o, nc_diag *d)
             o->lto = false;
         } else if (strcmp(a, "-fstack-probes") == 0) {
             o->stack_probes = true;
+        } else if (strcmp(a, "-funwind-tables") == 0) {
+            o->unwind_tables = true;
+        } else if (strcmp(a, "-fno-unwind-tables") == 0) {
+            o->unwind_tables = false;
         } else if (strcmp(a, "--emit-stack-sizes") == 0) {
             o->stack_sizes = true;
         } else if (strncmp(a, "--max-stack=", 12) == 0) {

@@ -199,9 +199,19 @@ static void add_attr(cg *g, LLVMValueRef fn, const char *name)
     LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(g->ctx, kind, 0));
 }
 
+/* uwtable(async): call-frame information that is exact at every
+ * instruction, as C's -fasynchronous-unwind-tables gives (D-098). */
+static void add_uwtable(cg *g, LLVMValueRef fn)
+{
+    if (!g->o->unwind_tables) return;
+    unsigned kind = LLVMGetEnumAttributeKindForName("uwtable", 7);
+    LLVMAddAttributeAtIndex(fn, LLVMAttributeFunctionIndex, LLVMCreateEnumAttribute(g->ctx, kind, 2));
+}
+
 static void common_fn_attrs(cg *g, LLVMValueRef fn)
 {
     add_attr(g, fn, "nounwind"); /* panics never unwind (D-015) */
+    add_uwtable(g, fn);
     const nc_target *t = g->o->target;
     if (t->kernel || (nc_target_freestanding(t) && strncmp(t->name, "x86_64", 6) == 0)) {
         /* Interrupts push onto the kernel stack, so the 128 bytes below rsp
@@ -332,6 +342,7 @@ static void declare_panic(cg *g)
     add_attr(g, g->panic_fn, "noreturn");
     add_attr(g, g->panic_fn, "cold");
     add_attr(g, g->panic_fn, "nounwind");
+    add_uwtable(g, g->panic_fn);
     /* Hosted targets get a weak default handler (D-039); a freestanding
      * program, or a @panic_handler function, defines its own. */
     if (!nc_target_freestanding(g->o->target) && panic_handler_index(g) == UINT32_MAX) define_default_panic(g);

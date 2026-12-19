@@ -368,6 +368,14 @@ prints each function's frame, and `--max-stack=N` rejects any frame larger
 than N bytes (E7050), so a kernel can audit worst-case stack use
 (implemented, F-804).
 
+**Unwind tables.** NovaC never unwinds (D-015), so by default it emits
+no call-frame information beyond what LLVM needs. `-funwind-tables`
+(D-098) gives every function LLVM's `uwtable(async)`: `.eh_frame` then
+describes each NovaC frame at every instruction, as C's
+`-fasynchronous-unwind-tables` does. Other code's unwinders can walk
+through NovaC frames (and discard them: no NovaC cleanup runs); the
+functions stay `nounwind`.
+
 `--emit-stack-sizes` writes one line per function still present in the
 machine code (inlined-away functions have no frame of their own) to
 standard output, in the module's order:

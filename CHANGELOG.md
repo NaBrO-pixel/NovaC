@@ -6,6 +6,13 @@ released versions yet.
 
 ## [Unreleased]
 
+### Added — `-funwind-tables` (D-098)
+
+- `-funwind-tables` gives every function LLVM's `uwtable(async)`, so
+  `.eh_frame` describes NovaC frames for other code's unwinders (Quasar's
+  Objective-C exceptions). Off by default (`-fno-unwind-tables`); NovaC
+  itself still never unwinds.
+
 ### Fixed — conversions of an untyped `?:` (D-097)
 
 - `T(c ? 1 : 0)` with a run-time condition no longer stops with an

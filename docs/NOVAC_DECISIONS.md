@@ -2827,3 +2827,36 @@ operand is unchanged: it is still converted at compile time.
 integer-to-float and enum conversions, and a variadic C argument) and
 `tests/diag/convert_untyped_cond.nc` (branches that do not fit `u8`, `i8`
 or an enum's `u8`).
+
+## D-098 — Unwind tables on request
+
+**Status:** Accepted (requested by QuasarOS's Objective-C runtime,
+milestone O6, 2026-12-19).
+
+**Context.** Quasar, written in NovaC, runs x86_64 macOS programs in its
+own process. An Objective-C exception raised inside one of Quasar's
+Foundation methods must unwind back into the guest's frames, through the
+NovaC frames between. Quasar's unwinder reads DWARF call-frame
+information, but NovaC functions are `nounwind` (D-015) and LLVM emits no
+`.eh_frame` entries for them: the frames cannot be walked.
+
+**Alternatives.**
+1. An option that adds LLVM's `uwtable(async)` attribute to every
+   function: exact CFI, nothing else changes (functions stay `nounwind`,
+   panics still abort).
+2. Unwind tables always on. Every object grows (about 5% of text) for
+   programs that never need them, and freestanding and kernel code would
+   carry `.eh_frame` sections they have to discard.
+3. Frame pointers only (`"frame-pointer"="all"`). A walker could follow
+   `rbp`, but would not know where callee-saved registers were stored, so
+   a frame above could not be resumed.
+
+**Decision.** (1): `-funwind-tables`, with `-fno-unwind-tables` (the
+default) to turn it off. It also applies to the default panic handler.
+NovaC's own semantics do not change: an unwinder that walks through NovaC
+frames discards them, and no NovaC cleanup (drop) runs for them.
+
+**Tests.** `tests/codegen/unwind_tables.nc` (the attribute on internal and
+`extern "C"` functions) and `tests/codegen/unwind_tables_off.nc` (absent
+by default). Quasar's exception tests unwind through NovaC frames built
+with the option.
